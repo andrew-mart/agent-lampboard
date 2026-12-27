@@ -157,9 +157,14 @@ function sentBy(answer) {
   const outcome = parseOutcome(json);
   if (outcome?.ok) return { kind: 'taken' };
   if (outcome !== undefined) return { kind: 'refused', why: outcomeMessage(outcome), isAsking: outcome.error === 'asking' };
-  if (status >= 500 || !isViewers) return { kind: 'unanswered' };
+  // the viewer failed, or what stands in front of it did not reach it, or asks who the reader is, as a login does
+  const isNoAnswer = status >= 500 || status === 401 || (status < 400 && !isViewers);
+  if (isNoAnswer) return { kind: 'unanswered' };
+  // it lets the page ask everything else: it minds this prompt
+  if (!isViewers) return { kind: 'refused', why: `Something in front of the viewer did not let it through (HTTP ${status}).` };
   const why = isRecord(json) ? (textOf(json.message) ?? textOf(json.error)) : words.trim();
-  return why === undefined || why === '' ? { kind: 'unanswered' } : { kind: 'refused', why };
+  if (why !== undefined && why !== '') return { kind: 'refused', why };
+  return status < 400 ? { kind: 'unanswered' } : { kind: 'refused', why: `The viewer refused it (HTTP ${status}).` };
 }
 
 /**

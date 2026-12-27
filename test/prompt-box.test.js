@@ -88,6 +88,21 @@ test('Words and pictures in the box stay there as the queue of the agent is sent
   assert.deepEqual([meanwhile, inTheBox()], [['Half a thought', 1, 'Half a thought'], ['Half a thought', 1, 'Half a thought']]);
 });
 
+test('A prompt that something in front of the viewer minds is with the reader again, who is told its number, and the next one goes', async (t) => {
+  const page = openPage(t);
+  await page.open();
+
+  await page.write('Drop the tables');
+  await page.viewer.next('POST /api/send').isStopped(403);
+  const back = [page.shown().text, page.shown().waiting, page.shown().notice?.text];
+  page.box.type('Run the tests');
+  await page.send();
+  await page.viewer.next('POST /api/send').answer(taken);
+
+  assert.deepEqual(back, ['Drop the tables', [], 'Something in front of the viewer did not let it through (HTTP 403). The text stays in the box.']);
+  assert.deepEqual([page.inFeed, page.shown().text], [['Run the tests'], '']);
+});
+
 test('The same words sent twice are two prompts', async (t) => {
   const page = openPage(t);
   await page.open();

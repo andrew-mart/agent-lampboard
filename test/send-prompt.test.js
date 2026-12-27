@@ -7,6 +7,7 @@ import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 const viewers = { 'X-Viewer-Build': 'b1' };
 const page = '<!doctype html><title>Sign in</title>';
 const unanswered = { kind: 'unanswered' };
+const stopped = { kind: 'refused', why: 'Something in front of the viewer did not let it through (HTTP 403).' };
 const settled = () => new Promise((done) => setImmediate(done));
 
 /** How a prompt went by what came back: the status, the words, the headers. */
@@ -17,11 +18,14 @@ const answers = /** @type {const} */ ([
   ['the viewer explains why', 400, '{"ok":false,"error":"bad-uploads","message":"Attach fewer."}', viewers, { kind: 'refused', why: 'Attach fewer.' }],
   ['the viewer refuses it for a reason this page does not know, being older', 200, '{"ok":false,"error":"asleep"}', viewers, { kind: 'refused', why: 'asleep' }],
   ['an older viewer, which marks nothing, refuses it', 400, '{"ok":false,"error":"Bad session id"}', {}, { kind: 'refused', why: 'Bad session id' }],
-  ['the viewer refuses it without a word', 403, ' ', viewers, unanswered],
+  ['the viewer refuses it without a word', 403, ' ', viewers, { kind: 'refused', why: 'The viewer refused it (HTTP 403).' }],
   ['the viewer failed', 500, 'It failed', viewers, unanswered],
-  ['a login in front of the viewer asks who it is', 403, page, {}, unanswered],
+  ['the viewer answers as this page does not know', 200, '{"typed":1}', viewers, unanswered],
+  ['a login in front of the viewer asks who it is', 401, page, {}, unanswered],
   ['a login in front of the viewer shows its page', 200, page, {}, unanswered],
-  ['a proxy in front of the viewer does not let it through', 403, '{"error":"Forbidden"}', {}, unanswered],
+  ['a proxy in front of the viewer does not reach it', 502, page, {}, unanswered],
+  ['a firewall in front of the viewer minds its words, and shows a page', 403, page, {}, stopped],
+  ['a proxy in front of the viewer does not let it through', 403, '{"error":"Forbidden"}', {}, stopped],
 ]);
 for (const [what, status, words, headers, sent] of answers) {
   test(`A prompt is ${sent.kind} when ${what}`, async () => {
