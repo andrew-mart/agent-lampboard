@@ -4,17 +4,19 @@
 // The changes made in one viewer go one after another, each on what the file holds at that moment. The new content is
 // written beside the file and takes its place by a rename, so a viewer that is stopped at any moment leaves the old content
 // or the new. Two viewers may share a file. Each reads it once more just before the rename, and makes its change anew when
-// the other has changed the file meanwhile. There is no lock: what the other writes in the moment between that look and the
-// rename is lost.
+// the other has changed the file meanwhile. That look and the rename are done at once, and a new file never takes the place of
+// one that came meanwhile. There is no lock: what another program writes in the instant between the two is lost.
 //
 // A file that is there and cannot be read is never written over: another program may hold it, or a permission is missing.
 // Nor is a broken file, which holds no JSON, or JSON of something else. Its user made what was in it, so a change is refused
 // until they fix or remove the file. Where the value fills up again by itself, it starts over: the broken file is put aside
 // under another name, and a new one is begun.
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { readFileSync, renameSync, rmSync } from 'node:fs';
+import { chmod, mkdir, readdir, readFile, readlink, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isRecord } from '../public/model/narrow.js';
+import { renameUnlessTaken } from './rename-unless-taken.js';
 import { createTurns } from './turns.js';
 
 /** A killed viewer may leave a new file beside the old one. After an hour nobody is writing it any more. */
@@ -94,6 +96,14 @@ export function createStateFile(file, { what, empty, parse, startsOver }) {
       throw trouble('reading', `Cannot read the ${what} in ${file}`, cause);
     }
   };
+  /** @param {string} text */
+  const isStillThere = (text) => {
+    try {
+      return readFileSync(file, 'utf8') === text;
+    } catch {
+      return false; // the change is made anew then, and the file read for it: that tells what is wrong with it
+    }
+  };
 
   /**
    * @param {string} wrong
@@ -123,10 +133,13 @@ export function createStateFile(file, { what, empty, parse, startsOver }) {
     return last;
   };
 
-  /** @param {Promise<unknown>} step — is a step of writing the file */
+  /**
+   * @template Done
+   * @param {() => Done | Promise<Done>} step — is a step of writing the file
+   */
   const written = async (step) => {
     try {
-      await step;
+      return await step();
     } catch (cause) {
       throw trouble('writing', `Cannot write the ${what} to ${file}`, cause);
     }
@@ -147,9 +160,9 @@ export function createStateFile(file, { what, empty, parse, startsOver }) {
   };
 
   /** @param {string} target — is the broken file */
-  const putAside = async (target) => {
+  const putAside = (target) => {
     const aside = `${target}.broken-${new Date().toISOString().replaceAll(':', '-')}`;
-    await written(rename(target, aside));
+    renameSync(target, aside);
     console.error(`${file} was put aside as ${aside}, for the ${what} in it could not be read`);
   };
 
@@ -165,11 +178,19 @@ export function createStateFile(file, { what, empty, parse, startsOver }) {
     const target = await fileBehind(file);
     const beside = `${target}.${randomUUID()}.tmp`;
     try {
-      if (content !== undefined) await written(writeBeside(target, beside, content));
-      // a file that looked broken may only have been cut short for a moment: viewers of older versions write into it
-      if ((await readText()) !== before.text) return false;
-      if (before.isBroken) await putAside(target);
-      await written(content === undefined ? rm(file, { force: true }) : rename(beside, target));
+      if (content !== undefined) await written(() => writeBeside(target, beside, content));
+      if (before.text === undefined) {
+        if (!(await written(() => renameUnlessTaken(beside, target)))) return false;
+      } else {
+        // From this look to the rename nothing else is done: the viewer waits for the disk, as the files are small.
+        // A file that looked broken may only have been cut short for a moment: viewers of older versions write into it
+        if (!isStillThere(before.text)) return false;
+        await written(() => {
+          if (before.isBroken) putAside(target);
+          if (content === undefined) rmSync(file, { force: true });
+          else renameSync(beside, target);
+        });
+      }
     } finally {
       await rm(beside, { force: true }).catch(() => undefined); // a later change clears it
     }

@@ -132,14 +132,20 @@ export function createDeskFiles() {
           ledTo = place;
         };
 
-        /** @param {Desk} held — is the desk as its file at the old place has it */
+        /**
+         * @param {Desk} held — is the desk as its file at the old place has it
+         * @returns {Promise<boolean>} — whether it is at the new one now: another of its name may have got there meanwhile
+         */
         const putThere = async (held) => {
           const desk = withPathsWithin(withWholePaths(held, deskFolder(path)), folder);
-          copy = await there.change((now) => {
-            if (now === undefined || isDeepStrictEqual(now, copy)) return desk;
-            if (copy === undefined) throw new Error(`Another desk was put at ${target} meanwhile`);
-            return withAdded(now, desk);
+          let isAnother = false;
+          const put = await there.change((now) => {
+            isAnother = now !== undefined && copy === undefined;
+            if (isAnother) return now;
+            return now === undefined || isDeepStrictEqual(now, copy) ? desk : withAdded(now, desk);
           });
+          if (!isAnother) copy = put;
+          return !isAnother;
         };
         /** Whoever changes the desk at the new place now waits for this, and finds the desk where it is then. */
         const takeBack = () =>
@@ -152,12 +158,12 @@ export function createDeskFiles() {
         try {
           // The whole move is one change of the desk at the old place. Any other in this viewer waits for it, and finds no desk
           // there then. It is made again when another viewer has changed the desk there meanwhile, and that goes along
-          await fileAt(path).change(async (held) => {
-            if (held === undefined) return undefined;
-            await putThere(held);
+          const left = await fileAt(path).change(async (held) => {
+            if (held === undefined || !(await putThere(held))) return held;
             await lead(target);
             return undefined;
           });
+          if (left !== undefined) return { ok: false, error: 'exists' };
         } catch (error) {
           // the log has been told of a file that is in the way
           if (copy !== undefined) await takeBack().catch(() => undefined);

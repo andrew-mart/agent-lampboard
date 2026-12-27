@@ -1,21 +1,25 @@
 // Stand-ins for a file system at its worst. A file may be held by another program, as on Windows: it is there and cannot
-// be read, or cannot be replaced. And something else may be done in the middle of what a module does with its files.
-import { realpathSync } from 'node:fs';
+// be read, or cannot be replaced. A disk may make no links. And something else may be done in the middle of what a module does
+// with its files.
+import fsAtOnce, { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 /**
- * @typedef {'chmod' | 'mkdir' | 'open' | 'readdir' | 'readFile' | 'readlink' | 'realpath' | 'rename' | 'rm' | 'stat' | 'writeFile'} FileCall
- * @typedef {(call: FileCall, asked: readonly unknown[]) => void | Promise<void>} StandIn does something before a call is
- *   answered, or throws an error in place of the answer
+ * @typedef {'chmod' | 'link' | 'mkdir' | 'open' | 'readdir' | 'readFile' | 'readlink' | 'realpath' | 'rename' | 'rm' | 'stat' | 'writeFile'} FileCall
+ * @typedef {(call: FileCall, asked: readonly unknown[], isAtOnce: boolean) => void | Promise<void>} StandIn does something
+ *   before a call is answered, or throws an error in place of the answer; isAtOnce: it is one that the viewer waits for
+ *   without doing anything else meanwhile, as readFileSync
  */
 
 /** @type {readonly FileCall[]} */
-const fileCalls = ['chmod', 'mkdir', 'open', 'readdir', 'readFile', 'readlink', 'realpath', 'rename', 'rm', 'stat', 'writeFile'];
+const fileCalls = ['chmod', 'link', 'mkdir', 'open', 'readdir', 'readFile', 'readlink', 'realpath', 'rename', 'rm', 'stat', 'writeFile'];
 /** The file system's own answers. */
 const own = new Map(fileCalls.map((call) => [call, fs[call]]));
+/** Its answers at once. */
+const ownAtOnce = new Map(/** @type {const} */ (['readFile', 'rename', 'rm', 'writeFile']).map((call) => [call, fsAtOnce[`${call}Sync`]]));
 /** Those that stand in now, in the order they came. @type {Set<StandIn>} */
 const standing = new Set();
 
@@ -47,8 +51,18 @@ export function lockForReplacing(t, path, { times = Infinity } = {}) {
   let left = times;
   return standIn(t, (call, [from, to]) => {
     // the new content, written beside a file, may still be removed
-    const isRefused = (call === 'rm' && from === path) || (call === 'rename' && (isLocked(from) || isLocked(to)));
+    const isRefused = ((call === 'rm' || call === 'writeFile') && from === path) || ((call === 'rename' || call === 'link') && (isLocked(from) || isLocked(to)));
     if (isRefused && left-- > 0) throw locked(`${call} '${from}'`);
+  });
+}
+
+/**
+ * Makes no links until the end of the test, as the disk of a memory stick does not.
+ * @param {import('node:test').TestContext} t
+ */
+export function refuseLinks(t) {
+  standIn(t, (call) => {
+    if (call === 'link') throw Object.assign(new Error('EPERM: operation not permitted, link'), { code: 'EPERM' });
   });
 }
 
@@ -71,8 +85,8 @@ export async function atEveryMoment(t, start, { apart = false } = {}) {
     /** @type {{ at: FileCall, done: Promise<unknown> }[]} */
     const steps = [];
     let calls = 0;
-    const giveBack = standIn(t, async (at) => {
-      if (calls++ !== n) return;
+    const giveBack = standIn(t, async (at, _asked, isAtOnce) => {
+      if (isAtOnce || calls++ !== n) return;
       const done = other();
       steps.push({ at, done });
       await (apart ? done : Promise.race([done, delay(8)]));
@@ -115,8 +129,14 @@ function standIn(t, before) {
   for (const [call, answer] of own) {
     Reflect.set(fs, call, async (/** @type {unknown[]} */ ...asked) => {
       // the one that came last is asked first
-      for (const one of [...standing].reverse()) await one(call, asked);
+      for (const one of [...standing].reverse()) await one(call, asked, false);
       return Reflect.apply(answer, fs, asked);
+    });
+  }
+  for (const [call, answer] of ownAtOnce) {
+    Reflect.set(fsAtOnce, `${call}Sync`, (/** @type {unknown[]} */ ...asked) => {
+      for (const one of [...standing].reverse()) void one(call, asked, true);
+      return Reflect.apply(answer, fsAtOnce, asked);
     });
   }
   // the modules under test import the functions by their names
@@ -125,6 +145,7 @@ function standIn(t, before) {
     standing.delete(before);
     if (standing.size > 0) return;
     for (const [call, answer] of own) Reflect.set(fs, call, answer);
+    for (const [call, answer] of ownAtOnce) Reflect.set(fsAtOnce, `${call}Sync`, answer);
     syncBuiltinESMExports();
   };
   t.after(giveBack);

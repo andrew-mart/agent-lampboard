@@ -281,9 +281,7 @@ test('A note added while its desk is moved is on the desk where it is then, and 
     return moments.filter(({ left }) => !left).map(({ at }) => at);
   };
 
-  assert.deepEqual([await brokenAt('move', false), await brokenAt('add', false), await brokenAt('move', true)], [[], [], []]);
-  // a viewer that has looked at the file for the last time does not learn that the desk goes
-  assert.deepEqual(await brokenAt('add', true), ['rename']);
+  assert.deepEqual([await brokenAt('move', false), await brokenAt('add', false), await brokenAt('move', true), await brokenAt('add', true)], [[], [], [], []]);
 });
 
 // The note is refused, or it is kept: then every page has it, wherever the desk is in the end.

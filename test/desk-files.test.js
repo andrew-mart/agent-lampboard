@@ -216,12 +216,13 @@ test('Desks are moved one at a time', async () => {
   assert.deepEqual(followed, ['the first begins', 'the first ends', 'the second']);
 });
 
-// Each is moved by a viewer of its own, and those who know it by its path are led to where it is in the end. A viewer that has
-// looked at the new place for the last time does not learn of the other desk there.
+// Each is moved by a viewer of its own, and those who know it by its path are led to where it is in the end.
 test('Of two desks of one name moved into one folder at once, one gets there and the other stays where it is', async (t) => {
   const moments = await atEveryMoment(t, async () => {
     const root = tempDir('desk-move-');
     const [draft, old] = [join(root, 'draft'), join(root, 'old')];
+    /** @type {string[]} */
+    const refused = [];
     /** Where the desk of each folder is taken to be. @type {Record<string, string>} */
     const ledTo = {};
     /** @param {string} folder @returns the move of a desk out of this folder, with a note on it that tells the folder */
@@ -231,7 +232,10 @@ test('Of two desks of one name moved into one folder at once, one gets there and
       ledTo[folder] = path;
       await files.make(path, 'checkout');
       await files.change(path, (desk) => ({ ...desk, notes: [{ ...plan, id: folder }] }));
-      return () => files.move(path, root, async (_from, to) => void (ledTo[folder] = to)).catch(() => undefined);
+      return async () => {
+        const moved = await files.move(path, root, async (_from, to) => void (ledTo[folder] = to));
+        if (moved?.ok === false) refused.push(moved.error);
+      };
     };
     return {
       work: await moveOutOf(draft),
@@ -239,11 +243,11 @@ test('Of two desks of one name moved into one folder at once, one gets there and
       left: async () => {
         const [first, second] = [ledTo[draft] ?? '', ledTo[old] ?? ''];
         const noteAt = async (/** @type {string} */ path) => (await createDeskFiles().read(path))?.notes.map(({ id }) => id).join();
-        return { moved: [first, second].filter((path) => deskFolder(path) === root).length, isDraftThere: (await noteAt(first)) === draft, isOldThere: (await noteAt(second)) === old };
+        return { refused, moved: [first, second].filter((path) => deskFolder(path) === root).length, isDraftThere: (await noteAt(first)) === draft, isOldThere: (await noteAt(second)) === old };
       },
     };
   }, { apart: true });
 
-  const wrong = moments.filter(({ left }) => left.moved !== 1 || !left.isDraftThere || !left.isOldThere);
-  assert.deepEqual(wrong.map(({ at }) => at), ['rename']);
+  const isRight = { refused: ['exists'], moved: 1, isDraftThere: true, isOldThere: true };
+  assert.deepEqual(moments.map(({ left }) => left), moments.map(() => isRight));
 });
