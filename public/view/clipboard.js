@@ -11,11 +11,12 @@ const clipboardMs = 60_000;
  *   browser keeps it from the page, or does not hand it over within a minute
  */
 export function readClipboard() {
-  /** @type {Promise<never>} */
-  const tooLate = new Promise((_, refuse) => {
-    setTimeout(() => refuse(new DOMException('The clipboard did not come', 'TimeoutError')), clipboardMs);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new DOMException('The clipboard did not come', 'TimeoutError')), clipboardMs);
+    void handedOver()
+      .then(resolve, reject)
+      .finally(() => clearTimeout(timer));
   });
-  return Promise.race([handedOver(), tooLate]);
 }
 
 /** Its words, and the pictures in it — or its words alone, where the browser hands over no more. */

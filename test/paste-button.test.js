@@ -73,3 +73,14 @@ test('What the clipboard gives once the box is gone from the page goes nowhere',
 
   assert.deepEqual(got, []);
 });
+
+test('A clipboard that has come is waited for no more', async () => {
+  const { element } = buttonOver({ read: async () => [words] });
+  const running = () => process.getActiveResourcesInfo().filter((one) => one === 'Timeout').length;
+  const before = running();
+
+  element.click();
+  await settled();
+
+  assert.equal(running(), before);
+});
