@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { answer, session } from '../test-support/memory-viewer.js';
+import { answer, prompt, session } from '../test-support/memory-viewer.js';
 import { checkout, icons, questions } from '../test-support/sessions.js';
 
 const knows = { sessions: [checkout, icons], herdr: { shop: { tests: { session: checkout }, icons: { session: icons }, server: {} } } };
@@ -220,6 +220,25 @@ test('On a phone a prompt chosen in the outline shows in the feed, the outline g
 
   assert.deepEqual([page.drawer(), page.texts('.flash .bubble-text')], [undefined, ['Why is it flaky?']]);
 });
+
+// More of a session comes once its reader is near the top of what is shown: on the way to a prompt it would stop the feed there
+for (const { which, chosen, asked } of [
+  { which: 'near the top of what is shown', chosen: 'Question 41', asked: [20, 800] },
+  { which: 'at the top of what is shown', chosen: 'Question 40', asked: [20, 800] },
+  { which: 'of the part before what is shown', chosen: 'Question 1', asked: [20, 820] },
+]) {
+  test(`On a phone the feed goes all the way to a prompt chosen in the outline ${which}, and more of the session comes then`, async (t) => {
+    const said = Array.from({ length: 60 }, (_, at) => prompt(`Question ${at}`));
+    const long = session({ title: 'Ask on and on', cwd: '/home/ann/shop', minutesAgo: 1, said });
+    const page = await openPage(t, { sessions: [long] }, { at: `#/${long.id}`, device: 'phone' });
+    await page.press('Outline');
+
+    await page.press(chosen, { in: '.outline' });
+
+    assert.equal(page.inSight().at(0), chosen);
+    assert.deepEqual(page.viewer.asked('POST /api/feeds/watch').map(({ body }) => body.tail), asked);
+  });
+}
 
 test('On a phone what is opened from the outline beside the feed shows, the outline gone', async (t) => {
   const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md', '/home/ann/shop/src/'] };

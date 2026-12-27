@@ -59,6 +59,9 @@ const questions = [
   ['GET /api/tasks', there],
   ['GET /api/tasks/output', { ...there, task: 'none' }],
   ['GET /api/subagents', there],
+  // none left out: the ids of messages are each viewer's own
+  ['GET /api/prompts', { ...there, first: '0' }],
+  ['GET /api/prompts', there],
   ['GET /api/agy-compact', there],
   ['GET /api/branch', there],
   ['GET /api/branch', { pane: 'w1:p2' }],

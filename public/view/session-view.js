@@ -59,6 +59,9 @@ import { createToolRow } from './tool-view.js';
 /** Gap between a jumped-to message and the top of the scroll area, px. */
 export const jumpMarginPx = 16;
 
+/** Within this long a browser has scrolled the feed smoothly to a message gone to. */
+const smoothScrollMs = 1500;
+
 /** A session with no new entries for longer than this counts as stopped, even if the turn has not ended. */
 const staleMs = 15 * 60_000;
 /** The feed follows new messages only from its very bottom: a line above it, the reader is reading the history. */
@@ -507,6 +510,8 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
   // a part more at a time, as many as the session opened with: a long session whole would be thousands of entries — a
   // phone's page thrown away for its size
   const loadEarlier = () => {
+    // the rest of the tail comes with it
+    widenNearTop = false;
     source?.close();
     startOver('updating');
     tail = tail === undefined ? undefined : tail + wholeTail;
@@ -518,13 +523,17 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
   // shows under the feed brought to the bottom before the browser tells of it — a mark, the working line — moved no one
   // up: it lets go of nothing.
   let scrolledTo = scroller.scrollTop;
+  /** Where the feed goes to a message, scrolled smoothly, and by when it is there. @type {{ top: number, by: number } | undefined} */
+  let going;
+  const isOnItsWay = () => going !== undefined && Math.abs(scroller.scrollTop - going.top) >= 1 && performance.now() < going.by;
   const onScroll = () => {
     const up = scroller.scrollTop < scrolledTo;
     scrolledTo = scroller.scrollTop;
     if (!shown) return;
     stuck = nearBottom() || (stuck && !up);
     jump.hidden = stuck;
-    if (widenNearTop && nearTop()) widen();
+    // the feed made anew stands where it was: on its way to a message it would never get there
+    if (widenNearTop && nearTop() && !isOnItsWay()) widen();
   };
   scroller.addEventListener('scroll', onScroll, { passive: true });
   jump.addEventListener('click', () => {
@@ -579,6 +588,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       // Long jump: most of the way instantly, the last screen smoothly, so the direction is visible.
       const distance = top - scroller.scrollTop;
       if (Math.abs(distance) > scroller.clientHeight * 2) scroller.scrollTop = top - Math.sign(distance) * scroller.clientHeight;
+      going = { top: Math.max(0, top), by: performance.now() + smoothScrollMs };
       scroller.scrollTo({ top, behavior: 'smooth' });
       // The highlight shows exactly where the jump landed; the animation restarts via a reflow.
       target.classList.remove('flash');

@@ -4,6 +4,8 @@
 // those a phone has laid out beside the one shown.
 
 const screenPx = 300;
+/** So far a feed scrolled smoothly goes with each frame. */
+const framePx = 100;
 /** @param {Element} feed */
 const messagePxIn = (feed) => (feed.ownerDocument.documentElement.dataset.width === 'full' ? 50 : 100);
 
@@ -18,6 +20,16 @@ const messagesOf = (feed) => [...feed.querySelectorAll('[data-anchor]')];
 export function layOutFeeds(window) {
   /** How far down each feed is scrolled, px. @type {WeakMap<Element, number>} */
   const scrolled = new WeakMap();
+  /** The smooth scroll each feed is on, if it is on one. @type {WeakMap<Element, object>} */
+  const smooth = new WeakMap();
+  /** @param {Element} feed @param {number} top */
+  const put = (feed, top) => {
+    const to = Math.max(0, Math.min(top, feed.scrollHeight - feed.clientHeight));
+    if (to === feed.scrollTop) return;
+    scrolled.set(feed, to);
+    // told with the next frame, as a browser tells it
+    window.requestAnimationFrame(() => feed.dispatchEvent(new window.Event('scroll')));
+  };
   new window.MutationObserver((changes) => {
     for (const { target } of changes) if (target instanceof window.Element && isFeed(target) && !isLaidOut(target)) scrolled.delete(target);
   }).observe(window.document, { subtree: true, attributes: true, attributeFilter: ['class'] });
@@ -42,17 +54,24 @@ export function layOutFeeds(window) {
       },
       /** @this {Element} @param {number} top */
       set(top) {
-        const to = Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight));
-        if (to === this.scrollTop) return;
-        scrolled.set(this, to);
-        // told with the next frame, as a browser tells it
-        window.requestAnimationFrame(() => this.dispatchEvent(new window.Event('scroll')));
+        // one scrolled smoothly stops where it is put
+        smooth.delete(this);
+        put(this, top);
       },
     },
     scrollTo: {
       /** @this {Element} @param {ScrollToOptions} to */
-      value({ top = 0 }) {
-        this.scrollTop = top;
+      value({ top = 0, behavior = 'auto' }) {
+        if (behavior !== 'smooth') return void (this.scrollTop = top);
+        const way = {};
+        smooth.set(this, way);
+        const go = () => {
+          if (smooth.get(this) !== way) return;
+          const before = this.scrollTop;
+          put(this, before + Math.max(-framePx, Math.min(top - before, framePx)));
+          if (this.scrollTop !== before) window.requestAnimationFrame(go);
+        };
+        go();
       },
     },
     getBoundingClientRect: {
