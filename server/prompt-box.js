@@ -28,7 +28,7 @@ const typedLooks = { still: 60, most: 1200 };
 const sendTries = 3;
 /** Keys sent to herdr at once, erasing. */
 const eraseChunk = 100;
-/** Backspaces more than the box shows, for the breaks it draws in a long line. */
+/** Keys more than the box shows letters: it draws breaks in a long line, and no blanks at the end of its text. */
 const eraseMore = 10;
 /** How many times a box is erased before it is let be. */
 const eraseTries = 3;
@@ -243,7 +243,7 @@ export async function clearDraft(terminal, draftOf) {
   const draft = await steadyDraft(terminal, draftOf);
   if (!draft.ok) return draft;
   if (draft.text === '') return { ok: true, cleared: false };
-  const length = [...draft.text].length;
+  const length = [...draft.text].length + eraseMore;
   if (!(await erase(terminal, length)) || !(await erase(terminal, length, 'delete'))) return { ok: false, error: 'send-failed' };
   return (await emptied(terminal, draftOf, briefLooks)) ? { ok: true, cleared: true } : { ok: false, error: 'box-not-cleared' };
 }
