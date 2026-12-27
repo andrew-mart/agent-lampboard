@@ -177,8 +177,7 @@ async function openPicker(terminal) {
 }
 
 /**
- * The draft in the box, off the screen with its styles: with messages in the queue the empty box shows a hint about them,
- * the first letter under the cursor in reverse video — as text that letter reads as one typed.
+ * The draft in the box, off the screen with its styles: what an empty box suggests, or tells of its queue, is none.
  * @param {string | undefined} styled
  * @returns {import('./prompt-box.js').Draft}
  */
@@ -186,15 +185,14 @@ function draftOf(styled) {
   if (styled === undefined) return { ok: false, error: 'asking' };
   const screen = plainScreen(styled);
   if (hasBtwPanel(screen)) return { ok: false, error: 'asking' };
-  if (holdsQueued(styled)) return { ok: true, text: '' };
   const text = shownInBox(screen);
   return text === undefined ? { ok: false, error: 'asking' } : { ok: true, text, isCut: inputBox(screen) === undefined };
 }
 
 /**
- * What waits in the queue taken back out of the terminal: ↑ on the empty box puts every queued message into it, the turn
- * under way going on. Nothing queued, or a draft in the box, and nothing is pressed: ↑ would bring back an old prompt, or
- * move in the draft.
+ * What waits in the queue taken back out of the terminal: ↑ on the empty box puts every queued message into it — a command for
+ * the shell only when there are no others — the turn under way going on. Nothing queued, or a draft in the box, and nothing is
+ * pressed: ↑ would bring back an old prompt, or move in the draft.
  * @param {ClaudeTerminal} terminal
  * @param {import('./composer.js').QueueAsked} asked
  * @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>}
