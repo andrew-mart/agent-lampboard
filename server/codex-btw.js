@@ -6,13 +6,17 @@
 import { settleOn } from './agent-terminal.js';
 import { takeOut } from './codex-box.js';
 import { codexInputBox, codexPlaceholder, codexSwitchKey, showsSideConversation, showsWorking } from './codex-screen.js';
-import { enterCommand } from './prompt-box.js';
+import { enterCommand, typeIntoBox } from './prompt-box.js';
 
 /** A side answer takes as long as Codex thinks: up to a few minutes. */
 const answerStepMs = 500;
 const answerLooks = 360;
 /** How long a side conversation drawn beside the thread takes to be written: Codex writes it with its question. */
 const openLooks = 60;
+/** A text of more characters, pasted, stands in Codex's box as a mark. */
+const shownAtMost = 1000;
+/** The command, and the blank before its question. */
+const command = '/btw ';
 
 /**
  * @param {import('./agent-terminal.js').AgentTerminal & { recent: () => Promise<string | undefined> }} terminal — recent:
@@ -27,7 +31,7 @@ export async function driveCodexBtw(terminal, { question: asked, beside }) {
   if (screen === undefined || box === undefined || showsSideConversation(screen)) return { ok: false, error: 'screen-unreadable' };
   // a draft typed in the terminal would run into the question
   if (box !== codexPlaceholder) return { ok: false, error: 'box-not-empty' };
-  if (!(await enterCommand(terminal, `/btw ${asked}`))) return notAsked(terminal, asked);
+  if (!(await ask(terminal, asked))) return notAsked(terminal, asked);
   // Codex draws the side conversation beside the thread and keeps it: it is a session to go to, once Codex wrote it
   for (let look = 0; look < openLooks; look++) {
     const side = await beside();
@@ -59,13 +63,25 @@ export async function driveCodexBtw(terminal, { question: asked, beside }) {
 }
 
 /**
- * Takes the question back out of the box, where Codex left it — its command taken, or not even that.
+ * The question entered as Codex's command. No command is read out of a mark: the name of it goes into the box before a long one.
+ * @param {import('./agent-terminal.js').AgentTerminal} terminal
+ * @param {string} question
+ * @returns {Promise<boolean>} — false: it was not entered
+ */
+async function ask(terminal, question) {
+  const whole = command + question;
+  if (whole.length <= shownAtMost) return enterCommand(terminal, whole);
+  return (await typeIntoBox(terminal, command)).ok && enterCommand(terminal, question);
+}
+
+/**
+ * Takes the question back out of the box, where Codex left it: its command taken, or not even that, or nothing but the command's name.
  * @param {import('./agent-terminal.js').AgentTerminal} terminal
  * @param {string} asked
  * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
 async function notAsked(terminal, asked) {
-  if (!(await takeOut(terminal, asked))) await takeOut(terminal, `/btw ${asked}`);
+  for (const left of [asked, command + asked, command]) if (await takeOut(terminal, left)) break;
   return { ok: false, error: 'not-asked' };
 }
 

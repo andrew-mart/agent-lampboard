@@ -194,19 +194,13 @@ export async function warnOfScreen(terminal, what) {
 }
 
 /**
- * A command of the agent's own — /btw, /rewind — typed into its empty box, and entered once the box shows it. Of one so long that
- * Codex shows the mark of a paste for it no command is read, and it would go as a prompt: it is taken out again.
+ * A command of the agent's own — /btw, /rewind — typed into its empty box, and entered once the box shows it.
  * @param {AgentTerminal} terminal
  * @param {string} command
  * @returns {Promise<boolean>} — false: it was not entered
  */
 export async function enterCommand(terminal, command) {
-  const typed = await typeIntoBox(terminal, command);
-  if (!typed.ok) return false;
-  const shown = terminal.box.textIn(typed.screen);
-  if (shown === undefined || showsEndOf(shown, command)) return terminal.keys('enter');
-  await emptyBox(terminal, shown);
-  return false;
+  return (await typeIntoBox(terminal, command)).ok && terminal.keys('enter');
 }
 
 /**
