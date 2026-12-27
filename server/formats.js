@@ -1,6 +1,6 @@
 // @ts-check
-// What differs between the agents for whoever reads their transcripts. server/transcripts.js and its cache ask this table
-// and compare no agent by name. A new agent needs a line here, and its files found in server/sessions.js.
+// What differs between the agents for whoever reads their transcripts. server/transcripts.js, its cache and server/desks.js
+// ask this table and compare no agent by name. A new agent needs a line here, and its files found in server/sessions.js.
 import { createAgyReading } from './agy.js';
 import { createCodexReading } from './codex.js';
 
@@ -24,8 +24,12 @@ import { createCodexReading } from './codex.js';
  * @property {boolean} keepsRewound What was rewound stays in the transcript, and nothing in it tells of the rewind until the
  *   next prompt.
  * @property {boolean} logsRewinds The agent tells its rewinds in a log of its own (agy-live.js).
+ * @property {boolean} showsStopped The agent goes on showing a prompt that it was stopped at before it began on it. Where it
+ *   does not, it takes the prompt back into its box, though the transcript may have it.
  * @property {boolean} mayCutPrompts A long prompt may reach the agent with a piece missing (prompt-cuts.js).
  * @property {boolean} namesSubagents The transcript tells by itself which conversation each subagent is.
+ * @property {boolean} worksWhereItRuns The work of a session is in the folder that it runs in now. Otherwise it is in the one
+ *   that the session started in, wherever it went since (desks.js).
  */
 
 /** @type {Readonly<Record<Agent, Format>>} */
@@ -35,9 +39,12 @@ export const formats = {
     lineStandsAlone: true,
     keepsRewound: true,
     logsRewinds: false,
+    showsStopped: false,
     mayCutPrompts: true,
     // it does once a subagent is done. The files beside it tell of one at work, too
     namesSubagents: false,
+    // its project stays the folder that it started in, wherever cd takes it
+    worksWhereItRuns: false,
   },
   codex: {
     reading: createCodexReading,
@@ -46,8 +53,11 @@ export const formats = {
     // Codex goes on in a new file, which is read in the place of what was rewound
     keepsRewound: false,
     logsRewinds: false,
+    showsStopped: true,
     mayCutPrompts: false,
     namesSubagents: false,
+    // each turn tells the folder that it works in
+    worksWhereItRuns: true,
   },
   agy: {
     reading: createAgyReading,
@@ -55,7 +65,10 @@ export const formats = {
     lineStandsAlone: false,
     keepsRewound: true,
     logsRewinds: true,
+    showsStopped: true,
     mayCutPrompts: true,
     namesSubagents: true,
+    // agy tells one folder of a conversation: it is both
+    worksWhereItRuns: false,
   },
 };

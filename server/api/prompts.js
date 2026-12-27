@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { withAttachedImages } from '../../public/model/attachments.js';
 import { parseDialogAnswer } from '../../public/model/dialog.js';
 import { text } from '../../public/model/narrow.js';
-import { stoppedPrompt, unansweredPrompt } from '../branch.js';
+import { unansweredPrompt } from '../branch.js';
 import { fieldsOf, readBody, refuse, sendJson, sendPicture } from '../http.js';
 import { needsPromptFileForImages, readPromptLine } from '../prompt-files.js';
 import { createCutWatch } from '../prompt-cuts.js';
@@ -20,7 +20,6 @@ import { maxChunkBytes, maxImageBytes, maxUploads, parseImages, parseImageType, 
  * @typedef {object} PromptsDeps
  * @property {import('../composer.js').Composer} composer
  * @property {import('../transcripts.js').Transcripts} transcripts
- * @property {Pick<import('../sessions.js').SessionIndex, 'info'>} sessions
  * @property {Pick<import('../viewer-state.js').ViewerState, 'uploads' | 'promptFiles' | 'phrases' | 'promptsSent'>} state
  *
  * A prompt as a page sent it.
@@ -51,7 +50,7 @@ const rewindActions = ['both', 'conversation', 'code', 'summarize-from', 'summar
  * @param {PromptsDeps} deps
  * @returns {import('../http.js').Addresses}
  */
-export function promptAddresses({ composer, transcripts, sessions, state }) {
+export function promptAddresses({ composer, transcripts, state }) {
   const { uploads, promptFiles, phrases, promptsSent } = state;
   // a prompt the agent wrote down with a piece gone: the agent is stopped, the prompt held whole for a page (prompt-cuts.js)
   const cuts = createCutWatch({
@@ -188,19 +187,14 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
   }
 
   /**
-   * The turn stopped, as Esc in the terminal does it. A prompt Claude had not started on goes back to the page's box; if it
-   * reached the transcript anyway, the feed hides it at once, as the terminal does. agy puts nothing back into its box: the
-   * prompt it had done nothing for yet goes back to the page's box from its conversation — and stays in the feed, as agy's
-   * terminal shows it, marked interrupted.
+   * The turn stopped, as Esc in the terminal does it. A prompt the agent had not started on goes back to the page's box: out
+   * of the terminal's, where Claude Code puts it, or from the conversation, for agy puts nothing back. The feed goes on showing
+   * it if the terminal does.
    * @param {ToldOfSession} told
    */
   async function interrupt({ session, response }) {
     const reply = await composer.interrupt(session, async () => unansweredPrompt((await conversationOf(session)).entries));
-    const staysInFeed = async () => (await sessions.info(session))?.agent === 'agy';
-    if (!reply.ok || reply.prompt === undefined || (await staysInFeed())) return sendJson(response, reply);
-    const stopped = stoppedPrompt((await conversationOf(session)).entries, reply.prompt);
-    // the stopped prompt is the latest there is
-    if (stopped !== undefined) await transcripts.of(session).noteRewind({ rewoundFrom: stopped, lastPrompt: stopped });
+    if (reply.ok && reply.prompt !== undefined) await transcripts.of(session).noteStopped(reply.prompt);
     return sendJson(response, reply);
   }
 

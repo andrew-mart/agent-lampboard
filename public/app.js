@@ -6,6 +6,7 @@ import { afterLook } from './model/after-look.js';
 import { parseSkills } from './model/command-suggest.js';
 import { askerNames } from './model/composer.js';
 import { parseComputersNow } from './model/computers.js';
+import { feedTraits } from './model/feed-traits.js';
 import { placeOf, sideLinks } from './model/herdr.js';
 import { whereItRan } from './model/history.js';
 import { folderOf, whereItRuns } from './model/opened.js';
@@ -290,9 +291,9 @@ function mountFeed(id, agent, startAt) {
     queue: { sendNow: sendQueue, takeBack: takeBackQueue },
     startAt,
     openFeed: feedHub.open,
-    // the skills a Codex answer may name by $ — $show — made buttons as its slash commands are, once the viewer tells
-    // the session's (server/commands.js)
-    ...(agent === 'codex' ? { skills: askViewer('/api/commands', { session: id }).then(parseSkills) } : {}),
+    // a skill that an answer names is made a button as its slash commands are, once the viewer tells the session's
+    // (server/commands.js)
+    ...(feedTraits[agent].namesSkills ? { skills: askViewer('/api/commands', { session: id }).then(parseSkills) } : {}),
     keeping: {
       load: () => feedKeeper.read(id),
       save: (feed) => void feedKeeper.save(id, feed),
@@ -395,10 +396,8 @@ function openSession(id) {
     phrases,
     // a dialog in the terminal — /mcp sent opened it: the slash commands sent may never be written down
     onDialog: view.forgetSentCommands,
-    // agy stopped writes nothing of it: its calls still waiting once it is at its prompt were cut short. Claude Code
-    // and Codex write what was stopped, and a call of theirs waits for an answer at the prompt
     onAtPrompt: (at) => {
-      if (agent === 'agy') view.agentAtPrompt(at);
+      if (!feedTraits[agent].writesStops) view.agentAtPrompt(at);
     },
     placeOf: () => whereItRan(id, state.now()),
   });

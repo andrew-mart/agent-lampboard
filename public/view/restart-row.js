@@ -4,7 +4,7 @@
 // a different launcher. The row is there while one of them runs the session in herdr (style.css: .head-detail).
 import { compactAtOf } from '../model/agy-compact.js';
 import { askerNames } from '../model/composer.js';
-import { placeOf } from '../model/herdr.js';
+import { agentOfSession, placeOf } from '../model/herdr.js';
 import { isRecord } from '../model/narrow.js';
 import { paneAddress } from '../model/page-address.js';
 import { askViewer } from './ask-viewer.js';
@@ -240,10 +240,9 @@ function exitButton(sessionId, { exit, willLead }) {
     button,
     /** @param {HerdrLayout} layout */
     show(layout) {
-      const pane = placeOf(layout, { kind: 'session', id: sessionId })?.pane;
-      const quitting = pane?.agent === 'claude' || pane?.agent === 'codex' || pane?.agent === 'agy' ? pane.agent : undefined;
+      const quitting = agentOfSession(layout, sessionId);
       button.hidden = quitting === undefined;
-      paneId = pane?.id;
+      paneId = placeOf(layout, { kind: 'session', id: sessionId })?.pane.id;
       if (quitting !== undefined) agent = askerNames[quitting];
       if (button.hidden || standing() === 'ready') stand('ready');
     },

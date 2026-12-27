@@ -1,6 +1,6 @@
 // @ts-check
 // The microphone and playback device belong to the page, including when the terminal runs on another computer.
-import { agentOfSession } from '../model/herdr.js';
+import { takesCalls } from '../model/box-offers.js';
 import { isRecord } from '../model/narrow.js';
 import { sessionAddress } from '../model/page-address.js';
 import { h } from './dom.js';
@@ -159,8 +159,8 @@ export function createVoiceDock({ placeOf = () => undefined, onChange = () => {}
   function update(layout) {
     if (!layout.herdr) return;
     for (const [id, call] of calls) {
-      if (agentOfSession(layout, id) !== 'codex') call.stop();
-      else call.origin.textContent = nameOf(id);
+      if (takesCalls(layout, id)) call.origin.textContent = nameOf(id);
+      else call.stop();
     }
   }
 

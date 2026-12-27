@@ -67,6 +67,9 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **Agents**: `server/agents.js` (`createAgents`) has an entry for each (`Agent`): its sessions in herdr's tabs, one of them in its pane, its commands, usage and models.
   An agent's modules are `server/claude-*.js`, `server/codex-*.js`, `server/agy-*.js`: `-tabs` finds its panes and starts it, `-terminal` carries out the page's commands, `-screen` reads its screen.
   One more agent is one more entry there, a line in `server/formats.js` on how to read its transcripts, and its files found in `server/sessions.js`.
+  For the page it is a line in each `Record<Agent, …>` of `public/`, such as `public/model/box-offers.js` and `public/model/feed-traits.js`.
+  Once its name is in `Agent` of `public/model/composer.js`, the type check asks for all of this but the files. No check asks for the two places
+  where the page reads the name: `agentOfSession` in `public/model/herdr.js`, `sessionOf` in `public/model/session-list.js`.
 - **herdr**: `server/herdr-view.js` tells what herdr shows (`layout`) and carries out the page's commands to it (`carryOut`). `server/terminal.js` has a pane's terminal for the page.
 - **Transcripts**: `server/sessions.js` (`createSessionIndex`) finds sessions and their files, `server/transcripts.js` (`createTranscripts`) reads what is in one.
   `server/stream.js` (`streamTranscript`) sends a feed and what is added to it, `server/branch.js` tells what was rewound.

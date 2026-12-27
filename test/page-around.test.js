@@ -165,7 +165,7 @@ test('Over a session stands that its agent works, until it ends the turn: the br
 });
 
 // Antigravity CLI stopped writes nothing of it, the others do
-for (const { agent, status } of /** @type {const} */ ([{ agent: 'agy', status: 'idle' }, { agent: 'claude', status: 'working' }])) {
+for (const { agent, status } of /** @type {const} */ ([{ agent: 'agy', status: 'idle' }, { agent: 'claude', status: 'working' }, { agent: 'codex', status: 'working' }])) {
   test(`A prompt of ${agent} nothing was written after, the agent at its prompt again, is taken for ${status === 'idle' ? 'stopped' : 'being worked on'}`, async (t) => {
     const asked = session({ title: 'Sort the photos', cwd: '/home/ann/photos', minutesAgo: 1, agent, said: [prompt('Sort them')] });
     const page = await openPage(t, { sessions: [asked], herdr: { photos: { sort: { session: asked } } } }, { at: `#/${asked.id}` });

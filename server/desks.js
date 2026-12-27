@@ -17,6 +17,7 @@ import { isRecord, recordOf, text } from '../public/model/narrow.js';
 import { changePins } from '../public/model/pins.js';
 import { deskFolder, deskPathIn, withNoteChange } from './desk-files.js';
 import { folderKey, withOlderKeysOf } from './folders.js';
+import { formats } from './formats.js';
 import { createStateFile, fileBehind } from './state-file.js';
 
 /**
@@ -44,11 +45,11 @@ const noDesk = { path: undefined, notes: [], pins: [], history: [] };
 const noSuchDesk = { ok: false, error: 'no-desk' };
 
 /**
- * The folder a session's work is in, for its desk: the one it started in; Codex's, the one it runs in.
+ * The folder a session's work is in, for its desk.
  * @param {{ agent: import('../public/model/composer.js').Agent, cwd: string | undefined, startedIn: string | undefined }} session
  */
 export function workFolderOf({ agent, cwd, startedIn }) {
-  return agent === 'codex' ? cwd : startedIn;
+  return formats[agent].worksWhereItRuns ? cwd : startedIn;
 }
 
 /**
