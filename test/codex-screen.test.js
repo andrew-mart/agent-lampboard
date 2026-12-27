@@ -300,12 +300,14 @@ test('A list quoted in the conversation, or typed into the box, is nothing that 
     [...quoted('enter select · esc back'), ...under(['› Ask Codex to do anything'], ['  esc to interrupt'])],
     [...quoted('enter to submit answer | esc to interrupt'), ...under(['› Ask Codex to do anything'], ['  ← for agents · ? for shortcuts'])],
     [...quoted('enter select · esc back'), ...under(['› Why this one?'], ['  tab to queue message'])],
+    // an earlier Codex, and the column that the keys do not go to, have no rules about the box
+    [...quoted('enter to submit answer | esc to interrupt'), '› Why this one?', '', '  tab to queue message'],
     under(['› It asks this:', '  › 1. Yes, continue anyway', '    2. Cancel', '', '  enter to submit answer | esc to interrupt'], []),
   ].map((lines) => lines.join('\n'));
 
   assert.deepEqual(
     screens.map((screen) => [codexInputBox(screen)?.split('\n')[0], codexDialog(screen)]),
-    [...Array.from({ length: 4 }, () => ['Ask Codex to do anything', undefined]), ['Why this one?', undefined], ['It asks this:', undefined]],
+    [...Array.from({ length: 4 }, () => ['Ask Codex to do anything', undefined]), ['Why this one?', undefined], ['Why this one?', undefined], ['It asks this:', undefined]],
   );
 });
 

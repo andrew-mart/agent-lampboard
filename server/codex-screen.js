@@ -170,7 +170,7 @@ const answeringKey = /\benter to (?:submit|confirm)\b/i;
  * @param {readonly string[]} lines
  */
 function endsInAnsweringKeys(lines) {
-  const keys = lines.findLastIndex((line, at) => answeringKey.test(`${line.trim()} ${(lines[at + 1] ?? '').trim()}`));
+  const keys = lines.findLastIndex((line) => answeringKey.test(line));
   return keys !== -1 && !lines.slice(keys).some((line) => isBoxLine(line) || ruleLine.test(line) || boxFooter.test(line));
 }
 
