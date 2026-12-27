@@ -4,12 +4,12 @@
 // page shows. And what a page asks about a feed besides: a picture in it, an entry whole, the prompts before those shown, the
 // subagents and the commands that its session has at work in the background.
 import { fileURLToPath } from 'node:url';
+import { isSessionId, isSubagentId } from '../../public/model/ids.js';
 import { holderOf } from '../agents.js';
 import { createChanges } from '../changes.js';
 import { feedVersion } from '../feed-version.js';
 import { createFeedPages } from '../feeds.js';
 import { eventStream, fieldsOf, refuse, sendJson, sendPicture, sendRevalidated } from '../http.js';
-import { isSessionId } from '../ids.js';
 import { imageLinks, withImageLinks } from '../images.js';
 import { earlierPrompts, openingPart, streamTranscript } from '../stream.js';
 import { readTaskOutput, seenTasks } from '../tasks.js';
@@ -24,8 +24,8 @@ import { readTaskOutput, seenTasks } from '../tasks.js';
  * @property {import('../transcripts.js').Transcripts} transcripts
  * @property {Pick<import('../sessions.js').SessionIndex, 'snapshot'>} sessions
  * @property {Readonly<Record<import('../../public/model/composer.js').Agent, Pick<import('../agents.js').Agent, 'holds' | 'statusOf'>>>} agents
- * @property {Pick<import('../herdr-view.js').HerdrView, 'layout' | 'workspacesOf' | 'history'>} herdrView
- * @property {Pick<ViewerState, 'seen' | 'kept' | 'statusTold'>} state
+ * @property {Pick<ViewerState, 'statusTold'>} state
+ * @property {import('../http.js').Topics} topics What every page shows, of all the groups of addresses.
  * @property {number} pollMs How often a transcript that a page follows is read.
  * @property {number} changesEveryMs How often what every page shows is looked at.
  *
@@ -41,7 +41,7 @@ import { readTaskOutput, seenTasks } from '../tasks.js';
  * @param {FeedsDeps} deps
  * @returns {Promise<import('../http.js').Addresses>}
  */
-export async function feedAddresses({ transcripts, sessions, agents, herdrView, state, pollMs, changesEveryMs }) {
+export async function feedAddresses({ transcripts, sessions, agents, state, topics, pollMs, changesEveryMs }) {
   // a page goes on from its copy of a feed while the entries are read as they were for it (feed-version.js)
   const readers = ['../transcript-cache.js', '../stream.js'].map((file) => fileURLToPath(new URL(file, import.meta.url)));
   const version = await feedVersion(readers);
@@ -74,17 +74,10 @@ export async function feedAddresses({ transcripts, sessions, agents, herdrView, 
   function lookForChanges() {
     const changes = createChanges({
       snapshot: sessions.snapshot,
-      topics: {
-        herdr: (read) => herdrView.layout(async () => (await read()).sessions),
-        seen: () => state.seen.all(),
-        kept: () => state.kept.all(),
-        workspaces: async (read) => herdrView.workspacesOf((await read()).sessions),
-        history: () => herdrView.history(),
-        sessions: async (read) => (await read()).revision,
-      },
-      async tell(topics, read) {
-        const observed = topics.includes('sessions') ? (await read()).observed : undefined;
-        pages.tellAll('changed', { topics, observed });
+      topics,
+      async tell(changed, read) {
+        const observed = changed.includes('sessions') ? (await read()).observed : undefined;
+        pages.tellAll('changed', { topics: changed, observed });
       },
     });
     /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -283,11 +276,6 @@ function feedToWatch(body) {
 /** A page's name for itself, or for a feed it follows. @param {unknown} name @returns {name is string} */
 function isName(name) {
   return typeof name === 'string' && /^[\w-]{1,64}$/.test(name);
-}
-
-/** @param {unknown} id @returns {id is string} */
-function isSubagentId(id) {
-  return typeof id === 'string' && /^[0-9a-z]{1,64}$/i.test(id);
 }
 
 /** Whether it may be a token of the viewer's (stream.js): those are short. @param {unknown} token @returns {token is string} */

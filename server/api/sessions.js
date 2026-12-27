@@ -2,11 +2,11 @@
 // The sessions there are, and what stands beside one: what git says of the folder it works in, the "/" commands that its agent
 // has for it, the agents' models to choose from and how much of their accounts is used.
 import { placeOf } from '../../public/model/herdr.js';
+import { isPaneId, isSessionId } from '../../public/model/ids.js';
 import { holderOf } from '../agents.js';
 import { branchChanges, branchFileDiff } from '../branch-changes.js';
 import { isCommit, readBranch } from '../git.js';
 import { refuse, sendJson } from '../http.js';
-import { isPaneId, isSessionId } from '../ids.js';
 import { sessionFolder } from '../session-folder.js';
 
 /**
@@ -45,6 +45,7 @@ export function sessionAddresses({ sessions, agents, herdrView }) {
       }),
       ...ofAgents(),
     },
+    topics: { sessions: async (read) => (await read()).revision },
     ofSession: {
       get: {
         // its agent's commands, and the skills of the folder it started in — its project's, where Claude Code finds them, though

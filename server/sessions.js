@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { interpretEntry } from '../public/model/entry.js';
+import { isSubagentId } from '../public/model/ids.js';
+import { createAttempts } from './attempts.js';
 import { claudeAnswerIn } from './claude-model.js';
 import { codexForkedFrom, codexGoesOnFrom, codexPromptsIn, codexTurnIn, codexUsageIn } from './codex.js';
 import { formats } from './formats.js';
@@ -37,7 +39,6 @@ import { lookBack, parseLine, readLineAt, tailsOf } from './tail.js';
 const sessionFileName = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 /** A Codex session's file: the session's id is the first one in its name — a file the session goes on in names its own after it. */
 const codexFileName = /^rollout-.*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f-]{36})?\.jsonl$/i;
-const subagentId = /^[\w-]{1,64}$/;
 const headBytes = 256 * 1024;
 const summaryBatch = 16;
 const recentMs = 24 * 60 * 60 * 1000;
@@ -87,8 +88,10 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   /** Where the file before a Codex session's next one leaves off: the next one's first line tells, and never changes. */
   /** @type {Map<string, number | undefined>} */
   const goesOnFrom = new Map();
-  /** The transcripts that could not be read when last tried. @type {Set<string>} */
-  const unreadable = new Set();
+  /** Each file, and each agent, is asked for by itself. */
+  const attempt = createAttempts();
+  /** agy's conversations as they were listed last. @type {readonly import('./agy-conversations.js').AgyConversation[]} */
+  let agyConversations = [];
   /** What agy says of each of its conversations, by its transcript: its title, folder and who runs it. */
   /** @type {Map<string, import('./agy-conversations.js').AgyFacts>} */
   const agyFacts = new Map();
@@ -120,7 +123,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    */
   async function allFiles(scan) {
     const rollouts = codexRoot === undefined ? [] : await codexDirectories(codexRoot, scan.read);
-    const agyConversations = agy === undefined ? [] : await agy.list();
+    if (agy !== undefined) agyConversations = await attempt("agy's conversations cannot be listed: they stay as they were", () => agy.list(), agyConversations);
     for (const { path, facts } of agyConversations) {
       const before = agyFacts.get(path);
       if (before?.title !== facts.title || before?.cwd !== facts.cwd || before?.kind !== facts.kind) {
@@ -280,10 +283,8 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    * @param {SessionFile} file
    */
   async function summarize(file) {
-    const lines = await linesOf(file);
-    if (lines === undefined) return sessionInfo(file, unknownSummary);
-    const read = summarizeSession(edgeRecords(lines, file.agent));
-    const summary = file.agent === 'agy' ? agySummary(read, agyFacts.get(file.path)) : read;
+    const summary = await attempt(`${file.path} cannot be read: its session is listed with no title`, () => summaryIn(file), undefined);
+    if (summary === undefined) return sessionInfo(file, unknownSummary);
     const info = sessionInfo(file, summary);
     summaries.set(file.path, { size: file.size, modifiedAt: file.modifiedAt, summary, info });
     ready = undefined;
@@ -291,21 +292,13 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   }
 
   /**
-   * Reads the start and end of a transcript. One that cannot be read now, as another user's cannot, is tried again when its
-   * session is next asked for, and the log tells of it once.
+   * Reads what the start and the end of a transcript tell of its session. One that cannot be read now, as another user's cannot,
+   * is tried again when its session is next asked for.
    * @param {SessionFile} file
-   * @returns {Promise<readonly string[] | undefined>}
    */
-  async function linesOf({ path }) {
-    try {
-      const lines = await edgeLines(await partsOf(path));
-      unreadable.delete(path);
-      return lines;
-    } catch (error) {
-      if (!unreadable.has(path)) console.error(`${path} cannot be read: its session is listed with no title`, error);
-      unreadable.add(path);
-      return undefined;
-    }
+  async function summaryIn({ path, agent }) {
+    const read = summarizeSession(edgeRecords(await edgeLines(await partsOf(path)), agent));
+    return agent === 'agy' ? agySummary(read, agyFacts.get(path)) : read;
   }
 
   /**
@@ -370,7 +363,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    */
   async function findSubagent(file, agentId) {
     // the id comes from a transcript and may be anything, so it must not lead out of the folder
-    if (!subagentId.test(agentId)) return undefined;
+    if (!isSubagentId(agentId)) return undefined;
     const path = file.agent === 'agy' ? agy?.transcriptPath(agentId) : join(subagentsFolder(file), `agent-${agentId}.jsonl`);
     return path !== undefined && (await exists(path)) ? { agent: file.agent, parts: [{ path, end: undefined }] } : undefined;
   }

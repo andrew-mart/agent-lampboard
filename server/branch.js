@@ -194,35 +194,36 @@ export function countedEntries({ entries, rewoundFrom }) {
  * the session that is open reads the transcript again, and has back what was rewound.
  *
  * The rewind stands only in a transcript that holds the prompt it was made after. A fork gets a transcript of its own with
- * its first rewind, and what was rewound is not in it.
+ * its first rewind, and what was rewound is not in it. A transcript that is written anew may be without it for a moment: that
+ * it is missing does not tell that the conversation went on.
  *
  * Each entry is looked at once. The transcript cache appends to one array while the generation stays. Another array starts
  * a new search, even with as many entries.
  * @param {Rewind} rewind
  * @param {number} entriesThen How many entries the transcript had when the session was rewound.
- * @returns {(entries: readonly { link: Link }[]) => string | undefined} It gives the first entry taken away while the rewind
- *   stands.
+ * @returns {(entries: readonly { link: Link }[]) => 'missing' | 'standing' | 'over'} It tells how the rewind is in a transcript:
+ *   missing, if the prompt it was made after is not there; over, once the transcript tells more.
  */
 export function createPageRewind({ rewoundFrom, lastPrompt }, entriesThen) {
   // a weak map does not keep the entries of a file that the cache has let go of
-  /** @type {WeakMap<readonly { link: Link }[], { count: number, phase: 'before' | 'standing' | 'past', gone: Set<string> }>} */
+  /** @type {WeakMap<readonly { link: Link }[], { count: number, phase: 'missing' | 'standing' | 'over', gone: Set<string> }>} */
   const positions = new WeakMap();
   return (entries) => {
     let position = positions.get(entries);
     if (!position || position.count > entries.length) {
-      position = { count: 0, phase: 'before', gone: new Set([rewoundFrom]) };
+      position = { count: 0, phase: 'missing', gone: new Set([rewoundFrom]) };
       positions.set(entries, position);
     }
     const { gone } = position;
-    while (position.count < entries.length && position.phase !== 'past') {
+    while (position.count < entries.length && position.phase !== 'over') {
       const isSince = position.count >= entriesThen;
       const { uuid, parent, turn, leaf } = entries[position.count++]?.link ?? {};
       if (uuid !== undefined && parent !== undefined && gone.has(parent)) gone.add(uuid);
-      if (position.phase === 'before') {
+      if (position.phase === 'missing') {
         if (uuid === lastPrompt) position.phase = 'standing';
-      } else if (turn || (isSince && leaf !== undefined && gone.has(leaf))) position.phase = 'past';
+      } else if (turn || (isSince && leaf !== undefined && gone.has(leaf))) position.phase = 'over';
     }
-    return position.phase === 'standing' ? rewoundFrom : undefined;
+    return position.phase;
   };
 }
 

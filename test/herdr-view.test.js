@@ -486,6 +486,7 @@ function tabsHerdr({
     }
     if (subject === 'workspace' && command === 'create') {
       changes.push(args.join(' '));
+      if (fails) return { ok: false, error: 'invalid_params', missing: false };
       return { ok: true, json: { result: { type: 'workspace_created', workspace: { workspace_id: 'w5' }, tab: { tab_id: 'w5:t1' }, root_pane: { pane_id: 'w5:p1' } } }, text: '' };
     }
     if (subject !== 'tab') return fakeHerdr({ workspaces: [{ workspace_id: 'w2', label: 'web' }], tabs, panes })(args);
@@ -823,6 +824,28 @@ test('moveTabToWorkspace_Should_MoveItsPanesIntoNewTabThere_NamedAsItWas', async
         'pane move w2:p3 --new-tab --workspace w3 --no-focus',
       ],
     },
+  );
+});
+
+// herdr's reply is another version's, or lacks what it told before
+test('A tab whose new place herdr does not tell is not moved further, and a pane without a new id is left out of what is told', async () => {
+  const shown = fakeHerdr({
+    workspaces: [{ workspace_id: 'w2', label: 'garden' }, { workspace_id: 'w3', label: 'recipes' }],
+    tabs: [{ tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'seeds', agent_status: 'idle' }],
+    panes: ['w2:p1', 'w2:p2'].map((id) => ({ pane_id: id, workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/dev/garden' })),
+  });
+  /** Moves the tab, herdr telling this of each pane in turn. @param {readonly object[]} told */
+  const moving = async (...told) => {
+    let moves = 0;
+    /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
+    const herdr = async (args) => (args[1] === 'move' ? { ok: true, json: { result: { move_result: told[moves++] } }, text: '' } : shown(args));
+    const outcome = await viewOf({ herdr }).carryOut('moveTabToWorkspace', { tab: 'w2:t1', workspace: 'w3' });
+    return { outcome, moves };
+  };
+
+  assert.deepEqual(
+    [await moving({ pane: { pane_id: 'w3:p2' } }), await moving({ created_tab: { tab_id: 'w3:t2' } }, { pane: { pane_id: 'w3:p3' } })],
+    [{ outcome: { ok: false, error: 'failed' }, moves: 1 }, { outcome: { ok: true, panes: [{ from: 'w2:p2', to: 'w3:p3' }] }, moves: 2 }],
   );
 });
 
@@ -1912,6 +1935,17 @@ test('restart_Should_QuoteAModelsName_ForTheShell', async () => {
 
 // What cannot be started — Claude Code through GPT by a viewer with no command for that — opens no tab or workspace either:
 // an empty one would be left behind
+test('A tab or a workspace that herdr does not open is told as not opened, and nothing is started for it', async () => {
+  const herdr = tabsHerdr({ fails: true });
+  const view = await tabsView(herdr);
+  const folder = tempDir('ccw-shop-');
+
+  const outcomes = [await view.carryOut('createTab', { tab: 'w2:t1', start: 'claude', label: 'tests' }), await view.carryOut('duplicateTab', { tab: 'w2:t1' }), await view.carryOut('createWorkspace', { label: 'shop', folder, start: 'claude', create: false })];
+
+  assert.deepEqual(outcomes, Array(3).fill({ ok: false, error: 'failed' }));
+  assert.deepEqual(herdr.changes, ['tab create --workspace w2 --cwd D:/shop', 'tab create --workspace w2 --cwd D:/shop', `workspace create --label shop --cwd ${folder}`]);
+});
+
 test('A tab or workspace is not opened for an agent the viewer cannot start', async () => {
   const { view, changes } = runningTab({}, { claudeModelOf: async () => ({ model: 'gpt-6-sol', at: 1 }), sessions: sessionsOf({ id: closed }) });
   await view.layout();

@@ -43,7 +43,9 @@ export function createLanguageServers({ kinds, isWorkedIn, idleMs, answerMs, ret
   const running = new Map();
   /** When a server ended by itself, by its project. @type {Map<string, number>} */
   const broken = new Map();
-  /** @type {Map<string, { at: number, project: ReturnType<ServerKind['projectOf']> }>} */
+  /** A look-up may be under way then: a server it started would be stopped by nobody. */
+  let isClosed = false;
+  /** The projects found lately, by the kind and the folder. @type {Map<string, { at: number, project: ReturnType<ServerKind['projectOf']> }>} */
   const projects = new Map();
 
   /** @param {string} key */
@@ -73,10 +75,10 @@ export function createLanguageServers({ kinds, isWorkedIn, idleMs, answerMs, ret
   /**
    * @param {ServerKind} kind
    * @param {import('./language-kinds.js').ServedProject} project
-   * @returns {LanguageServer | undefined} — none: it ended by itself a moment ago
+   * @returns {LanguageServer | undefined} — none: it ended by itself a moment ago, or none is to be started any more
    */
   const serverOf = (kind, project) => {
-    if (Date.now() - (broken.get(project.key) ?? -Infinity) < retryMs) return undefined;
+    if (isClosed || Date.now() - (broken.get(project.key) ?? -Infinity) < retryMs) return undefined;
     const one = running.get(project.key) ?? start(kind, project);
     one.usedAt = Date.now();
     clearTimeout(one.idle);
@@ -90,11 +92,12 @@ export function createLanguageServers({ kinds, isWorkedIn, idleMs, answerMs, ret
    * @param {string | undefined} repository
    */
   const projectOf = (kind, file, repository) => {
-    const folder = dirname(file);
-    const known = projects.get(folder);
+    // files of two languages may lie in one folder, and be of two projects
+    const asked = `${kinds.indexOf(kind)} ${dirname(file)}`;
+    const known = projects.get(asked);
     if (known !== undefined && Date.now() - known.at < projectKeptMs) return known.project;
     const project = kind.projectOf(file, repository);
-    projects.set(folder, { at: Date.now(), project });
+    projects.set(asked, { at: Date.now(), project });
     return project;
   };
 
@@ -126,6 +129,7 @@ export function createLanguageServers({ kinds, isWorkedIn, idleMs, answerMs, ret
       }
     },
     close: () => {
+      isClosed = true;
       for (const key of [...running.keys()]) stop(key);
     },
   };

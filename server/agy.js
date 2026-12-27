@@ -196,7 +196,7 @@ function madeOf(raw, uuid, timestamp, state) {
 
 /** A command agy sent to the background, as its output says: its task, and the file its log goes to. */
 const sentToBackground = /Tool is running as a background task with task id: (\S+)/;
-const taskLog = /Task logs are available at: (file:\S+)/;
+const taskLog = /Task logs are available at: (file:[^\n]+)/;
 /** A subagent agy created, as its output says: its conversation. */
 const subagentMade = /Created the following subagent:[\s\S]*?"conversationId":\s*"([^"]+)"/;
 /**
@@ -206,7 +206,7 @@ const subagentMade = /Created the following subagent:[\s\S]*?"conversationId":\s
 const agyMessage = /\[Message\] timestamp=\S+ sender=(\S+) priority=\S+ content=([\s\S]*?)(?:\n<\/SYSTEM_MESSAGE>|$)/;
 /** A background command's end, as agy tells it: its task, how it ended, the first line of its result. */
 const taskEnd = /^Task id "(.+?)" (finished|was canceled) with result:\n([^\n]*)/;
-const backgroundLog = /\nLog: (file:\S+)/;
+const backgroundLog = /\nLog: (file:[^\n]+)/;
 
 /**
  * What a tool's output tells of background work it set going, as Claude Code tells it: a command sent to the
@@ -245,13 +245,22 @@ function backgroundEnd(said) {
 }
 
 /**
- * A file's path from its file: link, as agy gives it — a drive's letter kept, D:/shop.
+ * A path from its file: link, as agy gives it — a drive's letter kept, D:/shop.
  * @param {string} link
  * @returns {string}
  */
-function pathOf(link) {
-  const path = decodeURIComponent(link.replace(/^file:\/\//, ''));
+export function pathOf(link) {
+  const path = decoded(link.replace(/^file:\/\//, ''));
   return /^\/[A-Za-z]:/.test(path) ? path.slice(1) : path;
+}
+
+/** @param {string} address */
+function decoded(address) {
+  try {
+    return decodeURIComponent(address);
+  } catch {
+    return address; // it was never encoded: a folder may have a % in its name
+  }
 }
 
 /** @param {string} thinking @returns {Block} */

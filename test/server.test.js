@@ -15,6 +15,7 @@ import { gunzipSync } from 'node:zlib';
 import { tempDir } from '../test-support/temp-dir.js';
 import {execFileSync} from 'node:child_process';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
+import { lockForReading } from '../test-support/file-system.js';
 import { gitRepo } from '../test-support/git-repo.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { folderAddress } from '../public/model/folder-address.js';
@@ -22,6 +23,7 @@ import { readReply } from '../public/model/herdr-commands.js';
 import { isRecord } from '../public/model/narrow.js';
 import { palettes } from '../public/model/palettes.js';
 import { startServer } from '../server/app.js';
+import { tagOf } from '../server/http.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { createTranscripts } from '../server/transcripts.js';
 import { readCodexUsage } from '../server/usage.js';
@@ -594,18 +596,14 @@ test('page_Should_GetALucideIconOnItsOwn_AndNothingElseUnderItsIcons', async (t)
 
 // A page file's tag follows what is in it, not when it was written: an update of the viewer writes every file anew,
 // and a page that kept the file is told it has not changed, by the tag it kept, as long as what is in it has not
-test('pageFile_Should_KeepItsTag_WhenWrittenAnewTheSame', async (t) => {
+test('A page file is tagged by what is in it alone, under every build', async (t) => {
   const { port } = await withServer(t);
-  const file = fileURLToPath(import.meta.resolve('lucide-static/icons/wallet.svg'));
-  const written = await stat(file);
-  t.after(() => utimes(file, written.atime, written.mtime));
+  const wallet = await readFile(fileURLToPath(import.meta.resolve('lucide-static/icons/wallet.svg')));
 
   const first = await rawGet(port, '/b/0123abcd/vendor/lucide/icons/wallet.svg', {});
-  await utimes(file, new Date('2026-11-01T10:00:00Z'), new Date('2026-11-01T10:00:00Z'));
-  const anew = await rawGet(port, '/b/4567cdef/vendor/lucide/icons/wallet.svg', {});
   const asked = await rawGet(port, '/b/4567cdef/vendor/lucide/icons/wallet.svg', { 'If-None-Match': String(first.headers.etag) });
 
-  assert.deepEqual({ same: anew.headers.etag === first.headers.etag, statuses: [first.status, anew.status, asked.status] }, { same: true, statuses: [200, 200, 304] });
+  assert.deepEqual({ tag: first.headers.etag, statuses: [first.status, asked.status] }, { tag: tagOf(wallet), statuses: [200, 304] });
 });
 
 // An answer to a question goes to the session's terminal as the page gives it: to which question, what was pressed there, one's
@@ -679,17 +677,27 @@ test('tasks_Should_AnswerUnchangedListWithNotModified', async (t) => {
   );
 });
 
+/**
+ * Sets a subagent of the session's going in the background, "Find the routes".
+ * @param {string} file - the session's transcript
+ * @returns {Promise<(when: Date) => Promise<void>>} has the subagent write to its own transcript last at that time
+ */
+async function launchSubagent(file) {
+  const folder = join(file.replace(/[.]jsonl$/, ''), 'subagents');
+  await mkdir(folder, { recursive: true });
+  const transcript = join(folder, 'agent-aroutes.jsonl');
+  await writeFile(transcript, '{}');
+  const call = { type: 'assistant', uuid: 'a3', timestamp: '2026-10-09T07:04:00.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_routes', name: 'Agent', input: { description: 'Find the routes', subagent_type: 'Explore', prompt: 'Find them' } }] } };
+  const launched = { type: 'user', uuid: 'u4', timestamp: '2026-10-09T07:04:01.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_routes', content: 'Async agent launched successfully.' }] }, toolUseResult: { status: 'async_launched', isAsync: true, agentId: 'aroutes' } };
+  await appendFile(file, `${JSON.stringify(call)}\n${JSON.stringify(launched)}\n`);
+  return (when) => utimes(transcript, when, when);
+}
+
 // A subagent at work tells when it last wrote to its transcript: one silent for long has likely stopped without a word
 test('tasks_Should_TellWhenSubagentLastWrote', async (t) => {
   const { file, base } = await withServer(t);
-  const subagents = join(file.replace(/[.]jsonl$/, ''), 'subagents');
-  await mkdir(subagents, { recursive: true });
-  const transcript = join(subagents, 'agent-aroutes.jsonl');
-  await writeFile(transcript, '{}');
-  await utimes(transcript, new Date('2026-10-09T07:10:00.000Z'), new Date('2026-10-09T07:10:00.000Z'));
-  const call = { type: 'assistant', uuid: 'a3', timestamp: '2026-10-09T07:04:00.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_routes', name: 'Agent', input: { description: 'Find the routes', subagent_type: 'Explore', prompt: 'Find them' } }] } };
-  const launched = { type: 'user', uuid: 'u4', timestamp: '2026-10-09T07:04:01.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_routes', content: 'Async agent launched successfully.' }] }, toolUseResult: { status: 'async_launched', isAsync: true, agentId: 'aroutes' } };
-  await appendFile(file, [call, launched].map((entry) => JSON.stringify(entry)).join(String.fromCharCode(10)) + String.fromCharCode(10));
+  const wroteAt = await launchSubagent(file);
+  await wroteAt(new Date('2026-10-09T07:10:00.000Z'));
 
   const tasks = await (await fetch(`${base}/api/tasks?session=${sessionId}`)).json();
 
@@ -712,9 +720,11 @@ test('taskOutput_Should_ReadCommandOutputOnFromWherePageStopped', async (t) => {
   assert.deepEqual([first, next, other.status], [{ text: 'compiling\n', from: 0, size: 10 }, { text: 'ready on :3000\n', from: 10, size: 25 }, 404]);
 });
 
-// agy's subagent is a conversation of its own, and the session list leaves it out once agy tells whose it is. The parent rests
-// until the report comes. It is shown at work while the subagent writes, and its task tells when the subagent wrote last
-test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) => {
+/**
+ * Has an agy that asked a subagent for a review of the cart, and waits for its report. The subagent is a conversation of its own,
+ * and the session list leaves it out once agy tells whose it is.
+ */
+async function agyWithSubagent() {
   const [parent, subagent] = ['9342f993-b892-4839-845d-ce2d261b092e', '5f0c2b7e-1111-4222-8333-944455556666'];
   const folder = 'file:///D:/dev/shop';
   const home = await agyHome({
@@ -724,12 +734,19 @@ test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) =
     ],
     typedIn: [parent],
   });
-  /** @param {readonly Record<string, unknown>[]} steps */
+  /** Writes the parent's next steps. @param {readonly Record<string, unknown>[]} steps */
   const write = (steps) => appendFile(agyTranscript(home, parent), steps.map((step) => `${JSON.stringify({ status: 'DONE', created_at: '2026-11-10T06:35:01Z', ...step })}\n`).join(''));
   await write([
     { step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'invoke_subagent', args: { Prompt: 'Review the cart', Role: 'Cart reviewer', TypeName: 'research' } }] },
     { step_index: 2, type: 'GENERIC', content: `Created the following subagent:\n{\n  "conversationId": "${subagent}"\n}\n` },
   ]);
+  return { home, parent, subagent, write };
+}
+
+// The parent rests until the subagent's report comes. It is shown at work while the subagent writes, and its task tells when the
+// subagent wrote last
+test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) => {
+  const { home, parent, subagent, write } = await agyWithSubagent();
   const { base } = await withServer(t, { agy: home, resting: parent });
   const read = async (/** @type {string} */ path) => (await fetch(base + path)).json();
   const shown = async () => (await read('/api/herdr')).workspaces[0].tabs[0].panes[0].status;
@@ -740,6 +757,45 @@ test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) =
   const reported = await shown();
 
   assert.deepEqual({ lastActiveAt: task.lastActiveAt, waiting, reported }, { lastActiveAt: (await stat(agyTranscript(home, subagent))).mtime.toISOString(), waiting: 'working', reported: 'done' });
+});
+
+// The row of the call that set agy's subagent going opens the subagent's own conversation, as the row of one of Claude Code's does.
+// A command at work in the background is no subagent, and of one that was only just called agy has not told yet which it is
+test('subagents_Should_OpenFromTheFeedOfAgy_ByTheCallsThatSetThemGoing', async (t) => {
+  const { home, parent, subagent, write } = await agyWithSubagent();
+  await write([
+    { step_index: 3, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm run dev' } }, { name: 'invoke_subagent', args: { Prompt: 'Review the till', Role: 'Till reviewer' } }] },
+    { step_index: 4, type: 'GENERIC', content: `Tool is running as a background task with task id: ${parent}/task-4\nTask logs are available at: file:///D:/dev/shop/x.log` },
+  ]);
+  const { base } = await withServer(t, { agy: home });
+
+  const subagents = await (await fetch(`${base}/api/subagents?session=${parent}`)).json();
+  const feed = await (await openStream(base, t, `&agent=${subagent}`, parent))();
+  const entry = await fetch(`${base}/api/entry?session=${parent}&agent=${subagent}&at=0`);
+
+  assert.deepEqual(subagents, [{ agentId: subagent, toolUseId: 'agy-1-0', agentType: 'research', description: 'Cart reviewer' }]);
+  assert.deepEqual([uuids(feed), (await entry.json()).message], [['agy-0'], { role: 'user', content: 'Review the cart' }]);
+});
+
+// A transcript may be another user's, or held by another program: its error was the answer to every page, for all of herdr. The
+// agent is shown as herdr tells it then, with no word of how its last answer ended. The log tells of each of the two once
+test('A transcript that cannot be read leaves herdr and its tabs shown', async (t) => {
+  const { file, base } = await withServer(t, { resting: sessionId });
+  await launchSubagent(file);
+  const logged = t.mock.method(console, 'error', () => undefined);
+  /** @param {string} address */
+  const read = async (address) => {
+    const reply = await fetch(base + address);
+    return reply.ok ? reply.json() : reply.status;
+  };
+  const shown = async () => ({ status: (await read('/api/herdr')).workspaces?.[0].tabs[0].panes[0].status, endings: await read('/api/tabs/endings') });
+
+  const letGo = lockForReading(t, file);
+  const held = [await shown(), await shown()];
+  letGo();
+
+  assert.deepEqual({ held, then: (await shown()).status }, { held: Array(2).fill({ status: 'done', endings: {} }), then: 'working' });
+  assert.deepEqual(logged.mock.calls.map(({ arguments: [said] }) => String(said).includes(sessionId)), [true, true]);
 });
 
 // The page tells whether it is opened on the viewer's own computer: it asks the viewer at 127.0.0.1 which instance
@@ -988,6 +1044,33 @@ test('feeds_Should_TellEveryPageWhatChanged_AnAnswerSeenElsewhere', async (t) =>
   }
   moveSessionsTo('shed');
   assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: ['workspaces', 'history'] } });
+});
+
+// An agent at rest is shown at work while a subagent of its is (subagent-turns.js). herdr has no news as the subagent falls
+// silent, or writes again: a page out of sight, which asks nothing by itself, chimes when it is told
+test('Every page is told as an agent at rest is shown at work no more, its subagent silent for long, and as it is again', async (t) => {
+  const { file, base, looksAtHerdr } = await withServer(t, { resting: sessionId });
+  const wroteAt = await launchSubagent(file);
+  const shown = async () => (await (await fetch(`${base}/api/herdr`)).json()).workspaces[0].tabs[0].panes[0].status;
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const response = await fetch(`${base}/api/feeds?page=p1`, { signal: controller.signal });
+  assert.ok(response.body);
+  const next = sseEvents(response.body, 'skipped', 'read');
+  // looked at twice: the first look, which notes what each is, is over
+  for (let tries = 0; looksAtHerdr() < 2; tries++) {
+    assert.ok(tries < 200, 'herdr is not looked at');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const before = await shown();
+
+  await wroteAt(new Date(Date.now() - 16 * 60_000));
+  const silent = [await nextWithin(next, 2000), await shown()];
+  await wroteAt(new Date());
+  const again = [await nextWithin(next, 2000), await shown()];
+
+  const told = { event: 'changed', data: { topics: ['herdr'] } };
+  assert.deepEqual({ before, silent, again }, { before: 'working', silent: [told, 'done'], again: [told, 'working'] });
 });
 
 test('What every page shows is looked at while a page is open, and left alone otherwise', async (t) => {
@@ -3853,11 +3936,11 @@ test('kept_Should_KeepAgentLitFromViewerPage_ForEveryDevice_UntilTakenOff', asyn
   const marked = await kept();
   await post(port, '/api/kept', pageHeaders(port), JSON.stringify({ pane: 'w1:p1', count: null }));
   const takenOff = await kept();
-  const odd = await post(port, '/api/kept', pageHeaders(port), JSON.stringify({ pane: 'w1:p1', count: 'five' }));
+  const odd = [{ pane: 'w1:p1', count: 'five' }, { pane: '../w1 p1', count: 5 }].map((mark) => post(port, '/api/kept', pageHeaders(port), JSON.stringify(mark)));
 
   assert.deepEqual(
-    { elsewhere: elsewhere.status, marked, takenOff, odd: odd.status },
-    { elsewhere: 403, marked: { 'w1:p1': 5, 'w1:p2': 3 }, takenOff: { 'w1:p2': 3 }, odd: 400 },
+    { elsewhere: elsewhere.status, marked, takenOff, odd: (await Promise.all(odd)).map(({ status }) => status) },
+    { elsewhere: 403, marked: { 'w1:p1': 5, 'w1:p2': 3 }, takenOff: { 'w1:p2': 3 }, odd: [400, 400] },
   );
 });
 

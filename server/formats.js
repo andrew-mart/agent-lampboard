@@ -25,6 +25,7 @@ import { createCodexReading } from './codex.js';
  *   next prompt.
  * @property {boolean} logsRewinds The agent tells its rewinds in a log of its own (agy-live.js).
  * @property {boolean} mayCutPrompts A long prompt may reach the agent with a piece missing (prompt-cuts.js).
+ * @property {boolean} namesSubagents The transcript tells by itself which conversation each subagent is.
  */
 
 /** @type {Readonly<Record<Agent, Format>>} */
@@ -35,6 +36,8 @@ export const formats = {
     keepsRewound: true,
     logsRewinds: false,
     mayCutPrompts: true,
+    // it does once a subagent is done. The files beside it tell of one at work, too
+    namesSubagents: false,
   },
   codex: {
     reading: createCodexReading,
@@ -44,6 +47,7 @@ export const formats = {
     keepsRewound: false,
     logsRewinds: false,
     mayCutPrompts: false,
+    namesSubagents: false,
   },
   agy: {
     reading: createAgyReading,
@@ -52,5 +56,6 @@ export const formats = {
     keepsRewound: true,
     logsRewinds: true,
     mayCutPrompts: true,
+    namesSubagents: true,
   },
 };

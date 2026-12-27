@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDir } from '../test-support/temp-dir.js';
-import { findHerdr, foregroundPids, forkedFrom, paneIoOf, parseSavedHerdr, pasteAsTyped, toTerminalInput } from '../server/herdr.js';
+import { findHerdr, foregroundPids, forkedFrom, movedTo, openedWith, paneIoOf, parseSavedHerdr, pasteAsTyped, toTerminalInput } from '../server/herdr.js';
 import { openViewerState } from '../server/viewer-state.js';
 
 // herdr tells its program and its socket in the environment of its panes. The shortcut in the Start menu starts the viewer
@@ -45,6 +45,19 @@ test('foregroundPids_Should_ReadProcessesInPane', () => {
 
   assert.deepEqual(foregroundPids(info), [94168]);
   assert.deepEqual(foregroundPids({ error: { code: 'protocol_mismatch' } }), []);
+});
+
+// A pane moved into a tab there is already has no new tab told with it. herdr may reply with an error, and another version of it with
+// something else
+test('What herdr opened, and where a pane of its went, is read off its replies, or is not known', () => {
+  const opened = { id: 'cli:tab:create', result: { type: 'tab_created', tab: { tab_id: 'w2:t4', workspace_id: 'w2' }, root_pane: { pane_id: 'w2:p7', tab_id: 'w2:t4' } } };
+  /** @param {unknown} tab */
+  const moved = (tab) => ({ id: 'cli:pane:move', result: { type: 'pane_moved', move_result: { changed: true, created_tab: tab, pane: { pane_id: 'w3:p2', tab_id: 'w3:t2' } } } });
+
+  assert.deepEqual([openedWith(opened), movedTo(moved({ tab_id: 'w3:t2' })), movedTo(moved(null))], [{ pane: 'w2:p7', tab: 'w2:t4' }, { pane: 'w3:p2', tab: 'w3:t2' }, { pane: 'w3:p2', tab: undefined }]);
+  for (const odd of [undefined, 'moved', { error: { code: 'protocol_mismatch' } }, { result: null }, { result: { move_result: null, root_pane: 'w2:p7', tab: 4 } }, { result: { move_result: { pane: 'w3:p2', created_tab: 't2' } } }]) {
+    assert.deepEqual([openedWith(odd), movedTo(odd)], Array(2).fill({ pane: undefined, tab: undefined }), JSON.stringify(odd));
+  }
 });
 
 // A terminal through the herdr program: the screen with its colours, the keys as they are
