@@ -236,7 +236,7 @@ export function showsTranscript(screen) {
  */
 const faintText = /(?:\u001b\[7m[^\u001b]+\u001b\[0m)?\u001b\[(?:2|38;5;(?:8|23[2-9]|24\d|25[0-5])|38;2;(?!0;|255;)(\d+);\1;\1)m[^\u001b]*/g;
 /** The mark that opens the box, with its styles. */
-const styledMark = /^(?:\s|\u001b\[[\d;]*m)*❯/;
+const styledMark = /^(?:\s|\u001b\[[\d;]*m)*[❯!]/;
 
 /** The box's first line without what is faint in it. Its mark is so, too, while Claude works. @param {string} line — with its escape sequences */
 function withoutFaint(line) {
@@ -265,8 +265,9 @@ function isHintAt(styled, at) {
 }
 
 /**
- * The screen as text, from what the terminal shows with its styles: what Claude Code draws faint in its prompt box — a
- * reply it suggests, which Tab takes, or its hint about the queue — is not in the box, and is left out, the box as empty as it is.
+ * The screen as text, from what the terminal shows with its styles: what Claude Code draws faint in its prompt box — a reply it
+ * suggests, or the rest of a shell command that it ran before, which Tab takes, or its hint about the queue — is not in the box, and is
+ * left out, the box as empty as it is.
  * @param {string} styled — the screen with its escape sequences, as herdr reads it in ansi
  * @returns {string} — as herdr reads the screen in text
  */
@@ -292,13 +293,13 @@ export function holdsQueued(styled) {
 }
 
 /**
- * Where the prompt box's first line is, opened by ❯ under the rule over it; none while the box is not on the screen.
+ * Where the prompt box's first line is, opened by ❯ or ! under the rule over it; none while the box is not on the screen.
  * @param {readonly string[]} lines — the screen's, as text
  * @returns {number | undefined}
  */
 function promptLine(lines) {
   const [top] = lastRules(lines);
-  return top !== undefined && (lines[top + 1] ?? '').trimStart().startsWith('❯') ? top + 1 : undefined;
+  return top !== undefined && opening.test((lines[top + 1] ?? '').trimStart()) ? top + 1 : undefined;
 }
 
 /**

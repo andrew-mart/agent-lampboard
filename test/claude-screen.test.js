@@ -189,6 +189,9 @@ test('plainScreen_Should_LeaveSuggestedPromptOutOfBox_ButKeepWordsTyped', () => 
     // in the colour that a dark theme has for text
     '❯\u00a0\u001b[0m\u001b[38;2;255;255;255mда, запускай тесты\u001b[0m\r': 'да, запускай тесты',
     [`❯\u00a0\u001b[0m\u001b[38;2;76;76;238m/help${cursor}\r`]: '/help',
+    // the rest of an earlier command that begins so, at rest and while Claude works
+    [`\u001b[0m\u001b[38;2;253;93;177m! \u001b[0mnpm run${cursor}\u001b[2mtest\u001b[0m\r`]: '! npm run',
+    [`\u001b[0m\u001b[38;2;168;168;168m! \u001b[0mnpm i${cursor}\u001b[2mhoses\u001b[0m\r`]: '! npm i',
     // what the command takes is told behind it
     [`❯\u00a0\u001b[0m\u001b[38;2;177;185;249m/effort\u001b[0m ${cursor}\u001b[38;2;168;168;168m[low|high]\u001b[0m\r`]: '/effort',
   };
