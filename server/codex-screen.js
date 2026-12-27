@@ -4,7 +4,7 @@
 // the blank line over the footer. A
 // picker — an update offer, a choice of model — marks its chosen option with › as well, numbered: no box then, unless
 // Codex's footer is under it — a numbered list typed into the box.
-import { besideQuestions, byArrows, cancelling, labelAndDetail, toNext, toPrevious } from './dialog-steps.js';
+import { besideQuestions, byArrows, cancelling, labelAndDetail, rowsOver, toNext, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
 
 /**
  * @typedef {import('./dialog-steps.js').ScreenOption} ScreenOption
@@ -144,6 +144,8 @@ const noOptionsFooter = /\bNo options · enter (?:submit|accept|queue) · esc sk
 
 /** The last lines of the screen, where the keys of a question are told. */
 const footerLines = 5;
+/** How the footer begins under one asked while Codex works. */
+const askedAtWork = 'enter submit';
 
 /**
  * Codex's async question occupies the bottom of the screen. Ignore similar text in the conversation above a prompt.
@@ -152,7 +154,7 @@ const footerLines = 5;
  */
 function questionFooter(screen) {
   const tail = screen.trimEnd().split('\n').slice(-footerLines);
-  const start = tail.findLastIndex((line) => line.trimStart().startsWith('enter submit'));
+  const start = tail.findLastIndex((line) => line.trimStart().startsWith(askedAtWork));
   if (start === -1) return undefined;
   const footer = tail.slice(start).map((line) => line.trim()).join(' ');
   if (!/^enter submit\s+(?:ctrl\+|\^)\] skip\s+.*shift\+→ (?:main prompt|prev question)(?:\s+shift\+← (?:next question|queued messages))?$/.test(footer)) return undefined;
@@ -180,6 +182,8 @@ const ownWords = /^(?:Type your answer|Other(?:\s*\(write an answer\))?)$/;
 
 /** The keys between several questions, in the footer under one. */
 const betweenQuestions = /←\/→ to navigate questions/;
+/** Which of its options is the chosen one, told under a question with more of them than there is room for, and how many there are. */
+const optionCount = /\boption \d+\/(\d+)\b/;
 /** How Codex begins to ask: whether it may run a command, edit files, let a tool go on; and a question of its own. */
 const opening = /^\s*(?:(?:Would you like to|Do you want to|Approve|Allow)\b|Question \d+\/\d+ \()|needs your approval/;
 /** What Codex would write stands in the conversation, right over this. */
@@ -197,19 +201,24 @@ export function codexDialog(screen) {
   if (codexInputBox(screen) !== undefined) return undefined;
   const beside = questionFooter(screen);
   const drawn = screen.split('\n');
-  // a question asked while Codex works, or in its plan mode, is set in, all of it, by two columns
+  // a question asked while Codex works, or in its plan mode, is set in, all of it, by two columns; the prompts over it are not
   const isSetIn = beside !== undefined || asksInPlanMode(screen);
-  const lines = isSetIn ? drawn.map((line) => line.replace(/^  /, '')) : drawn;
-  const list = openLineIn(lines, beside) ?? optionsIn(lines);
+  const lines = isSetIn ? drawn.map((line) => (line.startsWith('  ') ? line.slice(2) : '')) : drawn;
+  const list = beside === undefined ? openLineIn(lines) ?? optionsIn(lines) : optionsIn(lines) ?? typedOver(lines);
   if (list === undefined) return undefined;
   const { said, whole } = wordsOver(drawn, list.first, { isSetApart: beside !== undefined });
-  const isOneOfSeveral = lines.slice(list.last + 1).some((line) => betweenQuestions.test(line));
+  const under = lines.slice(list.last + 1).join(' ');
+  const isOneOfSeveral = betweenQuestions.test(under);
+  const above = rowsOver(list.options);
+  const count = Number(optionCount.exec(under)?.[1] ?? 0);
+  const rows = wholeList(list.options, { above, below: Math.max(0, count - above - list.options.length) });
   return {
     lines: said,
     // how many are not answered yet stands over one of several
     question: isOneOfSeveral ? said.at(-1) : whole,
     options: byArrows(list.options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) }),
-    ways: beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside),
+    rows,
+    ways: [...toRowsOutOfView(rows), ...(beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside))],
   };
 }
 
@@ -217,16 +226,28 @@ export function codexDialog(screen) {
 
 /**
  * The line for one's own words under a question without options: all there is to answer it with. It is marked as the prompt box is,
- * over a footer of its own; under a question asked while Codex works it is not.
+ * over a footer of its own.
  * @param {readonly string[]} lines
- * @param {QuestionsBeside | undefined} beside
  * @returns {OptionList | undefined}
  */
-function openLineIn(lines, beside) {
-  const hasNoOptions = lines.some((line) => noOptionsFooter.test(line));
-  const at = lines.findLastIndex((line) => (beside === undefined ? hasNoOptions && line.startsWith(promptMark) : line === 'Type your answer'));
-  if (at === -1) return undefined;
-  return { options: [{ label: (lines[at] ?? '').replace(/^› /, '').trim(), current: true }], first: at, last: at };
+function openLineIn(lines) {
+  const at = lines.some((line) => noOptionsFooter.test(line)) ? lines.findLastIndex((line) => line.startsWith(promptMark)) : -1;
+  return at === -1 ? undefined : { options: [{ label: (lines[at] ?? '').slice(promptMark.length).trim(), current: true }], first: at, last: at };
+}
+
+/**
+ * The same under one asked while Codex works, where nothing marks it: the block of lines right over the keys, under the question.
+ * @param {readonly string[]} lines
+ * @returns {OptionList | undefined}
+ */
+function typedOver(lines) {
+  const keys = lines.findLastIndex((line) => line.startsWith(askedAtWork));
+  const last = lines.findLastIndex((line, at) => at < keys && line.trim() !== '');
+  const first = lines.findLastIndex((line, at) => at < last && line.trim() === '') + 1;
+  const block = lines.slice(first, last + 1);
+  const isUnderQuestion = lines.slice(0, first).some((line) => line.trim() !== '');
+  if (!isUnderQuestion || block.some((line) => optionLine.test(line))) return undefined;
+  return { options: [{ label: block.map((line) => line.trim()).join(' '), current: true }], first, last };
 }
 
 /**

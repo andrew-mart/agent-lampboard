@@ -392,6 +392,25 @@ const manyMessages = (sent) => {
 
 const beds = ['Tomatoes', 'Beans', 'Peas', 'Carrots', 'Onions', 'Beets', 'Leeks', 'Chard', 'Kale', 'Basil'];
 
+/**
+ * Codex's question in a low terminal, with room for four of its answers: that there are more, the number of the chosen one tells.
+ * @param {number} start — the answer the cursor is on at first
+ * @returns {Drawn}
+ */
+const lowBeds = (start) => (sent) => {
+  const answers = [...beds, 'Other'];
+  const { first, at } = inView({ count: answers.length, room: 4, cursor: start }, sent);
+  return [
+    '',
+    '  Which bed?',
+    '',
+    ...answers.slice(first, first + 4).map((answer, place) => `  ${first + place === at ? '›' : ' '} ${first + place + 1}. ${answer}`),
+    '',
+    `  enter submit   ^] skip   option ${at + 1}/${answers.length}`,
+    '  shift+→ main prompt',
+  ];
+};
+
 const agyRule = ['      Antigravity CLI 1.5.8', '', rule];
 /** agy's prompt box, and a panel under it. @param {readonly string[]} panel */
 const underBox = (panel) => [...agyRule, '>', rule, ...panel, `${' '.repeat(30)}Gemini 4 Argon · high`];
@@ -1432,6 +1451,12 @@ const questions = [
     keys: { Answer: '"Purple" enter', Skip: 'ctrl+]' },
   },
   {
+    what: 'Codex: a question asked while it works, words typed in answer to it',
+    agent: 'codex',
+    screen: ['', '  2 of 3', '', '  Which file?', '', '  config.js, and the one', '  beside it', '', '  enter submit   ^] skip   shift+→ prev question'],
+    keys: { 'config.js, and the one beside it': 'enter', '← Previous': 'shift+right', Skip: 'ctrl+]' },
+  },
+  {
     what: 'Codex: answers called as other agents call the line for one’s own words',
     agent: 'codex',
     screen: [
@@ -1479,6 +1504,32 @@ const questions = [
       Kale: 'up enter',
       Basil: 'enter',
       Answer: 'down "Purple" enter',
+      Skip: 'ctrl+]',
+    },
+  },
+  {
+    what: 'Codex: a question in a low terminal, the cursor on the first answer',
+    agent: 'codex',
+    screen: lowBeds(0),
+    keys: {
+      Tomatoes: 'enter',
+      Beans: 'down enter',
+      Peas: 'down down enter',
+      Carrots: 'down down down enter',
+      '↓ 7 more': 'down down down down down down down',
+      Skip: 'ctrl+]',
+    },
+  },
+  {
+    what: 'Codex: a question in a low terminal, the cursor on the last answer',
+    agent: 'codex',
+    screen: lowBeds(10),
+    keys: {
+      Chard: 'up up up enter',
+      Kale: 'up up enter',
+      Basil: 'up enter',
+      Answer: '"Purple" enter',
+      '↑ 7 more': 'up up up up up up up',
       Skip: 'ctrl+]',
     },
   },

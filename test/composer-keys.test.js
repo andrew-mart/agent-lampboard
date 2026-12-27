@@ -460,6 +460,23 @@ test('An answer goes on though what stands over its question changes', async () 
   assert.deepEqual([await answering('Write-in', 'Purple')(agyIs('busy')(showing(agy, ({ sent }) => low[sent]))), agy.sent], [{ ok: true }, ['down', 'enter', 'Purple', 'enter']]);
 });
 
+// In a low terminal long words push the other answers out of view, and Codex tells a pasted text of many by its length
+test('Codex: an answer in one’s own words is sent though it changes what is in view', async () => {
+  const asked = (/** @type {readonly string[]} */ rows) => ['', '  Which bed?', '', ...rows, '', '  enter submit   ^] skip   shift+→ main prompt'];
+  const choosing = asked(['    1. The sunny one', '    2. The shady one', '  › 3. Other']);
+  const [among, alone] = [simulatedCodex({ asks: true }), simulatedCodex({ asks: true })];
+
+  assert.deepEqual(
+    [
+      await answering('Other', 'Purple')(codexIs('busy')(showing(among, ({ sent }) => (sent === 0 ? choosing : asked(['  › 3. by the wall, if it is dry', '       by the evening']))))),
+      among.sent,
+      await answering('Type your answer', 'Purple')(codexIs('busy')(showing(alone, ({ sent }) => asked([sent === 0 ? '  Type your answer' : '  [Pasted Content 1767 chars]'])))),
+      alone.sent,
+    ],
+    [{ ok: true }, ['Purple', 'enter'], { ok: true }, ['Purple', 'enter']],
+  );
+});
+
 // herdr refuses a key — the pane closed, its program gone: what would follow it makes sense only after it. An answer's ↓
 // refused and its Enter sent would pick another answer
 test('A key herdr refuses stops the command, and the page is told', async () => {
