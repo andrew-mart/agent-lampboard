@@ -1646,7 +1646,7 @@ test('What another tab writes in the box, and what waits to be sent from it, sho
 });
 
 // the browser tells a tab a moment later of what another one has kept
-test('What another tab put in the box as the reader typed in this one is there still, before the words typed', async (t) => {
+test('What another tab put in the box as the reader typed in this one is there still where it was put, before the words typed or after them', async (t) => {
   const page = openPage(t);
   await page.open();
   const beside = openPage(t, { after: page });
@@ -1658,8 +1658,12 @@ test('What another tab put in the box as the reader typed in this one is there s
   beside.box.giveBack('Run the tests');
   page.box.type('Half a thought\n\nThen commit');
   seen.push([page.shown().text, page.draft()]);
+  const commits = 'Run the tests\n\nHalf a thought\n\nThen commit';
+  beside.box.takeLater({ id: 'l1', text: 'And push', at: '2026-11-10T12:00:00.000Z' });
+  page.box.type(`${commits} it`);
+  seen.push([page.shown().text, page.draft()]);
 
-  assert.deepEqual(seen, ['Half a thought\n\nThen', 'Run the tests\n\nHalf a thought\n\nThen commit'].map((words) => [words, words]));
+  assert.deepEqual(seen, ['Half a thought\n\nThen', commits, `${commits} it\n\nAnd push`].map((words) => [words, words]));
 });
 
 // a tab behind others may hear late of what is done in another one

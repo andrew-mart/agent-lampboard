@@ -8,6 +8,7 @@ import { boxWith, notHeard, outOfReach, whatCan } from '../model/box-state.js';
 import { btwMessage, composerState, noAnswer, oneAfterAnother, parseHeldCut, parseLiveState, promptCutMessage, promptForBox, sideQuestionOf } from '../model/composer.js';
 import { newId } from '../model/new-id.js';
 import { sessionAddress } from '../model/page-address.js';
+import { aroundIn, nothingAround, within } from '../model/words-around.js';
 import { askViewer, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { createBoxPrompts } from './box-prompts.js';
 import { createTerminalCommands } from './box-terminal.js';
@@ -361,11 +362,8 @@ function createPromptBox(session, page) {
 
     /** The reader wrote in the box: its words as they are now. @param {string} text */
     type(text) {
-      if (!isWrittenElsewhere()) return set({ text });
-      // another tab put something there in the same moment: before the words that this page knew, if they are there still
-      const kept = recall(draftKey);
-      const others = kept.endsWith(draft) ? kept.slice(0, kept.length - draft.length) : kept;
-      set({ text: oneAfterAnother(others, text) });
+      // what another tab put there in the same moment stays where it is, around the words that this page knew
+      set({ text: isWrittenElsewhere() ? within(aroundIn(recall(draftKey), nothingAround, draft), text) : text });
     },
     /** Paste was pressed: what it is to give has its place in the box. @returns {() => void} — it is there, or does not come */
     holdPlace() {

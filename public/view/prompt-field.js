@@ -2,6 +2,7 @@
 // The field a prompt is written in: as tall as its words, folded to a few lines when asked. A prompt sent from it stands
 // there until the terminal has it, though the box does not hold it any more: what is typed meanwhile is told from it.
 import { agentNames, oneAfterAnother } from '../model/composer.js';
+import { aroundIn, nothingAround, within } from '../model/words-around.js';
 import { h, isField } from './dom.js';
 import { icon } from './icons.js';
 
@@ -86,7 +87,7 @@ export function createPromptField({ agent, isTouch, onType }) {
 
   /** What the box holds now is shown once the word being composed is written. @param {string} text */
   const putOff = (text) => {
-    unshown = text === '' ? nothingAround : aroundIn(text, unshown, ownWords());
+    unshown = aroundIn(text, unshown, ownWords());
     // the words left the box: they stand here a while, as a prompt sent does, and what is typed after them is all it holds
     if (text === '') stand();
   };
@@ -192,31 +193,6 @@ function afterTyping({ text, at, fieldLength }, { words, caret }) {
 /** The words before the prompt and after it, one after another. @param {Standing} standing @param {string} words — of the field */
 function wordsAround({ text, at }, words) {
   return at === undefined ? words : oneAfterAnother(words.slice(0, at), words.slice(at + text.length).trimStart());
-}
-
-/** @typedef {{ before: string, after: string }} Around — the words in the box around those that the reader wrote in the field */
-
-const nothingAround = { before: '', after: '' };
-
-/** What the box holds. @param {Around} around @param {string} own — the reader's words */
-const within = ({ before, after }, own) => `${before}${after === '' ? own : own.trimEnd()}${after}`;
-
-/**
- * What is around the reader's words once others came into the box: before all that it held, or after it.
- * @param {string} text — what it holds now
- * @param {Around} around — until now
- * @param {string} own
- * @returns {Around}
- */
-function aroundIn(text, around, own) {
-  const held = within(around, own);
-  if (text === held) return around;
-  // as oneAfterAnother puts them together
-  if (text.endsWith(`\n\n${held}`)) return { ...around, before: text.slice(0, -held.length) + around.before };
-  const start = held.trimEnd();
-  if (text.startsWith(`${start}\n\n`)) return { ...around, after: around.after.trimEnd() + text.slice(start.length) };
-  // it holds others altogether: the reader's go on after them
-  return { before: `${text.trimEnd()}\n\n`, after: '' };
 }
 
 /**
