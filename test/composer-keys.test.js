@@ -772,7 +772,9 @@ for (const [place, screen] of screensOfClaude) {
 
 // Claude Code takes away whole what reads as its mark for a paste, whoever wrote it; and the words of a draft may stand in the prompt, too
 for (const [what, draft, left] of [
-  ['that quotes a mark', 'Mind the frost, and the mice. ', 'What is [Pasted text #1 +3 lines] in the box?'],
+  ['that quotes a mark of a paste', 'Mind the frost, and the mice. ', 'What is [Pasted text #1 +3 lines] in the box?'],
+  ['that quotes a mark of a picture', 'Mind the frost. ', 'What is [Image #1]'],
+  ['with letters of several characters', 'Mind the frost. ', 'Ask the \u{1f469}\u200d\u{1f33e} in the cafe\u0301 \u{1f1eb}\u{1f1ee}'],
   ['that has the words before it, too,', 'Water ', 'Water the pots'],
 ]) {
   test(`Claude Code: somebody's words stay whole as a prompt ${what} is taken out from behind them`, async () => {

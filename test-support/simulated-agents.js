@@ -280,8 +280,13 @@ function markOf(text, number) {
 }
 /** Of a text this long that is put back into its box it shows the beginning and the end alone, and a mark for the rest. */
 const shownWhole = { atMost: 10_000, atEachEnd: 500 };
-/** A mark at the end of the box, or its last character: what a Backspace takes. */
-const lastInBox = /(?:\[Pasted text #\d+(?: \+\d+ lines?)?\]|\[\.\.\.Truncated text #\d+ \+\d+ lines\.\.\.\]|[^])$/u;
+/** A mark at the end of the box, one that somebody typed too. */
+const lastMark = /\[(?:(?:Image|Pasted text) #\d+(?: \+\d+ lines?)?|\.\.\.Truncated text #\d+ \+\d+ lines\.\.\.)\]$/;
+/** The box without what a Backspace takes: a mark, or a letter with its accents, or an emoji of several characters. @param {string} text */
+const withoutLast = (text) => {
+  const last = lastMark.exec(text)?.[0] ?? [...new Intl.Segmenter().segment(text.slice(-50))].at(-1)?.segment ?? '';
+  return text.slice(0, text.length - last.length);
+};
 
 /** What the model reads in place of the mark. @param {string} text */
 const asPasted = (text) => `\n\n<pasted_content id="0cf2">\n${text}\n</pasted_content id="0cf2">\n`;
@@ -456,7 +461,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
       if (key === 'enter' || key === 'ctrl+s') box = '';
       if (key === 'ctrl+s') queue = [];
       if (key === 'up' && box === '') takeQueueBack();
-      if (key === 'backspace') box = box.replace(lastInBox, '');
+      if (key === 'backspace') box = withoutLast(box);
       if (key !== 'esc') return;
       if (shortcuts || listsFiles) {
         [shortcuts, listsFiles] = [false, false];
