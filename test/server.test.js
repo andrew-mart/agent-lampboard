@@ -1494,7 +1494,7 @@ const note = { id: 'n1', text: '**TODO** check the build', at: '2026-10-27T09:00
 // to the session beside it alone; a session of another folder has neither; a path with no file there — typed by hand —
 // is refused and pinned nowhere, as a change of another shape is
 test('pins_Should_ShowFolderPinsBesideEverySessionInIt_AndSessionPinsBesideItAlone', async (t) => {
-  const { base, port, root } = await withServer(t);
+  const { base, port, root, work } = await withServer(t);
   const sameFolder = '3f2c9a50-1111-4222-8333-944455557777';
   const otherFolder = '3f2c9a50-1111-4222-8333-944455558888';
   await writeFile(join(root, 'D--dev-x', `${sameFolder}.jsonl`), promptLine('u2', 'Second question'));
@@ -1505,6 +1505,7 @@ test('pins_Should_ShowFolderPinsBesideEverySessionInIt_AndSessionPinsBesideItAlo
   await writeFile(join(root, 'docs', 'design.pdf'), '%PDF-1.7\n');
   const spec = { path: join(root, 'docs', 'spec.md'), at: '2026-10-28T09:00:00.000Z' };
   const design = { path: join(root, 'docs', 'design.pdf'), at: '2026-10-28T09:05:00.000Z' };
+  const desk = join(work, 'x', '.desks', 'x.json');
   const missing = { path: join(root, 'docs', 'gone.md'), at: '2026-10-28T09:10:00.000Z' };
 
   const pinned = await post(port, '/api/pins', pageHeaders(port), JSON.stringify({ session: sessionId, scope: 'folder', change: { action: 'add', pin: spec } }));
@@ -1517,22 +1518,22 @@ test('pins_Should_ShowFolderPinsBesideEverySessionInIt_AndSessionPinsBesideItAlo
   assert.deepEqual(
     { pinned: [pinned.status, JSON.parse(pinned.body)], listed, refused: refused.status, nothingThere: [nothingThere.status, JSON.parse(nothingThere.body)], after },
     {
-      pinned: [200, { folder: [spec], session: [] }],
+      pinned: [200, { desk, folder: [spec], session: [] }],
       listed: [
-        { folder: [spec], session: [design] },
-        { folder: [spec], session: [] },
+        { desk, folder: [spec], session: [design] },
+        { desk, folder: [spec], session: [] },
         { folder: [], session: [] },
       ],
       refused: 400,
       nothingThere: [404, { ok: false, error: 'not-found' }],
-      after: { folder: [spec], session: [design] },
+      after: { desk, folder: [spec], session: [design] },
     },
   );
 });
 
 // As it is typed, the page offers what is there. A desk keeps the paths of its pins from its own folder on.
 test('What is pinned by its path from the home folder is that file, pinned once', async (t) => {
-  const { base, port, root } = await withServer(t);
+  const { base, port, root, work } = await withServer(t);
   haveHomeAt(t, root);
   await writeFile(join(root, 'plan.md'), '# Plan\n');
 
@@ -1541,7 +1542,7 @@ test('What is pinned by its path from the home folder is that file, pinned once'
   }
 
   const plan = { path: join(root, 'plan.md'), at };
-  assert.deepEqual(await (await fetch(`${base}/api/pins?session=${sessionId}`)).json(), { folder: [plan], session: [plan] });
+  assert.deepEqual(await (await fetch(`${base}/api/pins?session=${sessionId}`)).json(), { desk: join(work, 'x', '.desks', 'x.json'), folder: [plan], session: [plan] });
 });
 
 // A note written beside a session is its project folder's: another session started in the same folder shows it, one in
@@ -1559,6 +1560,41 @@ test('notes_Should_BeSharedBySessionsOfOneFolder_AndRefuseChangeOfUnknownShape',
   const refused = await post(port, '/api/notes', pageHeaders(port), JSON.stringify({ session: sessionId, change: { action: 'add', note: { id: 'n2' } } }));
 
   assert.deepEqual({ added: [added.status, added.body], listed, refused: refused.status }, { added: [200, JSON.stringify([note])], listed: [JSON.stringify([note]), '[]'], refused: 400 });
+});
+
+// The page is heard late, and another session of the folder has taken up another desk since
+test('Notes and pins are told with their desk, and what was changed at one is changed there, though its session is at another by then', async (t) => {
+  const { base, port, work } = await withServer(t);
+  const [first, next] = ['x', 'next'].map((name) => join(work, 'x', '.desks', `${name}.json`));
+  const pin = { path: fileURLToPath(import.meta.url), at };
+  const second = { ...note, id: 'n2', text: 'Ask Ann' };
+  /** @param {string} address @param {Record<string, unknown>} told @param {string} [id] - the change's own */
+  const tell = async (address, told, id) =>
+    JSON.parse((await post(port, address, { ...pageHeaders(port), ...(id === undefined ? {} : { 'x-viewer-change': id }) }, JSON.stringify({ session: sessionId, ...told }))).body);
+  /** @param {string} address @param {Record<string, string>} [query] */
+  const ask = async (address, query = {}) => (await fetch(`${base}${address}?${new URLSearchParams({ session: sessionId, ...query })}`)).json();
+  const before = [await ask('/api/notes', { with: 'desk' }), await ask('/api/pins')];
+
+  const made = await tell('/api/notes?with=desk', { change: { action: 'add', note } });
+  await tell('/api/pins', { scope: 'folder', change: { action: 'add', pin } });
+  await tell('/api/desk', { session: '3f2c9a50-1111-4222-8333-944455557777', action: 'create', name: 'next' });
+  // told again, its answer lost on the way
+  const added = [await tell('/api/notes?with=desk', { desk: first, change: { action: 'add', note: second } }, 'c1'), await tell('/api/notes?with=desk', { desk: first, change: { action: 'add', note: second } }, 'c1')];
+  const unpinned = await tell('/api/pins', { desk: first, scope: 'folder', change: { action: 'remove', path: pin.path } });
+  const history = [await ask('/api/notes/history', { desk: String(first) }), await ask('/api/notes/history')].map((steps) => steps.length);
+
+  assert.deepEqual([before, made], [[{ notes: [] }, { folder: [], session: [] }], { desk: first, notes: [note] }]);
+  assert.deepEqual([added, unpinned, history], [Array(2).fill({ desk: next, notes: [] }), { desk: next, folder: [], session: [] }, [2, 0]]);
+
+  await tell('/api/notes/move', { desk: first, id: note.id, to: next });
+  const onNext = await ask('/api/notes', { with: 'desk' });
+  const moved = await tell('/api/desk', { action: 'move', folder: work, path: first });
+  // a page loaded before the notes told their desk is told them alone
+  const ofFirst = [await ask('/api/notes', { with: 'desk' }), await ask('/api/notes'), await tell('/api/notes', { change: { action: 'remove', id: 'n3' } }), await ask('/api/pins')];
+
+  const there = join(work, '.desks', 'x.json');
+  assert.deepEqual([onNext, moved.current.path], [{ desk: next, notes: [note] }, there]);
+  assert.deepEqual(ofFirst, [{ desk: there, notes: [second] }, [second], [second], { desk: there, folder: [], session: [] }]);
 });
 
 test('What goes on a desk is refused for a session that no folder is known of', async (t) => {
@@ -1583,7 +1619,7 @@ const changesTakenBack = [
   ['/api/bookmarks', { change: { action: 'add', bookmark: report } }, { change: { action: 'remove', id: report.id } }, []],
   ['/api/checks', { change: { action: 'check', id: 'a1' } }, { change: { action: 'uncheck', id: 'a1' } }, []],
   ['/api/later', { change: { action: 'add', prompt: setAside } }, { change: { action: 'remove', id: setAside.id } }, []],
-  ['/api/pins', { scope: 'folder', change: { action: 'add', pin: { path: thisFile, at: note.at } } }, { scope: 'folder', change: { action: 'remove', path: thisFile } }, { folder: [], session: [] }],
+  ['/api/pins', { scope: 'session', change: { action: 'add', pin: { path: thisFile, at: note.at } } }, { scope: 'session', change: { action: 'remove', path: thisFile } }, { folder: [], session: [] }],
 ];
 
 // Its answer lost on the way, a change is told again; the one told first may come after all, late, over a slow line
