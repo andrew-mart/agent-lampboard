@@ -25,9 +25,8 @@ import { parseNoteChange } from '../public/model/notes.js';
 import { parsePinChange, pinAsFound } from '../public/model/pins.js';
 import { folderOrderOf } from '../public/model/project.js';
 import { maxDocumentPaths } from '../public/model/file-ref.js';
-import { compactAtOf } from '../public/model/agy-compact.js';
-import { iconValue, parseIcon } from '../public/model/icon-choice.js';
 import { placeOf, runningSessionFolder } from '../public/model/herdr.js';
+import { commandsAddress, readCommand } from '../public/model/herdr-commands.js';
 import { endingOf } from '../public/model/open-tabs.js';
 import { isRecord, text } from '../public/model/narrow.js';
 import { stoppedPrompt, unansweredPrompt } from './branch.js';
@@ -197,7 +196,7 @@ const paneIdPattern = /^[\w:-]{1,40}$/;
  * @typedef {(target: import('./file-manager.js').FileManagerTarget) => Promise<boolean>} OpenFileManager — a folder
  *   opened in the computer's file manager, or a file shown in its folder; whether it started
  * @typedef {import('./viewer-state.js').ViewerState} ViewerState
- * @typedef {Pick<ViewerState['agyCompact'], 'get' | 'set'>} AgyCompact
+ * @typedef {Pick<ViewerState['agyCompact'], 'get'>} AgyCompact
  * @typedef {ReturnType<typeof import('./diagnostics.js').createDiagnosticsLog>} Diagnostics
  * @typedef {{ read: () => Promise<import('./system-usage.js').SystemUsage> }} SystemUsage
  * @typedef {{ read: (by: import('./processes.js').Resource) => Promise<import('./processes.js').ProcessUse[]> }} Processes
@@ -206,7 +205,7 @@ const paneIdPattern = /^[\w:-]{1,40}$/;
 /** A viewer that counts no phrases: the page has none at hand. @type {Phrases} */
 const noPhrases = { top: async () => [], sent: async () => undefined };
 /** A viewer that keeps no thresholds for agy sessions: each compacts as agy has it. @type {AgyCompact} */
-const keepsNoCompacting = { get: async () => undefined, set: async () => undefined };
+const keepsNoCompacting = { get: async () => undefined };
 
 /**
  * @param {{ index: SessionIndex, host: string, port: number, pollMs: number, changesEveryMs: number, composer: Composer, bookmarks: ViewerState['bookmarks'], checks: ViewerState['checks'], later: ViewerState['later'], desks: import('./desks.js').Desks, pins: ViewerState['pins'], seen: ViewerState['seen'], kept: ViewerState['kept'], diagnostics: Diagnostics, uploads: Uploads, promptFiles: PromptFiles, about: About, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly PublicAddress[], herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage?: ReadUsage, agyUsage?: ReadUsage, meetingFile?: string | undefined, connectVoice?: (() => import('ws').WebSocket) | undefined, power?: Power | undefined, codexModels?: ReadCodexModels, agyModels?: ReadAgyModels, agyRewound?: AgyRewound, phrases?: Phrases, agyCompact?: AgyCompact, sessionStatus?: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode?: import('./vscode.js').VsCode | undefined, languageServers?: import('./language-servers.js').LanguageServers | undefined, browse?: readonly string[], computers?: readonly import('./other-viewer.js').Computer[], codexInUse: () => Promise<boolean> }} options
@@ -405,7 +404,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
  * @property {import('./told-once.js').ToldOnce<{ ok: boolean }>} changesMade
  * @property {PromptCuts} promptCuts
  *
- * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
+ * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'history' | 'carryOut'>} HerdrView
  * @typedef {Pick<ReturnType<typeof import('./terminal.js').createTerminals>, 'stream' | 'type'>} Terminals
  * @typedef {ReturnType<typeof import('./uploads.js').createUploads>} Uploads
  * @typedef {ReturnType<typeof import('./prompt-files.js').createPromptFiles>} PromptFiles
@@ -887,30 +886,10 @@ async function handleWrite(deps, url, request, response) {
   if (url.pathname === '/api/folders/existing') return sendFoldersThere(deps, body, response);
   if (url.pathname === '/api/kept') return markKept(deps, body, response);
   if (url.pathname === '/api/pane/input') return typeIntoPane(deps, body, response);
-  if (url.pathname === '/api/tab/rename') return renameTab(deps, body, response);
-  if (url.pathname === '/api/tab/close') return closeTab(deps, body, response);
-  if (url.pathname === '/api/tab/focus') return focusTab(deps, body, response);
-  if (url.pathname === '/api/tab/move') return moveTab(deps, body, response);
-  if (url.pathname === '/api/tab/to-workspace') return moveTabToWorkspace(deps, body, response);
-  if (url.pathname === '/api/tab/lamps') return setTabLamps(deps, body, response);
-  if (url.pathname === '/api/tab/new') return newTab(deps, body, response);
-  if (url.pathname === '/api/tab/duplicate') return duplicateTab(deps, body, response);
-  if (url.pathname === '/api/tab/continue') return continueTab(deps, body, response);
-  if (url.pathname === '/api/workspace/new') return newWorkspace(deps, body, response);
-  if (url.pathname === '/api/workspace/rename') return renameWorkspace(deps, body, response);
-  if (url.pathname === '/api/workspace/icon') return setWorkspaceIcon(deps, body, response);
-  if (url.pathname === '/api/workspace/close') return closeWorkspace(deps, body, response);
-  if (url.pathname === '/api/workspace/move') return moveWorkspace(deps, body, response);
-  if (url.pathname === '/api/workspace/group') return groupWorkspace(deps, body, response);
-  if (url.pathname === '/api/workspace-group/rename') return renameGroup(deps, body, response);
-  if (url.pathname === '/api/workspace-group/move') return moveGroup(deps, body, response);
-  if (url.pathname === '/api/workspace/hide') return hideWorkspace(deps, body, 'hide', response);
-  if (url.pathname === '/api/workspace/show') return hideWorkspace(deps, body, 'show', response);
-  if (url.pathname === '/api/herdr/hide') return hidePane(deps, body, response);
+  if (url.pathname.startsWith(commandsAddress)) return carryOut(deps, url.pathname.slice(commandsAddress.length), body, response);
   if (url.pathname === '/api/feeds/watch') return watchFeed(deps, body, response);
   if (url.pathname === '/api/feeds/probe') return probeFeed(deps, body, response);
   if (url.pathname === '/api/feeds/unwatch') return unwatchFeed(deps, body, response);
-  if (url.pathname === '/api/herdr/show') return sendJson(response, await deps.herdrView.showHidden());
   if (url.pathname === '/api/open-in-editor') return openFile(deps, body, response);
   if (url.pathname === '/api/vscode/desktop') return openDesktopVsCode(deps, body, response);
   if (url.pathname === '/api/folder/open') return openFileManager(deps, body, response);
@@ -1018,12 +997,6 @@ async function writeOfSession(deps, sessionId, url, body, response) {
       if (outcome.rewind !== undefined) await deps.transcripts.of(sessionId).noteRewind(outcome.rewind);
       return sendJson(response, { ok: true, prompt: outcome.prompt });
     }
-    // A session closed in herdr, opened there again: in its folder, which the transcript names, by its agent — one the
-    // list has no transcript of is known from herdr's history alone, which is Claude Code's.
-    case '/api/history/reopen': {
-      const session = await deps.index.info(sessionId);
-      return sendJson(response, await deps.herdrView.reopen(sessionId, session?.cwd, session === undefined ? 'claude' : session.agent));
-    }
     // a file pinned beside the session, or unpinned: to its project folder, or to it alone
     case '/api/pins': {
       const scope = isRecord(body) && (body.scope === 'folder' || body.scope === 'session') ? body.scope : undefined;
@@ -1045,26 +1018,6 @@ async function writeOfSession(deps, sessionId, url, body, response) {
         return;
       }
       return sendJson(response, await sessionPins(deps, sessionId));
-    }
-    // its Claude Code ended and started again in its herdr tab, resuming it — with the variables the viewer was given, or,
-    // asked so, plainly; a page that tells neither, from before plain restarts, asks for the variables. In the launcher it
-    // ran in, unless the page asks for ordinary Claude Code or Claude Code through GPT
-    // the session's agent quit to its tab's shell
-    case '/api/session/exit':
-      return sendJson(response, await deps.herdrView.exit(sessionId));
-    case '/api/session/restart': {
-      const launcher = isRecord(body) && (body.launcher === 'claude' || body.launcher === 'claude-gpt') ? body.launcher : 'as-it-ran';
-      // where an agy session compacts from now on, sent with its restart: a threshold, or null — agy's own again; none sent,
-      // as kept. What is no threshold is refused before anything restarts: it would be typed into a shell
-      if (isRecord(body) && 'compactAt' in body) {
-        const at = body.compactAt === null ? undefined : compactAtOf(body.compactAt);
-        if (body.compactAt !== null && at === undefined) {
-          response.writeHead(400).end('Bad threshold to compact at');
-          return;
-        }
-        await deps.agyCompact.set(sessionId, at);
-      }
-      return sendJson(response, await deps.herdrView.restart(sessionId, isRecord(body) && body.variables === 'none' ? 'none' : 'given', launcher));
     }
     case '/api/btw':
       // resume: asked again, the page's request for it lost — its answer, not the question asked anew
@@ -1161,79 +1114,17 @@ async function askAside(deps, sessionId, question, how, response) {
 const keepAliveMs = 15_000;
 
 /**
- * A herdr tab named from the page's tab bar.
+ * A command of herdr's asked for by the page (public/model/herdr-commands.js), carried out by the viewer's view of herdr.
  * @param {Deps} deps
- * @param {unknown} body — { tab, label }
+ * @param {string} name
+ * @param {unknown} body — what goes with it
  * @param {http.ServerResponse} response
  */
-async function renameTab(deps, body, response) {
-  const tab = tabOf(body);
-  if (tab === undefined || !isRecord(body) || typeof body.label !== 'string') {
-    response.writeHead(400).end('Bad tab name');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.renameTab(tab, body.label));
-}
-
-/**
- * A herdr workspace named from the page's sidebar.
- * @param {Deps} deps
- * @param {unknown} body — { workspace, label }
- * @param {http.ServerResponse} response
- */
-async function renameWorkspace(deps, body, response) {
-  const workspace = workspaceOf(body);
-  if (workspace === undefined || !isRecord(body) || typeof body.label !== 'string') {
-    response.writeHead(400).end('Bad workspace name');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.renameWorkspace(workspace, body.label));
-}
-
-/**
- * A herdr workspace's icon picked by hand on the page — one its name cannot hold, Lucide's — or taken back: null.
- * @param {Deps} deps
- * @param {unknown} body — { workspace, icon }
- * @param {http.ServerResponse} response
- */
-async function setWorkspaceIcon(deps, body, response) {
-  const workspace = workspaceOf(body);
-  const icon = isRecord(body) && typeof body.icon === 'string' ? parseIcon(body.icon) : undefined;
-  if (workspace === undefined || !isRecord(body) || (body.icon !== null && icon === undefined)) {
-    response.writeHead(400).end('Bad workspace icon');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.setWorkspaceIcon(workspace, icon === undefined ? undefined : iconValue(icon)));
-}
-
-/**
- * An idle session hidden from herdr's list in the page's sidebar, until its agent changes state.
- * @param {Deps} deps
- * @param {unknown} body — { pane }
- * @param {http.ServerResponse} response
- */
-async function hidePane(deps, body, response) {
-  const pane = isRecord(body) && typeof body.pane === 'string' && paneIdPattern.test(body.pane) ? body.pane : undefined;
-  if (pane === undefined) {
-    response.writeHead(400).end('Bad pane');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.hidePane(pane));
-}
-
-/**
- * A herdr workspace closed from the page's sidebar, with its tabs.
- * @param {Deps} deps
- * @param {unknown} body — { workspace }
- * @param {http.ServerResponse} response
- */
-async function closeWorkspace(deps, body, response) {
-  const workspace = workspaceOf(body);
-  if (workspace === undefined) {
-    response.writeHead(400).end('Bad workspace');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.closeWorkspace(workspace));
+async function carryOut(deps, name, body, response) {
+  const asked = readCommand(name, body);
+  if (asked === undefined) return void response.writeHead(404).end('Not found');
+  if ('refusal' in asked) return void response.writeHead(400).end(asked.refusal);
+  return sendJson(response, await deps.herdrView.carryOut(asked.name, asked.parts));
 }
 
 /**
@@ -1248,269 +1139,6 @@ async function changePower(deps, body, action, response) {
   if (!isRecord(body) || body.confirm !== true || body.instance !== deps.instance) return sendJson(response, { ok: false }, 400);
   const ok = await deps.power[action]();
   return sendJson(response, { ok }, ok ? 200 : 503);
-}
-
-/**
- * A herdr workspace hidden from the page's sidebar, kept open out of the way, or shown there again.
- * @param {Deps} deps
- * @param {unknown} body — { workspace }
- * @param {'hide' | 'show'} change
- * @param {http.ServerResponse} response
- */
-async function hideWorkspace(deps, body, change, response) {
-  const workspace = workspaceOf(body);
-  if (workspace === undefined) {
-    response.writeHead(400).end('Bad workspace');
-    return;
-  }
-  return sendJson(response, await (change === 'hide' ? deps.herdrView.hideWorkspace(workspace) : deps.herdrView.showWorkspace(workspace)));
-}
-
-/**
- * A herdr tab closed from the page's tab bar.
- * @param {Deps} deps
- * @param {unknown} body — { tab }
- * @param {http.ServerResponse} response
- */
-async function closeTab(deps, body, response) {
-  const tab = tabOf(body);
-  if (tab === undefined) {
-    response.writeHead(400).end('Bad tab');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.closeTab(tab));
-}
-
-/**
- * A herdr tab's lamps turned off in the page, or on again, from its tab bar.
- * @param {Deps} deps
- * @param {unknown} body — { tab, lamps }: lamps — 'on' or 'off'
- * @param {http.ServerResponse} response
- */
-async function setTabLamps(deps, body, response) {
-  const tab = tabOf(body);
-  const lamps = isRecord(body) && (body.lamps === 'on' || body.lamps === 'off') ? body.lamps : undefined;
-  if (tab === undefined || lamps === undefined) {
-    response.writeHead(400).end('Bad tab lamps');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.setTabLamps(tab, lamps));
-}
-
-/**
- * herdr taken to a tab from the button over a session that runs in it.
- * @param {Deps} deps
- * @param {unknown} body — { tab }
- * @param {http.ServerResponse} response
- */
-async function focusTab(deps, body, response) {
-  const tab = tabOf(body);
-  if (tab === undefined) {
-    response.writeHead(400).end('Bad tab');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.focusTab(tab));
-}
-
-/**
- * A herdr tab dragged in the page's tab bar to another place among its workspace's tabs.
- * @param {Deps} deps
- * @param {unknown} body — { tab, place }: place — between the tabs as they stand, 0 before the first
- * @param {http.ServerResponse} response
- */
-async function moveTab(deps, body, response) {
-  const tab = tabOf(body);
-  const place = placeIn(body);
-  if (tab === undefined || place === undefined) {
-    response.writeHead(400).end('Bad tab place');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.moveTab(tab, place));
-}
-
-/**
- * A herdr workspace dragged in the page's sidebar to another place among them.
- * @param {Deps} deps
- * @param {unknown} body — { workspace, place }: place — between the workspaces as they stand, 0 before the first
- * @param {http.ServerResponse} response
- */
-async function moveWorkspace(deps, body, response) {
-  const workspace = workspaceOf(body);
-  const place = placeIn(body);
-  if (workspace === undefined || place === undefined) {
-    response.writeHead(400).end('Bad workspace place');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.moveWorkspace(workspace, place));
-}
-
-/** The name of a group of workspaces is this long at most: it heads them in the sidebar. */
-const groupNameLength = 60;
-
-/** @param {unknown} name @returns {string | undefined} — none: no name of a group */
-function groupNameOf(name) {
-  return typeof name === 'string' && name.length <= groupNameLength ? name : undefined;
-}
-
-/**
- * A herdr workspace put in a group of the page's sidebar, or in none.
- * @param {Deps} deps
- * @param {unknown} body — { workspace, group }: group — its name, null: none
- * @param {http.ServerResponse} response
- */
-async function groupWorkspace(deps, body, response) {
-  const workspace = workspaceOf(body);
-  const group = isRecord(body) ? groupNameOf(body.group) : undefined;
-  if (workspace === undefined || !isRecord(body) || (group === undefined && body.group !== null)) {
-    response.writeHead(400).end('Bad workspace group');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.groupWorkspace(workspace, group));
-}
-
-/**
- * A group of the page's sidebar renamed.
- * @param {Deps} deps
- * @param {unknown} body — { group, name }
- * @param {http.ServerResponse} response
- */
-async function renameGroup(deps, body, response) {
-  const group = isRecord(body) ? groupNameOf(body.group) : undefined;
-  const name = isRecord(body) ? groupNameOf(body.name) : undefined;
-  if (group === undefined || name === undefined) {
-    response.writeHead(400).end('Bad group name');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.renameGroup(group, name));
-}
-
-/**
- * A group dragged by its name in the page's sidebar to another place among the groups.
- * @param {Deps} deps
- * @param {unknown} body — { group, before }: before — the group it goes before, null: after them all
- * @param {http.ServerResponse} response
- */
-async function moveGroup(deps, body, response) {
-  const group = isRecord(body) ? groupNameOf(body.group) : undefined;
-  const before = isRecord(body) ? groupNameOf(body.before) : undefined;
-  if (group === undefined || !isRecord(body) || (before === undefined && body.before !== null)) {
-    response.writeHead(400).end('Bad group place');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.moveGroup(group, before));
-}
-
-/**
- * The place something is dragged to among its like.
- * @param {unknown} body
- * @returns {number | undefined}
- */
-function placeIn(body) {
-  return isRecord(body) && Number.isSafeInteger(body.place) && Number(body.place) >= 0 ? Number(body.place) : undefined;
-}
-
-/** herdr's workspace id, as a tab's place names it before its colon: w2, w3D. */
-const workspaceIdPattern = /^[\w-]{1,40}$/;
-
-/**
- * A herdr tab dragged in the page onto another workspace: it goes there.
- * @param {Deps} deps
- * @param {unknown} body — { tab, workspace }
- * @param {http.ServerResponse} response
- */
-async function moveTabToWorkspace(deps, body, response) {
-  const tab = tabOf(body);
-  const workspace = isRecord(body) && typeof body.workspace === 'string' && workspaceIdPattern.test(body.workspace) ? body.workspace : undefined;
-  if (tab === undefined || workspace === undefined) {
-    response.writeHead(400).end('Bad tab or workspace');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.moveTabToWorkspace(tab, workspace));
-}
-
-/**
- * A herdr tab opened from the page's tab bar, beside the open one — in a folder of its own, or in that one's — a shell,
- * or Claude Code started in it.
- * @param {Deps} deps
- * @param {unknown} body — { tab, start, label?, folder? }
- * @param {http.ServerResponse} response
- */
-async function newTab(deps, body, response) {
-  const tab = tabOf(body);
-  const start = isRecord(body) ? tabStartOf(body.start) : undefined;
-  if (tab === undefined || start === undefined) {
-    response.writeHead(400).end('Bad new tab');
-    return;
-  }
-  const label = isRecord(body) ? text(body.label) : undefined;
-  const folder = isRecord(body) ? text(body.folder) : undefined;
-  return sendJson(response, await deps.herdrView.createTab(tab, start, label, folder));
-}
-
-/**
- * A copy of a herdr tab, asked for from the page's tab bar: the session in it forked into a new tab of its workspace.
- * @param {Deps} deps
- * @param {unknown} body — { tab }
- * @param {http.ServerResponse} response
- */
-async function duplicateTab(deps, body, response) {
-  const tab = tabOf(body);
-  if (tab === undefined) {
-    response.writeHead(400).end('Bad tab');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.duplicateTab(tab));
-}
-
-/**
- * A herdr tab with nothing running in it, asked from the page's tab bar to go on with its conversation — as after a
- * restart of the computer — or with its folder's latest, found among the sessions listed.
- * @param {Deps} deps
- * @param {unknown} body — { tab }
- * @param {http.ServerResponse} response
- */
-async function continueTab(deps, body, response) {
-  const tab = tabOf(body);
-  if (tab === undefined) {
-    response.writeHead(400).end('Bad tab');
-    return;
-  }
-  return sendJson(response, await deps.herdrView.continueTab(tab, await deps.index.list()));
-}
-
-/**
- * A herdr workspace opened from the page: { label, folder, start } — start: a shell, or Claude Code.
- * @param {Deps} deps
- * @param {unknown} body
- * @param {http.ServerResponse} response
- */
-async function newWorkspace(deps, body, response) {
-  const fields = isRecord(body) ? body : {};
-  const label = text(fields.label);
-  const folder = text(fields.folder);
-  const start = tabStartOf(fields.start);
-  if (label === undefined || folder === undefined || start === undefined) {
-    response.writeHead(400).end('Bad new workspace');
-    return;
-  }
-  // a folder that is not there is made only when the page asks: once it has told the user so
-  return sendJson(response, await deps.herdrView.createWorkspace(label, folder, start, fields.create === true ? 'create' : 'refuse'));
-}
-
-/**
- * @param {unknown} body
- * @returns {string | undefined} — the tab id, when it looks like one: herdr's tab ids are like its pane ids
- */
-function tabOf(body) {
-  return isRecord(body) && typeof body.tab === 'string' && paneIdPattern.test(body.tab) ? body.tab : undefined;
-}
-
-/**
- * @param {unknown} body
- * @returns {string | undefined} — herdr's workspace id: w2, w3D
- */
-function workspaceOf(body) {
-  return isRecord(body) && typeof body.workspace === 'string' && paneIdPattern.test(body.workspace) ? body.workspace : undefined;
 }
 
 /**
@@ -2563,7 +2191,7 @@ const maxFoldersAsked = 1000;
 
 /**
  * Which of the folders worked in are folders here still: a new workspace's form offers those alone
- * (public/view/herdr-panel.js). Each told as asked.
+ * (public/view/folder-offers.js). Each told as asked.
  * @param {Deps} deps
  * @param {unknown} body — { paths: string[] }
  * @param {http.ServerResponse} response
@@ -2625,15 +2253,6 @@ async function markKept(deps, body, response) {
   }
   await deps.kept.set(pane, count);
   return sendJson(response, { ok: true });
-}
-
-/**
- * What a new tab or workspace starts with, as the page asks for it.
- * @param {unknown} value
- * @returns {import('../public/model/herdr.js').TabStart | undefined}
- */
-function tabStartOf(value) {
-  return value === 'shell' || value === 'claude' || value === 'claude-gpt' || value === 'codex' || value === 'agy' ? value : undefined;
 }
 
 /** A file's text as JSON: an escaped character takes up to six bytes. */

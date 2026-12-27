@@ -30,6 +30,14 @@ test("A session taken for Claude Code's is opened anew as Codex's once the list 
   assert.equal(page.viewer.asked('POST /api/feeds/unwatch').length, 1, 'the feed it was opened with first goes on');
 });
 
+test('The session of the address waits for the list to tell whose it is, and is opened once', async (t) => {
+  const written = session({ title: 'Written in Codex', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'codex', said: [prompt('Add a test')] });
+  const page = await openPage(t, { sessions: [written], herdr: {} }, { at: `#/${written.id}` });
+
+  assert.match(page.texts('.composer-hint').join(), /codex resume/);
+  assert.equal(page.viewer.asked('POST /api/feeds/watch').length, 1);
+});
+
 test('A question asked of Codex aside opens the side conversation it is answered in', async (t) => {
   const page = await openPage(t, { sessions: [thread, aside], herdr }, { at: `#/${thread.id}` });
   page.viewer.answers('POST /api/btw', { ok: true, side: aside.id });
@@ -46,15 +54,29 @@ test('A side conversation of Codex is gone to from its thread and back, and put 
   const page = await openPage(t, { sessions: [thread, aside], herdr: beside }, { at: `#/${thread.id}` });
   const titles = [];
 
+  const tabs = [];
   for (const chip of ['Side · Asked aside', 'Thread · Asked in Codex', 'Side · Asked aside']) {
     await page.press(chip);
     titles.push(page.title());
+    tabs.push(page.tabs().join());
   }
   await page.press('Archive this side conversation, as Codex does: press again');
   await page.press('Press again to archive it');
 
   assert.deepEqual(titles, [aside.title, thread.title, aside.title]);
+  assert.deepEqual(tabs, ['codex', 'codex', 'codex'], 'the tab of the thread it is open beside');
   assert.deepEqual([page.title(), page.texts('.fact-going')], [thread.title, []]);
+});
+
+test('The chip that leads to a side conversation has the name the list gives it now', async (t) => {
+  const beside = { shop: { codex: { session: thread, side: aside.id } } };
+  const page = await openPage(t, { sessions: [thread, aside], herdr: beside }, { at: `#/${thread.id}` });
+  const listed = [thread, { ...aside, title: 'Which clock?' }].map(({ said: _, ...info }) => info);
+  page.viewer.answers('GET /api/sessions', { version: 1000, total: 2, sessions: listed });
+
+  await page.passes(60_000);
+
+  assert.deepEqual(page.texts('.fact-going'), ['Side · Which clock?']);
 });
 
 /** What each agent tells of its models, and the command by which one is chosen in its terminal. */

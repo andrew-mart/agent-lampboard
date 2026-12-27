@@ -1,5 +1,5 @@
 // @ts-check
-// A soft chime when an agent finishes a turn (model/lamps.js finishedAgents): two notes rising, made by the browser's
+// A soft chime when an agent finishes a turn (model/after-look.js): two notes rising, made by the browser's
 // audio — no file to load. A browser lets a page sound only once its reader has done something on it: the audio wakes
 // at the first press of a key, a pointer or a finger, and wakes again at the next one should the browser have put it to
 // sleep — a phone's page put away and back.

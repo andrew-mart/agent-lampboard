@@ -18,7 +18,7 @@ test('listing skips search fields for hidden sessions and empty queries', () => 
     ...session,
     get title() { reads++; return session.title; },
   }));
-  const options = { sdk: /** @type {const} */ ('hidden'), workspaces: new Map(), history: {}, closed: /** @type {const} */ ('all') };
+  const options = { withSdk: false, workspaces: new Map(), history: {}, closedOnly: false };
   assert.deepEqual(ids(listedSessions(rows, { ...options, search: '  ' })), ['viewer', 'blank']);
   assert.equal(reads, 0);
   assert.deepEqual(ids(listedSessions(rows, { ...options, search: 'build' })), ['viewer']);
@@ -31,28 +31,28 @@ test('following stops at the first visible session', () => {
     ...session,
     get kind() { visits++; return session.kind; },
   }));
-  assert.equal(latestSession(rows, { sdk: 'hidden', closed: 'all', history })?.id, 'viewer');
+  assert.equal(latestSession(rows, { withSdk: false, closedOnly: false, history })?.id, 'viewer');
   assert.equal(visits, 2);
-  assert.equal(latestSession(rows, { sdk: 'hidden', closed: 'only', history }), undefined);
-  assert.equal(latestSession(rows, { sdk: 'shown', closed: 'only', history })?.id, 'naming');
+  assert.equal(latestSession(rows, { withSdk: false, closedOnly: true, history }), undefined);
+  assert.equal(latestSession(rows, { withSdk: true, closedOnly: true, history })?.id, 'naming');
 });
 
 test('listedSessions_Should_HideSdkSessionsUnlessShown', () => {
-  assert.deepEqual(ids(listedSessions(sessions, { sdk: 'hidden', search: '', workspaces: new Map(), history: {}, closed: 'all' })), ['viewer', 'blank']);
-  assert.deepEqual(ids(listedSessions(sessions, { sdk: 'shown', search: '', workspaces: new Map(), history: {}, closed: 'all' })), ['naming', 'viewer', 'blank']);
+  assert.deepEqual(ids(listedSessions(sessions, { withSdk: false, search: '', workspaces: new Map(), history: {}, closedOnly: false })), ['viewer', 'blank']);
+  assert.deepEqual(ids(listedSessions(sessions, { withSdk: true, search: '', workspaces: new Map(), history: {}, closedOnly: false })), ['naming', 'viewer', 'blank']);
 });
 
 // The list narrowed to a folder has only the sessions that ran in it, and following goes to no other
 test('Narrowed to a folder, only its sessions are listed and followed', () => {
-  const visibility = { sdk: /** @type {const} */ ('shown'), closed: /** @type {const} */ ('all'), history: {}, folder: 'D:\\dev\\viewer' };
+  const visibility = { withSdk: true, closedOnly: false, history: {}, folder: 'D:\\dev\\viewer' };
   assert.deepEqual(ids(listedSessions(sessions, { ...visibility, search: '', workspaces: new Map() })), ['viewer']);
   assert.equal(latestSession(sessions, visibility)?.id, 'viewer');
 });
 
 test('listedSessions_Should_MatchSearchInTitleOrFolderIgnoringCase', () => {
-  assert.deepEqual(ids(listedSessions(sessions, { sdk: 'shown', search: 'NOTES', workspaces: new Map(), history: {}, closed: 'all' })), ['naming']);
-  assert.deepEqual(ids(listedSessions(sessions, { sdk: 'shown', search: '  viewer ', workspaces: new Map(), history: {}, closed: 'all' })), ['viewer']);
-  assert.deepEqual(ids(listedSessions(sessions, { sdk: 'hidden', search: 'document', workspaces: new Map(), history: {}, closed: 'all' })), []);
+  assert.deepEqual(ids(listedSessions(sessions, { withSdk: true, search: 'NOTES', workspaces: new Map(), history: {}, closedOnly: false })), ['naming']);
+  assert.deepEqual(ids(listedSessions(sessions, { withSdk: true, search: '  viewer ', workspaces: new Map(), history: {}, closedOnly: false })), ['viewer']);
+  assert.deepEqual(ids(listedSessions(sessions, { withSdk: false, search: 'document', workspaces: new Map(), history: {}, closedOnly: false })), []);
 });
 
 test('mergeSessions_Should_PutChangedSessionsInPlaceOfOldOnesLatestActivityFirst', () => {
@@ -86,13 +86,13 @@ test('listedSessions_Should_FindSessionByItsIdStart_IgnoringCase', () => {
     { id: '3f9c0d12-1111-4222-8333-944455556666', title: 'Plan a trip', cwd: 'D:\\trips', kind: /** @type {const} */ ('interactive') },
     { id: 'c0ffee00-1111-4222-8333-944455556666', title: 'Brew notes', cwd: 'D:\\notes', kind: /** @type {const} */ ('interactive') },
   ];
-  const found = (/** @type {string} */ search) => ids(listedSessions(byIds, { sdk: 'shown', search, workspaces: new Map(), history: {}, closed: 'all' }));
+  const found = (/** @type {string} */ search) => ids(listedSessions(byIds, { withSdk: true, search, workspaces: new Map(), history: {}, closedOnly: false }));
 
   assert.deepEqual([found(' 3F9C0D12 '), found('0d12')], [['3f9c0d12-1111-4222-8333-944455556666'], []]);
 });
 
 test('listedSessions_Should_MatchSearchInHerdrWorkspaceToo', () => {
-  assert.deepEqual(ids(listedSessions(sessions, { sdk: 'shown', search: 'WEBVIEW', workspaces, history: {}, closed: 'all' })), ['viewer']);
+  assert.deepEqual(ids(listedSessions(sessions, { withSdk: true, search: 'WEBVIEW', workspaces, history: {}, closedOnly: false })), ['viewer']);
 });
 
 // A workspace stands where its latest session would in the plain list; the sessions outside herdr's workspaces — most of
@@ -129,14 +129,14 @@ const history = { naming: ranIn('drafts', { earlierTabs: ['notes-tab'], note: 'w
 // A session is found by the tab it ran in — its name now or before — and by the note it has
 test('listedSessions_Should_FindSessionByItsTabOrNote', () => {
   assert.deepEqual(
-    ['DRAFTS', 'notes-tab', 'readme', ' ui '].map((search) => ids(listedSessions(sessions, { sdk: 'shown', search, workspaces: new Map(), history, closed: 'all' }))),
+    ['DRAFTS', 'notes-tab', 'readme', ' ui '].map((search) => ids(listedSessions(sessions, { withSdk: true, search, workspaces: new Map(), history, closedOnly: false }))),
     [['naming'], ['naming'], ['naming'], ['viewer']],
   );
 });
 
 // Only the closed ones: the sessions that ran in a herdr tab and do not any more — to find one and open it again
 test('listedSessions_Should_ListOnlySessionsClosedInHerdr_WhenAsked', () => {
-  assert.deepEqual(ids(listedSessions(sessions, { sdk: 'shown', search: '', workspaces: new Map(), history, closed: 'only' })), ['naming']);
+  assert.deepEqual(ids(listedSessions(sessions, { withSdk: true, search: '', workspaces: new Map(), history, closedOnly: true })), ['naming']);
 });
 
 // On a phone the sidebar draws the first so many sessions, not a thousand — its rows were most of the page's elements: a
@@ -151,7 +151,7 @@ test('rowsToDraw_Should_DrawTheFirstSessions_UnderHeadsCountingTheirWholeGroups_
   ];
 
   assert.deepEqual(
-    [shown(rowsToDraw(groups, { limit: 4, heads: 'shown' })), shown(rowsToDraw(groups, { limit: 100, heads: 'shown' })), shown(rowsToDraw([{ workspace: undefined, sessions: ['x1', 'x2', 'x3', 'x4', 'x5'] }], { limit: 2, heads: 'none' }))],
+    [shown(rowsToDraw(groups, { limit: 4, isGrouped: true })), shown(rowsToDraw(groups, { limit: 100, isGrouped: true })), shown(rowsToDraw([{ workspace: undefined, sessions: ['x1', 'x2', 'x3', 'x4', 'x5'] }], { limit: 2, isGrouped: false }))],
     [
       { rows: ['# shop 3', 's1', 's2', 's3', '# billing 3', 'b1'], left: 3 },
       { rows: ['# shop 3', 's1', 's2', 's3', '# billing 3', 'b1', 'b2', 'b3', '# none 1', 'n1'], left: 0 },

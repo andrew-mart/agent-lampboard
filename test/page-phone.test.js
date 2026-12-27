@@ -53,6 +53,29 @@ test('On a phone a long list shows its first part, the rest as asked for', async
   assert.deepEqual([first, page.list().length], [150, 200]);
 });
 
+test('On a phone a search in a list drawn further starts from its first part again', async (t) => {
+  const sessions = Array.from({ length: 200 }, (_, at) => session({ title: `Session ${at}`, cwd: '/home/ann/shop', minutesAgo: at }));
+  const page = await openPage(t, { sessions }, { device: 'phone' });
+  await page.press('Show 50 more sessions');
+  const further = page.list().length;
+
+  await page.press("Search the sessions by title, folder or the start of a session's id");
+  await page.type('session');
+
+  assert.deepEqual([further, page.list().length], [200, 150]);
+});
+
+test('On a phone the list gone back to marks the session that stays open behind it', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] }, { device: 'phone' });
+  const marked = () => page.texts('.session-item.selected .session-title');
+  const before = marked();
+  await page.open(checkout);
+
+  await page.back();
+
+  assert.deepEqual([page.view(), before, marked()], ['list', [], [checkout.title]]);
+});
+
 test('On a phone the feeds of the tabs beside are put together ahead of a swipe that brings one', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
   const feedsAsked = () => page.viewer.asked('POST /api/feeds/watch').map(({ body }) => body.session);
@@ -88,6 +111,20 @@ test('On a phone a drawer goes back by a swipe toward its side, and the side pan
 
   assert.deepEqual([drawer, title], [undefined, checkout.title]);
   assert.deepEqual([opened, page.texts('.panel-name')], [['History'], []]);
+});
+
+test('On a phone with the lists narrowed to a folder neither the tabs opened lately nor a swipe bring one from outside it', async (t) => {
+  const elsewhere = { ...icons, cwd: '/home/ann/site' };
+  const tabs = { tests: { session: checkout }, icons: { session: elsewhere } };
+  const page = await openPage(t, { sessions: [checkout, elsewhere], herdr: { shop: tabs } }, { at: `#/${elsewhere.id}`, device: 'phone', kept: { localStorage: { 'viewer.folderFilter': '/home/ann/shop' } } });
+  await page.open(checkout);
+
+  await page.press('Recent tabs');
+  const recent = page.texts('.tab-switcher-item .herdr-tab-title');
+  await page.press(checkout.title, { in: '.tab-switcher-list' });
+  await page.swipe('left');
+
+  assert.deepEqual([recent, page.title()], [[checkout.title], checkout.title]);
 });
 
 test('On a phone the tabs opened lately slide up from the grip under the box, and the one chosen opens', async (t) => {

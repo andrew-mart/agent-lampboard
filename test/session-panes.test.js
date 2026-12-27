@@ -70,6 +70,8 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
     codexPrompts: { last: async (id) => promptsOf(id).at(-1), has: async (id, isIt) => promptsOf(id).some(isIt) },
     codexThreads: codexThreads ?? (async () => open('codex').map(({ id, title }) => ({ id, cwd: '/home/ann/garden', name: title.replace(' | garden', ''), activeAt: 1 }))),
     agyRuns: agyRuns ?? (async () => open('agy').map(({ pid, id }) => ({ serverPid: pid, startedAt: pid, folder: '/home/ann/shed', conversation: id, print: false, ended: false }))),
+    // none is opened again here, which would ask for its folder
+    sessions: { list: async () => [], info: async () => undefined },
     state: openViewerState(tempDir('ccw-session-panes-')),
     refreshMs,
     trust: { looks: 1, stepMs: 1 },
@@ -143,8 +145,8 @@ const waysBackToTheShell = {
 
 /** @type {Record<string, (view: ReturnType<typeof viewerOver>['view'], session: string) => Promise<{ ok: boolean }>>} */
 const waysToEndIt = {
-  Quit: (view, session) => view.exit(session),
-  StartedAgain: (view, session) => view.restart(session, 'none', 'as-it-ran'),
+  Quit: (view, session) => view.carryOut('exitSession', { session }),
+  StartedAgain: (view, session) => view.carryOut('restartSession', { session, variables: 'none', launcher: 'as-it-ran' }),
 };
 
 for (const { beans, apples } of agents) {
@@ -185,7 +187,7 @@ for (const { beans, apples } of agents) {
 
     herdr.move(tab, 'w2');
     herdr.open('w1', apples);
-    const quit = await view.exit(beans.id);
+    const quit = await view.carryOut('exitSession', { session: beans.id });
 
     assert.deepEqual({ quit, ended }, { quit: { ok: true }, ended: [own] });
   });
@@ -201,8 +203,8 @@ for (const { beans, apples } of agents) {
       const other = change(herdr, tab, apples);
       const sent = await composer.send(beans.id, 'And the peas');
       const live = await composer.liveState(beans.id);
-      const quit = await view.exit(beans.id);
-      const restarted = await view.restart(beans.id, 'none', 'as-it-ran');
+      const quit = await view.carryOut('exitSession', { session: beans.id });
+      const restarted = await view.carryOut('restartSession', { session: beans.id, variables: 'none', launcher: 'as-it-ran' });
 
       assert.deepEqual(
         { done: [sent.ok, live.state === 'live', quit.ok, restarted.ok], typed: sentTo(other), ended },
@@ -222,8 +224,8 @@ for (const { beans, apples } of agents) {
       leave(herdr, tab);
       const sent = await composer.send(beans.id, 'And the peas');
       const live = await composer.liveState(beans.id);
-      const quit = await view.exit(beans.id);
-      const restarted = await view.restart(beans.id, 'none', 'as-it-ran');
+      const quit = await view.carryOut('exitSession', { session: beans.id });
+      const restarted = await view.carryOut('restartSession', { session: beans.id, variables: 'none', launcher: 'as-it-ran' });
 
       assert.deepEqual({ done: [sent.ok, live.state === 'live', quit.ok, restarted.ok], typed: tab.typed, ended }, { done: [false, false, false, false], typed: [], ended: [] });
     });
@@ -506,7 +508,7 @@ test('Nothing is typed for a session Claude Code moved to the background, nor is
   await shown();
 
   herdr.park(tab, agents[0].apples);
-  const told = [await composer.send(beansId, 'And the peas'), await composer.liveState(beansId), await view.exit(beansId), await view.restart(beansId, 'none', 'as-it-ran')];
+  const told = [await composer.send(beansId, 'And the peas'), await composer.liveState(beansId), await view.carryOut('exitSession', { session: beansId }), await view.carryOut('restartSession', { session: beansId, variables: 'none', launcher: 'as-it-ran' })];
 
   assert.deepEqual(
     { told, shown: await shown(), typed: sentTo(tab), ended },
@@ -531,7 +533,7 @@ test('A session is quit though a side question asked from the page is not answer
   const over = [];
   const aside = composer.btw(beansId, 'where is the limit?').finally(() => over.push('the side question'));
   while (tab.runs?.terminal.sent.includes('enter') === false) await new Promise(setImmediate);
-  const quit = await view.exit(beansId).finally(() => over.push('the session'));
+  const quit = await view.carryOut('exitSession', { session: beansId }).finally(() => over.push('the session'));
   await aside;
 
   assert.deepEqual({ quit, over, shell: tab.typed }, { quit: { ok: true }, over: ['the session', 'the side question'], shell: [] });
@@ -631,7 +633,7 @@ test('agy restarted by the id it had before its first message goes on with its c
   const { view, tab, id, says } = await agyBeforeItsFirstMessage();
   says();
 
-  assert.deepEqual([await view.restart(id, 'none', 'as-it-ran'), tab.typed], [{ ok: true }, [`agy --conversation ${beansId}`, 'enter']]);
+  assert.deepEqual([await view.carryOut('restartSession', { session: id, variables: 'none', launcher: 'as-it-ran' }), tab.typed], [{ ok: true }, [`agy --conversation ${beansId}`, 'enter']]);
 });
 
 /** The id Codex gives a thread it makes at a time. @param {number} ms @param {number} which */
@@ -646,7 +648,7 @@ test('Codex started from the page is told by its start in the tab it moved with,
   const threads = [];
   const { view, shown } = viewerOver(herdr, { refreshMs: 0, codexThreads: async () => threads });
   const { beans, apples } = agents[1];
-  const opened = await view.createTab('w1:t1', 'codex', undefined, undefined);
+  const opened = await view.carryOut('createTab', { tab: 'w1:t1', start: 'codex' });
   assert.deepEqual(opened, { ok: true, target: '#/pane/w1:p2' });
   const tab = herdr.tab('w1:p2');
   herdr.start(tab, { ...beans, title: 'garden' });
