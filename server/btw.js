@@ -5,7 +5,7 @@
 // Claude Code keeps the side questions asked: its panel lists the earlier ones over the latest, whose answer it shows. A
 // panel left open in the terminal covers the prompt box: it is closed before the question is asked. A question asked
 // and not answered to the page — the viewer restarted, the network dropped — is read off its panel still open.
-import { settleOn, squash } from './agent-terminal.js';
+import { isSameDrawn, lettersDrawn, settleOn, startsDrawn } from './agent-terminal.js';
 import { inputBox, showsTranscript, shownInBox } from './claude-screen.js';
 import { enterCommand } from './prompt-box.js';
 
@@ -92,10 +92,9 @@ export function sidePanel(screen, question) {
   const { top, echoAt, bottom } = panel;
   // the question as the panel repeats it: one line, cut with an ellipsis when the question is longer
   const echo = lines[echoAt] ?? '';
-  const asked = squash(`/btw ${question}`);
-  const echoed = squash(echo);
-  const cut = echo.trimEnd().endsWith('…');
-  if (!(cut ? echoed.length > '/btw'.length && asked.startsWith(echoed) : echoed === asked)) return undefined;
+  const asked = `/btw ${question}`;
+  const isCut = echo.trimEnd().endsWith('…');
+  if (!(isCut ? lettersDrawn(echo) > '/btw'.length && startsDrawn(asked, echo) : isSameDrawn(asked, echo))) return undefined;
   const body = lines.slice(echoAt + 1, bottom);
   if (body.some((line) => /^\s*\S\s+Answering…\s*$/.test(line))) return { state: 'answering' };
   // The panel pads its lines with a blank line above and below. A blank line of the answer itself at the edge of the

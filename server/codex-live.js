@@ -5,7 +5,7 @@
 import { access, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
-import { squash } from './agent-terminal.js';
+import { isSameDrawn } from './agent-terminal.js';
 import { isBoxLine } from './codex-screen.js';
 import { folderKey } from './folders.js';
 
@@ -190,7 +190,7 @@ export async function threadsFitting(text, threads, prompts) {
   const ids = threads.map(({ id }) => id);
   const end = conversationEnd(text);
   if (end === undefined) return ids;
-  const isIt = (/** @type {string} */ prompt) => squash(prompt) === end.prompt;
+  const isIt = (/** @type {string} */ prompt) => isSameDrawn(prompt, end.prompt);
   /** @param {string} id */
   const mayBe = async (id) => {
     const last = await prompts.last(id);
@@ -207,7 +207,7 @@ export async function threadsFitting(text, threads, prompts) {
 /**
  * How the conversation in a Codex terminal ends: its last prompt, and what Codex says of the thread under it.
  * @param {string} text
- * @returns {{ prompt: string, isNewFork: boolean, isRewound: boolean } | undefined} — prompt: squashed; none: it shows none
+ * @returns {{ prompt: string, isNewFork: boolean, isRewound: boolean } | undefined} — prompt: as it is drawn; none: it shows none
  */
 function conversationEnd(text) {
   const lines = text.split('\n');
@@ -217,7 +217,7 @@ function conversationEnd(text) {
   const under = lines.slice(at + 1);
   const further = under.slice(0, under.findIndex((line) => /^\S/.test(line)));
   return {
-    prompt: squash([lines[at]?.slice(1), ...further].join('')),
+    prompt: [lines[at]?.slice(1), ...further].join(''),
     isNewFork: under.some((line) => line.startsWith('• Fork created')),
     isRewound: under.some((line) => line.startsWith('• Conversation reverted')),
   };

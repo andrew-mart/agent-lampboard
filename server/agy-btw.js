@@ -6,7 +6,7 @@
 // overlay cleanly without ever interrupting a main turn in progress. agy's SGR formatting (bold headings/prose, italic,
 // color-12 inline code, syntax-highlighted code blocks, bullets) is recovered from its styled screen back into Markdown
 // for the web page.
-import { settleOn, squash, withoutStyles } from './agent-terminal.js';
+import { isSameDrawn, settleOn, withoutStyles } from './agent-terminal.js';
 import { agyBoxBounds, agyInputBox } from './agy-screen.js';
 import { enterCommand } from './prompt-box.js';
 
@@ -303,9 +303,7 @@ function parsePanelBlock(block, question) {
   if (!(content[0] ?? '').trimStart().startsWith('/btw')) return undefined;
   const blankAt = content.findIndex((line, at) => at > 0 && line.trim() === '');
   if (blankAt < 0) return undefined;
-  const echoed = squash(content.slice(0, blankAt).join(' '));
-  const asked = squash(`/btw ${question}`);
-  if (echoed !== asked) return undefined;
+  if (!isSameDrawn(content.slice(0, blankAt).join(' '), `/btw ${question}`)) return undefined;
   const rest = content.slice(blankAt + 1);
   if (rest.length === 0) return { state: 'answering' };
   const footer = rest.at(-1) ?? '';

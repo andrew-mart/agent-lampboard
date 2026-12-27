@@ -2,7 +2,7 @@
 // A prompt from the page into Codex's box, and in with the key that sends it. Codex may have a part of a paste alone, take
 // an early Enter for a line break, or a key for a list it opened over the box: the draft is checked whole before the key,
 // and looked for after it — one Codex did not take is taken back out, not left there to be joined by the next one.
-import { settleOn, squash } from './agent-terminal.js';
+import { settleOn, startsDrawn } from './agent-terminal.js';
 import { draftIn, shows, takeOut } from './codex-box.js';
 import { codexDraft, codexInputBox, isCodexPlaceholder, showsCodexStartup } from './codex-screen.js';
 import { boxHolds, isSameWords, typeIntoBox } from './prompt-box.js';
@@ -101,7 +101,7 @@ async function drawnDraft(terminal, draft) {
   const drawn = await settleOn(terminal, (now) => {
     const current = codexDraft(now);
     if (current === undefined || current === '') return false;
-    return shows(current, draft) || !squash(draft).startsWith(squash(current));
+    return shows(current, draft) || !startsDrawn(draft, current);
   });
   const screen = drawn ?? (await terminal.read());
   return screen === undefined ? undefined : codexDraft(screen);
