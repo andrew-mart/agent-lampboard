@@ -279,6 +279,13 @@ test('codexDialog_Should_ReadWhatIsAskedOverTheConversation', () => {
   });
 });
 
+// Words typed in the terminal may have a blank line in them. Under an answer the last of them are no answer to a question without choices
+test('Paragraphs of own words among the answers are not taken for all there is to answer', () => {
+  const asked = codexDialog(['  Which bed?', '', '    1. The sunny one', '  › 2. by the wall', '', '       and by the fence', '', '  enter submit   ^] skip   shift+→ main prompt'].join('\n'));
+
+  assert.deepEqual([asked?.lines, asked?.options.map(({ label, current }) => [label, current])], [['Which bed?'], [['The sunny one', false], ['by the wall', true]]]);
+});
+
 // Its keys may be cut by the end of a low terminal: with those to leave it by out of view nothing is told, for Esc would stop the turn
 test('What is asked while Codex works is told only with all of its keys in view', () => {
   const asked = (/** @type {readonly string[]} */ keys) => ['• Queued follow-up inputs', '', '  Which bed?', '', '  › 1. Tomatoes', '    2. Beans', '', ...keys].join('\n');
