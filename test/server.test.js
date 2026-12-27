@@ -3742,8 +3742,8 @@ test('editorModules_Should_ServeEveryModuleTheImportMapNames_AndWhatTheyImport',
   assert.deepEqual({ view: imports['@codemirror/view'] !== undefined, unnamed, unserved }, { view: true, unnamed: [], unserved: [] });
 });
 
-// Only the editor's packages' scripts are served from where they are installed: not a package's other files, not a file
-// out of it, not another package
+// Only the editor's packages' scripts are served from where they are installed: not a package's other files, not a script
+// the page does not load, not a file out of it, not another package
 test('editorModules_Should_ServeOnlyScriptsOfEditorsPackages', async (t) => {
   const { port } = await withServer(t);
   /** @param {string} path */
@@ -3752,9 +3752,9 @@ test('editorModules_Should_ServeOnlyScriptsOfEditorsPackages', async (t) => {
       http.get({ host: '127.0.0.1', port, path }, (reply) => done(reply.resume().statusCode)).on('error', fail);
     });
 
-  const statuses = await Promise.all(['/vendor/cm/crelt/index.js', '/vendor/cm/crelt/package.json', '/vendor/cm/crelt/..%2Fmarked%2Flib%2Fmarked.esm.js', '/vendor/cm/marked/lib/marked.esm.js'].map(status));
+  const statuses = await Promise.all(['/vendor/cm/crelt/index.js', '/vendor/cm/crelt/package.json', '/vendor/cm/@codemirror/legacy-modes/mode/apl.js', '/vendor/cm/crelt/..%2Fmarked%2Flib%2Fmarked.esm.js', '/vendor/cm/marked/lib/marked.esm.js'].map(status));
 
-  assert.deepEqual(statuses, [200, 404, 404, 404]);
+  assert.deepEqual(statuses, [200, 404, 404, 404, 404]);
 });
 
 // The file panel browses a project's folders — by name, or by date modified when asked — and searches its text through
