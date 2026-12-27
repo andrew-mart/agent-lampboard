@@ -72,8 +72,9 @@ export const unsavedEvent = 'viewer:unsaved';
  * @typedef {object} ViewerStore
  * @property {() => string | undefined} name — that of the list the session has, as the viewer told it last
  * @property {() => Value} now — as it shows
- * @property {(change: Change, name?: string) => Promise<ChangeOutcome>} change — made on what shows, and told to the viewer; how
- *   it went, once the viewer has answered. name: that of the list to change, if it is not the session's any more
+ * @property {(change: Change, how?: { name?: string | undefined }) => Promise<ChangeOutcome>} change — made on what shows, and
+ *   told to the viewer; how it went, once the viewer has answered. name: that of the list to change, if it is not the
+ *   session's any more
  * @property {(name?: string) => Promise<boolean>} flush — what waits told at once: whether the viewer has all of it, or
  *   something waits on. What is to come after the changes made here waits for this. name: as for change
  * @property {(name?: string) => void} reload — read anew: it was changed in some other way. An answer to what was asked for or
@@ -263,7 +264,7 @@ function createHolder(key, kept) {
   const holder = {
     name: () => list.name,
     now: () => list.now(),
-    change: (change, name) => (name === undefined ? list : listNamed(name)).change(change, holder),
+    change: (change, { name } = {}) => (name === undefined ? list : listNamed(name)).change(change, holder),
     flush: (name) => (name === undefined ? list : listNamed(name)).flush(),
     reload(name) {
       namedTurn = takeTurn();

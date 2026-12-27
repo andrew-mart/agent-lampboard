@@ -1226,7 +1226,7 @@ test('A list that the session has no more is changed by its name', async (t) => 
   store.reload(another);
   await reading().answer(wordsOf(another, 'Z'));
 
-  void store.change({ add: 'B' }, desk);
+  void store.change({ add: 'B' }, { name: desk });
   const hasAll = store.flush(desk);
   const atOnce = await Promise.race([hasAll, settled().then(() => 'not told yet')]);
   const told = change();
@@ -1263,7 +1263,7 @@ test('The page is told which list has what was changed if its session has anothe
   void second.change({ add: 'A' });
   await viewer.next('POST /api/words').answer(wordsOf(another));
   first.dispose();
-  void second.change({ add: 'B' }, desk);
+  void second.change({ add: 'B' }, { name: desk });
   await viewer.next('POST /api/words').answer(wordsOf(another));
   // left, and at that one still
   void first.change({ add: 'C' });

@@ -70,7 +70,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
   const deskOf = (id) => (notes.now().some((note) => note.id === id) ? notes.name() : (lastDesks.get(id) ?? notes.name()));
   /** @param {NoteChange} made @param {string} [desk] - the one it is made at, if that is not the session's any more */
   const make = async (made, desk) => {
-    const { ok } = await notes.change(made, desk);
+    const { ok } = await notes.change(made, { name: desk });
     if (ok) onDeskWrite(notes.name());
   };
   /** @param {Exclude<NoteChange, { note: Note }>} made */
