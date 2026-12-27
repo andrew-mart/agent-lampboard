@@ -350,7 +350,7 @@ function waysFromAsync({ previous, next }) {
 }
 
 /**
- * The options on these lines. Those without a number come after the ninth, and are counted on.
+ * The options on these lines. Those without a number come after the ninth.
  * @param {readonly string[]} lines
  * @returns {ScreenOption[]}
  */
@@ -367,7 +367,7 @@ function optionsOf(lines) {
     if (number !== undefined && label !== undefined) {
       options.push({ number, ...labelAndDetail(label.trim()), current: mark === '›' });
       isPastNumbers = number === '9';
-    } else if (name !== undefined) options.push({ number: String(Number(previous?.number) + 1), ...labelAndDetail(name.trim()), current: markAlone === '›' });
+    } else if (name !== undefined) options.push({ ...labelAndDetail(name.trim()), current: markAlone === '›' });
     else if (detail !== undefined && previous !== undefined) options[options.length - 1] = { ...previous, detail: [previous.detail, detail.trim()].filter(Boolean).join(' ') };
   }
   return options;
