@@ -49,7 +49,18 @@ const pasteAlone = /^\[Pasted (?:text|Content)[^\]]*\]$/;
 export function boxHolds(box, screen, text) {
   const shown = box.textIn(screen);
   if (shown === undefined) return false;
-  return pasteMark.test(shown) || showsEndOf(shown, text) || (box.isCutAbove(screen) && squash(text).endsWith(squash(shown)));
+  return pasteMark.test(shown) || showsEndOf(shown, text) || (box.isCutAbove(screen) && isEndOf(shown, text));
+}
+
+/**
+ * Whether what shows of a text taller than the box is its end. Of a shell command the ! stands before the first line in view,
+ * whichever that is; before any other text it is not the text's own.
+ * @param {string} shown
+ * @param {string} text
+ */
+export function isEndOf(shown, text) {
+  const seen = text.startsWith('!') ? squash(shown).replace(/^!/, '') : squash(shown);
+  return seen !== '' && squash(text).endsWith(seen);
 }
 
 /**
@@ -129,7 +140,7 @@ export function isInBox(box, screen, prompt, { wasLeft }) {
   if (!wasLeft) return isSameWords(shown, prompt);
   const [held, own] = [squash(shown), squash(prompt)];
   if (held.startsWith(own) || held.endsWith(own) || pasteAlone.test(shown)) return true;
-  return held !== '' && box.isCutAbove(screen) && own.endsWith(held);
+  return box.isCutAbove(screen) && isEndOf(shown, prompt);
 }
 
 /** @param {string} one @param {string} other */

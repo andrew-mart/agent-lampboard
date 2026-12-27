@@ -642,7 +642,8 @@ for (const [what, agent, over, command, error] of notTaken) {
 
 // A ! in Claude Code's box makes what follows it a shell command: a prompt typed behind one would run
 test('A prompt is not typed behind a shell command that stands in the box', async () => {
-  const outcomes = await Promise.all(['!', '!npm test'].map(async (left) => {
+  const tall = `!${Array.from({ length: 12 }, (_, at) => `echo ${at + 1}`).join('\n')}`;
+  const outcomes = await Promise.all(['!', '!npm test', tall].map(async (left) => {
     const terminal = simulatedClaude({ box: left });
     return { outcome: await claudeIs('busy')(terminal).send(session, 'touch this file and the next'), sent: terminal.sent };
   }));
@@ -662,10 +663,12 @@ const drawnInPart = [
   ['Claude Code', 'taller than its box', quoting],
   ['Claude Code', 'of short lines, taller than its box', shortLines],
   ['Claude Code', 'that is a shell command', '!npm test'],
+  ['Claude Code', 'that is a shell command of short lines, taller than its box', `!${shortLines}`],
   ['Claude Code', 'that ends in the name of a file as a Mac has it', 'look at 정원.md'.normalize('NFD')],
   ['Claude Code', 'that ends in a \\', 'look into C:\\garden\\'],
   ['Codex', 'taller than its box', Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n')],
   ['Codex', 'of short lines, taller than its box', shortLines],
+  ['Codex', 'that is a shell command of short lines, taller than its box', `!${shortLines}`],
   ['Codex', 'that is a numbered list', '1. Water the beds\n2. Weed them'],
   ['Codex', 'that ends in a file', 'look at @garden.md'],
   ['Codex', 'that is a skill', '$review-notes'],
@@ -699,6 +702,18 @@ test('Another draft in the place of a prompt for Codex is not sent', async () =>
   const composer = codexIs('busy')(showing(terminal, ({ sent }) => (sent === 1 ? theirs : undefined)));
 
   assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: false, error: 'box-not-empty' }, ['fix the flaky test']]);
+});
+
+// A ! that came before it makes a prompt a command for the shell, which Enter would run
+test('Codex: a prompt is not entered behind a ! typed in the terminal as it went in', async () => {
+  const terminal = simulatedCodex();
+  const prompt = 'touch the beans, the peas and the quince with nothing';
+  const composer = codexIs('busy')({
+    ...terminal,
+    run: (args) => terminal.run(args[1] === 'paste-text' ? ['pane', 'paste-text', 'w1:p1', `!${prompt}`] : args),
+  });
+
+  assert.deepEqual([await composer.send(session, prompt), terminal.sent], [{ ok: false, error: 'box-not-empty' }, [`!${prompt}`]]);
 });
 
 // Codex takes the message queued last into its box in the place of what stands there: a draft written in the terminal would be

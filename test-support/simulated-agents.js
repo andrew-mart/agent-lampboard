@@ -244,19 +244,26 @@ const keysIn = (text) => (/^\S*(?:\n|$)/.test(text) ? text.split('\n').filter((l
 
 /**
  * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
- * how many are out of view, none of them marked; a shell command with its ! in the mark's place. A letter and an accent of its
- * own show as the one letter they make. The rule over it ends in the session's name, if it was given one.
+ * how many are out of view, none of them marked; a shell command with its ! in the mark's place, on the first line in view of a
+ * tall one. A letter and an accent of its own show as the one letter they make. The rule over it ends in the session's name, if it
+ * was given one.
  * @param {string} text
  * @param {string | undefined} name
  */
 function claudeBox(text, name) {
-  const lines = text.normalize('NFC').split('\n');
+  const forTheShell = text.startsWith('!');
+  const lines = (forTheShell ? text.slice(1) : text).normalize('NFC').split('\n');
   const out = Math.max(0, lines.length - linesInView);
-  const shell = text.startsWith('!');
   const [first = '', ...rest] = lines.slice(out);
-  const marked = out > 0 ? `  ${first}` : shell ? `! ${first.slice(1)}` : `❯ ${first}`;
+  const mark = out > 0 ? ' ' : '❯';
   const top = name === undefined ? rule : `${'─'.repeat(37)} ${name} ─`;
-  return [out > 0 ? `─── ↑ ${out} more ${'─'.repeat(37)}` : top, marked.trimEnd(), ...rest.map((line) => `  ${line}`), rule, shell ? '  ! for shell mode' : '  ⏵⏵ auto mode on'];
+  return [
+    out > 0 ? `─── ↑ ${out} more ${'─'.repeat(37)}` : top,
+    `${forTheShell ? '!' : mark} ${first}`.trimEnd(),
+    ...rest.map((line) => `  ${line}`),
+    rule,
+    forTheShell ? '  ! for shell mode' : '  ⏵⏵ auto mode on',
+  ];
 }
 
 /** How the rewind's confirmation shows a message: three rows of it at most. @param {string} message */

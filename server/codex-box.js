@@ -4,7 +4,7 @@
 // open.
 import { briefLooks, settleWhileChanging, squash } from './agent-terminal.js';
 import { codexDialog, codexDraft, showsSideConversation, showsSubagent } from './codex-screen.js';
-import { emptied, erase, steadyDraft } from './prompt-box.js';
+import { emptied, erase, isEndOf, steadyDraft } from './prompt-box.js';
 
 /**
  * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
@@ -58,9 +58,9 @@ export function draftIn(screen, column) {
 export function shows(shown, text) {
   const pasted = /^\[Pasted (?:text|Content) (\d+) chars\]$/.exec(shown.trimEnd())?.[1];
   if (pasted !== undefined) return Number(pasted) === [...text].length;
-  const seen = squash(shown.replace(moreMark, ''));
-  const wanted = squash(text);
-  return seen === wanted || ((seen.length >= 24 || moreAbove.test(shown)) && wanted.endsWith(seen));
+  const seen = shown.replace(moreMark, '');
+  if (squash(seen) === squash(text)) return true;
+  return (squash(seen).length >= 24 || moreAbove.test(shown)) && isEndOf(seen, text);
 }
 
 /**
