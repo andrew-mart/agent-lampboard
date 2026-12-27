@@ -67,7 +67,10 @@ import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../m
  *   names of their workspaces
  */
 
-/** @typedef {Readonly<Told & Follows>} PageNow */
+/**
+ * @typedef {Readonly<Told & Follows>} PageNow
+ * @typedef {ReturnType<typeof createPageState>} PageState
+ */
 
 /** @type {Told & Follows} */
 const nothingTold = {

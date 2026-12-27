@@ -1,10 +1,11 @@
 // @ts-check
-// The files and folders of the viewer's computer, as the page asks its viewer for them: a project for the side panel, and
-// what is on the disk for a path that is typed.
+// The files and folders of the viewer's computer, as the page asks its viewer for them: a project for the side panel, the
+// branch of a session's folder and its changes, and what is on the disk for a path that is typed.
 import { asListing, parseBrowsed } from '../model/browse.js';
+import { parseBranchChanges, parseFileDiff } from '../model/branch-changes.js';
 import { downloadAddress } from '../model/download-address.js';
 import { lookUpName } from '../model/name-lookup.js';
-import { isRecord } from '../model/narrow.js';
+import { isRecord, text } from '../model/narrow.js';
 import { pathOffers, pathTyped } from '../model/pins.js';
 import { parseFileLinks, parseFolderListing, parseSearchFound, parseUploadOutcome } from '../model/project.js';
 import { askViewer, tellViewer } from './ask-viewer.js';
@@ -42,6 +43,34 @@ export function projectAt(root) {
  */
 export function browsedProjectAt(root) {
   return { ...projectAt(root), key: 'browse', listFolder: async (path, order) => asListing(await browsed(path, order)) };
+}
+
+/**
+ * The branch checked out now in the folder of a session, or of a terminal.
+ * @param {import('../model/herdr.js').Opened} opened
+ * @param {import('./ask-viewer.js').Patience} patience
+ * @returns {Promise<string | undefined>} — none outside a repository, or when the viewer does not say
+ */
+export async function branchOf(opened, patience) {
+  const answer = await askViewer('/api/branch', folderAsked(opened), patience);
+  return isRecord(answer) ? text(answer.branch) : undefined;
+}
+
+/**
+ * The changes of that branch, against a base chosen or the one it was made from.
+ * @param {import('../model/herdr.js').Opened} opened
+ * @returns {Omit<import('./changes-view.js').ChangesSource, 'openFile'>}
+ */
+export function changesOf(opened) {
+  return {
+    load: async (base) => parseBranchChanges(await askViewer('/api/changes', { ...folderAsked(opened), base })),
+    loadDiff: async (base, { path, status, oldPath }) => parseFileDiff(await askViewer('/api/changes/file', { ...folderAsked(opened), base, path, status, old: oldPath })),
+  };
+}
+
+/** The folder of what is open, as a request names it. @param {import('../model/herdr.js').Opened} opened */
+function folderAsked({ kind, id }) {
+  return kind === 'session' ? { session: id } : { pane: id };
 }
 
 /**

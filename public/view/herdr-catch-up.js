@@ -21,7 +21,7 @@ import { revalidatedPoll } from './revalidated-polls.js';
 /**
  * @param {{
  *   page: import('./polling.js').PollingPage,
- *   state: ReturnType<typeof import('./page-state.js').createPageState>,
+ *   state: import('./page-state.js').PageState,
  *   everyMs: number,
  * }} parts — state: told all of it; everyMs: how long after an answer the viewer is asked again, unless it says that
  *   something changed

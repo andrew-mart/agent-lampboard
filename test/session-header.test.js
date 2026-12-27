@@ -21,12 +21,30 @@ const { createPaneHeader, createSessionHeader } = await import('../public/view/s
 const { pageAround } = await import('../test-support/around-view.js');
 const page = pageAround(window);
 
+/** What both headers have around them: nothing, unless told. */
+const bare = () => ({ currentBranch: async () => undefined, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [] });
+
 /**
- * A session's header, with no folder or branch known yet and nothing around it.
- * @param {string} sessionId
- * @param {import('../public/model/composer.js').Agent} [agent]
+ * A session's header, with no folder or branch known yet, unless told.
+ * @param {import('node:test').TestContext} t
+ * @param {Partial<Parameters<typeof createSessionHeader>[0]>} [parts]
  */
-const headerOf = (sessionId, agent = 'claude') => createSessionHeader({ sessionId, agent, place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [] }, page.overlays);
+function headerOf(t, parts = {}) {
+  const header = createSessionHeader({ sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb', agent: 'claude', place: { title: undefined, cwd: undefined }, ...bare(), chips: [], openModels: async () => true, ...parts }, page.overlays);
+  t.after(header.dispose);
+  return header;
+}
+
+/**
+ * The header over a terminal.
+ * @param {import('node:test').TestContext} t
+ * @param {Partial<Parameters<typeof createPaneHeader>[0]>} parts
+ */
+function paneHeaderOf(t, parts) {
+  const header = createPaneHeader({ paneId: 'w2:p4', title: 'web · deploy', folder: 'D:\\web', status: 'unknown', ...bare(), going: window.document.createElement('span'), ...parts }, page.overlays);
+  t.after(header.dispose);
+  return header;
+}
 
 // On a narrow screen the buttons used less there fold into the view menu, as its first group — the words of what they do
 // beside them, as the view buttons have — and come back to their places, in their order, once the screen is wide; one of
@@ -52,8 +70,7 @@ test('sessionHeader_Should_FoldLessUsedButtonsIntoViewMenu_OnNarrowScreen_AndBac
   const keep = button('keep');
   const vscode = button('vscode');
   const activity = button('activity');
-  const header = createSessionHeader({ agent: 'claude', sessionId: '0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [group(outline, history, changes, files), group(herdr, keep, vscode)], folds: [history, changes, herdr, vscode], tools: [group(activity)], rare: [], rareOpeners: [], details: [] }, page.overlays);
-  t.after(header.dispose);
+  const header = headerOf(t, { navigation: [group(outline, history, changes, files), group(herdr, keep, vscode)], folds: [history, changes, herdr, vscode], tools: [group(activity)] });
   const shown = () => {
     const all = [...header.element.querySelectorAll('button[data-name]')].filter((one) => one instanceof window.HTMLElement);
     return { row: all.filter((one) => one.closest('.head-tools') === null).map((one) => one.dataset.name), menu: all.filter((one) => one.closest('.head-tools') !== null).map((one) => one.dataset.name) };
@@ -84,8 +101,7 @@ test('sessionHeader_Should_FoldLessUsedButtonsIntoViewMenu_OnNarrowScreen_AndBac
 });
 
 test('sessionHeader_Should_ShowGptModelAndItsReportedContextWindow', (t) => {
-  const header = headerOf('0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3');
-  t.after(header.dispose);
+  const header = headerOf(t);
 
   header.onMeta({ title: 'Fix checkout', model: 'gpt-6-sol', contextTokens: 420_000, contextWindow: 1_050_000, effort: 'high' });
 
@@ -101,8 +117,7 @@ test('sessionHeader_Should_ShowGptModelAndItsReportedContextWindow', (t) => {
 // The session's id is in view at a glance — its first eight characters, as a commit's short hash — and in full in the
 // details
 test('sessionHeader_Should_ShowSessionId_ShortAmongFacts_InFullInDetails', (t) => {
-  const header = headerOf('675eea90-5475-430f-ad4a-86e0de5c27cb');
-  t.after(header.dispose);
+  const header = headerOf(t);
 
   assert.equal(header.element.querySelector('.head-facts .fact-session')?.textContent, '675eea90');
   assert.match(header.element.querySelector('.head-details')?.textContent ?? '', /675eea90-5475-430f-ad4a-86e0de5c27cb/);
@@ -112,8 +127,7 @@ test('sessionHeader_Should_ShowSessionId_ShortAmongFacts_InFullInDetails', (t) =
 // their end, the same, as the details are drawn anew with the session's facts
 test('sessionHeader_Should_KeepRowsOfThePagesOwnInDetails_AsTheyAreDrawnAnew', (t) => {
   const row = window.document.createElement('div');
-  const header = createSessionHeader({ agent: 'claude', sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [row] }, page.overlays);
-  t.after(header.dispose);
+  const header = headerOf(t, { details: [row] });
   const last = () => header.element.querySelector('.head-details')?.lastElementChild;
 
   const first = last() === row;
@@ -128,8 +142,7 @@ test('sessionHeader_Should_CopyWholeSessionId_FromDetails', async (t) => {
   const copied = [];
   Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText: async (/** @type {string} */ text) => void copied.push(text) }, configurable: true });
   t.after(() => Reflect.deleteProperty(globalThis.navigator, 'clipboard'));
-  const header = headerOf('675eea90-5475-430f-ad4a-86e0de5c27cb');
-  t.after(header.dispose);
+  const header = headerOf(t);
 
   const copy = header.element.querySelector('.head-details button[aria-label="Copy the session id"]');
   assert.ok(copy instanceof window.HTMLButtonElement);
@@ -145,10 +158,8 @@ test('headers_Should_CopyWholeFolder_FromDetails', async (t) => {
   const copied = [];
   Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText: async (/** @type {string} */ text) => void copied.push(text) }, configurable: true });
   t.after(() => Reflect.deleteProperty(globalThis.navigator, 'clipboard'));
-  const session = createSessionHeader({ agent: 'claude', sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb', place: { title: undefined, cwd: 'D:/dev/shop' }, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [] }, page.overlays);
-  t.after(session.dispose);
-  const pane = createPaneHeader({ paneId: 'w2:p4', title: 'web · deploy', folder: 'D:\\web\\api', status: 'unknown', currentBranch: async () => undefined, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [], going: window.document.createElement('span') }, page.overlays);
-  t.after(pane.dispose);
+  const session = headerOf(t, { place: { title: undefined, cwd: 'D:/dev/shop' } });
+  const pane = paneHeaderOf(t, { folder: 'D:\\web\\api' });
 
   for (const header of [session, pane]) {
     const copy = header.element.querySelector('.head-details button[aria-label="Copy the folder"]');
@@ -171,8 +182,7 @@ test('sessionHeader_Should_CopyReferenceNamingSessionsAgent_FromDetails', async 
   const agents = ['claude', 'codex', 'agy'];
 
   for (const agent of agents) {
-    const header = headerOf('675eea90-5475-430f-ad4a-86e0de5c27cb', agent);
-    t.after(header.dispose);
+    const header = headerOf(t, { agent });
     const copy = header.element.querySelector('.head-details button[aria-label="Copy a reference to this session for another agent"]');
     assert.ok(copy instanceof window.HTMLButtonElement, `no reference button for ${agent}`);
     copy.click();
@@ -190,8 +200,7 @@ test('sessionHeader_Should_KeepRarelyUsedToolsBehindMenu_EvenOnWideScreen', (t) 
   const button = (name) => Object.assign(window.document.createElement('button'), { className: 'icon-button', textContent: name });
   const activity = window.document.createElement('span');
   activity.append(button('activity'));
-  const header = createSessionHeader({ agent: 'claude', sessionId: '0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [activity], rare: [button('lamps'), button('theme')], rareOpeners: [], details: [] }, page.overlays);
-  t.after(header.dispose);
+  const header = headerOf(t, { tools: [activity], rare: [button('lamps'), button('theme')] });
   const actions = header.element.querySelector('.head-actions');
   assert.ok(actions instanceof window.HTMLElement);
 
@@ -215,8 +224,7 @@ test('sessionHeader_Should_PutMenuAway_WhenRareButtonOpeningElsewhereIsPressed',
   const button = (name) => Object.assign(window.document.createElement('button'), { className: 'icon-button', textContent: name });
   const vscode = button('vscode');
   const theme = button('theme');
-  const header = createSessionHeader({ agent: 'claude', sessionId: '0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [theme], rareOpeners: [vscode], details: [] }, page.overlays);
-  t.after(header.dispose);
+  const header = headerOf(t, { rare: [theme], rareOpeners: [vscode] });
   const open = () => header.element.querySelector('.head-tools.open') !== null;
   const more = () => header.element.querySelector('.head-more')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
@@ -235,28 +243,9 @@ test('sessionHeader_Should_PutMenuAway_WhenRareButtonOpeningElsewhereIsPressed',
 test('Escape or a press outside closes the view menu, the agent going on', (t) => {
   screen.narrow = false;
   const theme = Object.assign(window.document.createElement('button'), { textContent: 'theme' });
-  const header = createSessionHeader(
-    {
-      agent: 'claude',
-      sessionId: '0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3',
-      place: undefined,
-      currentBranch: async () => undefined,
-      tables: { value: () => 'default', choose: () => undefined },
-      leading: window.document.createElement('div'),
-      navigation: [],
-      folds: [],
-      tools: [],
-      rare: [theme],
-      rareOpeners: [],
-      details: [],
-    },
-    page.overlays,
-  );
+  const header = headerOf(t, { rare: [theme] });
   window.document.body.append(header.element);
-  t.after(() => {
-    header.dispose();
-    header.element.remove();
-  });
+  t.after(() => header.element.remove());
   const more = header.element.querySelector('.head-more');
   const now = () => ({ open: header.element.querySelector('.head-tools.open') !== null, told: more?.getAttribute('aria-expanded'), agentStopped: page.agentStopped() });
 
@@ -275,18 +264,21 @@ test('Escape or a press outside closes the view menu, the agent going on', (t) =
 });
 
 // The session wrote something — a checkout among it, maybe: the header asks for the branch at once, not at its time
-test('sessionHeader_Should_AskForTheBranchAtOnce_WhenPoked', async () => {
+test('The branch is asked for as the session is opened, and again as its turn begins or ends', async (t) => {
   let asked = 0;
-  const header = createSessionHeader({ agent: 'claude', sessionId: '3f2c9a50-1111-4222-8333-944455556666', place: undefined, currentBranch: async () => (asked++, 'main'), tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [] }, page.overlays);
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  const atStart = asked;
+  const header = headerOf(t, { currentBranch: async () => ((asked += 1), 'main') });
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
+  /** @type {number[]} */
+  const times = [];
 
-  header.pokeBranch();
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  const poked = asked;
-  header.dispose();
+  for (const status of /** @type {const} */ (['idle', 'idle', 'working', 'idle'])) {
+    header.onStatus(status);
+    await settled();
+    times.push(asked);
+  }
 
-  assert.deepEqual({ atStart, poked }, { atStart: 1, poked: 2 });
+  assert.deepEqual(times, [1, 1, 2, 3]);
 });
 
 // Over a pane's terminal the header shows its name, folder, git branch and agent status — hiding status for a plain
@@ -308,25 +300,19 @@ test('paneHeader_Should_ShowTitleFolderBranchStatusAndDetails_AndFoldToolsOnNarr
   const systemRow = window.document.createElement('div');
   let branch = /** @type {string | undefined} */ (undefined);
   let branchCalls = 0;
-  const header = createPaneHeader({
+  const header = paneHeaderOf(t, {
     paneId: 'w2:p1',
     title: 'w2:p1',
     folder: undefined,
-    status: 'unknown',
     currentBranch: async () => {
       branchCalls += 1;
       return branch;
     },
-    leading: window.document.createElement('div'),
     navigation: [nav],
     folds: [history],
-    tools: [],
-    rare: [],
     rareOpeners: [vscode],
     details: [systemRow],
-    going: window.document.createElement('span'),
-  }, page.overlays);
-  t.after(header.dispose);
+  });
   await new Promise((resolve) => setTimeout(resolve, 10));
 
   const statusEl = header.element.querySelector('.status');
@@ -387,22 +373,7 @@ test('paneHeader_Should_ShowTitleFolderBranchStatusAndDetails_AndFoldToolsOnNarr
 // in the line of its facts, after them, as its facts are drawn anew
 test('paneHeader_Should_KeepContinueInLineOfItsFacts', (t) => {
   const going = window.document.createElement('span');
-  const header = createPaneHeader({
-    paneId: 'w2:p4',
-    title: 'web · deploy',
-    folder: 'D:\\web',
-    status: 'unknown',
-    currentBranch: async () => undefined,
-    leading: window.document.createElement('div'),
-    navigation: [],
-    folds: [],
-    tools: [],
-    rare: [],
-    rareOpeners: [],
-    details: [],
-    going,
-  }, page.overlays);
-  t.after(header.dispose);
+  const header = paneHeaderOf(t, { going });
   const last = () => header.element.querySelector('.head-facts')?.lastElementChild === going;
 
   const drawn = last();
@@ -411,80 +382,30 @@ test('paneHeader_Should_KeepContinueInLineOfItsFacts', (t) => {
   assert.deepEqual({ drawn, drawnAgain: last() }, { drawn: true, drawnAgain: true });
 });
 
-// When a session provides an interactive model picker (agy), its trigger replaces the read-only model chip in the
-// facts bar while active — without opening details on click — and its popover mounts directly in the header so it is
-// never clipped by the facts bar
-test('sessionHeader_Should_MountInteractiveModelTriggerInFactsSlot_WithoutTogglingDetails', (t) => {
-  const trigger = window.document.createElement('button');
-  trigger.type = 'button';
-  trigger.className = 'fact fact-model fact-model-pick';
-  trigger.textContent = 'Gemini 4 Neon';
-  trigger.hidden = true;
-  let triggerClicks = 0;
-  trigger.addEventListener('click', () => {
-    triggerClicks += 1;
-  });
-  const panel = window.document.createElement('div');
-  panel.className = 'agy-model-popover';
-  panel.hidden = true;
+/** The session of the headers here in a tab of herdr, run by an agent. @param {'claude' | 'codex' | 'agy'} agent @returns {import('../public/model/herdr.js').HerdrLayout} */
+const runBy = (agent) => {
+  const pane = { id: 'w2:p1', agent, status: /** @type {const} */ ('idle'), title: undefined, session: '675eea90-5475-430f-ad4a-86e0de5c27cb', size: undefined, activity: undefined };
+  const tab = { id: 'w2:t1', number: 1, label: 'shop', status: /** @type {const} */ ('idle'), panes: [pane] };
+  return { herdr: true, workspaces: [{ id: 'w2', number: 1, label: 'web', status: 'idle', activeTab: 'w2:t1', tabs: [tab] }] };
+};
 
-  const header = createSessionHeader({
-    sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb',
-    agent: 'agy',
-    place: undefined,
-    currentBranch: async () => undefined,
-    tables: { value: () => 'default', choose: () => undefined },
-    leading: window.document.createElement('div'),
-    navigation: [],
-    folds: [],
-    tools: [],
-    rare: [],
-    rareOpeners: [],
-    details: [],
-    modelControl: { trigger, panel },
-  }, page.overlays);
-  t.after(header.dispose);
-
+// The choice stands in the place of the name, and what opens at a press on it lies in the header, never clipped by the line of
+// the facts. The press opens no details, and puts away those that are open: on a phone they would lie over each other
+test('While its agent runs in herdr the model among the facts of a session can be chosen, a press on it leaving the details closed', (t) => {
+  const header = headerOf(t, { agent: 'agy' });
+  const details = header.element.querySelector('.head-details');
+  assert.ok(details instanceof window.HTMLElement);
+  const models = () => [...header.element.querySelectorAll('.head-facts .fact-model')].map((model) => `${model.tagName} ${model.textContent}`);
+  const press = (/** @type {string} */ selector) => page.press(header.element.querySelector(`.head-facts ${selector}`));
   header.onMeta({ model: 'Gemini 4 Neon', effort: 'high' });
-  const whileHidden = {
-    modelChips: header.element.querySelectorAll('.head-facts .fact-model').length,
-    isSpan: header.element.querySelector('.head-facts .fact-model')?.tagName === 'SPAN',
-  };
+  const named = models();
 
-  trigger.hidden = false;
-  header.refresh();
-  const detailsEl = header.element.querySelector('.head-details');
-  assert.ok(detailsEl instanceof window.HTMLElement);
+  header.showRunning(runBy('agy'));
+  const chosen = models();
+  press('.fact-session');
+  const opened = !details.hidden;
+  press('.fact-model');
 
-  // Clicking the interactive model chip fires its own click without expanding details
-  trigger.click();
-  const afterTriggerClick = {
-    modelChips: header.element.querySelectorAll('.head-facts .fact-model').length,
-    triggerInFacts: header.element.querySelector('.head-facts .fact-model') === trigger,
-    panelParentIsHeader: panel.parentElement === header.element,
-    triggerClicks,
-    detailsOpen: !detailsEl.hidden,
-  };
-
-  // Clicking another fact chip opens details, and closeDetails folds it back
-  header.element.querySelector('.head-facts .fact-session')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  const afterOtherFactClick = !detailsEl.hidden;
-  header.closeDetails();
-  const afterCloseDetails = !detailsEl.hidden;
-
-  assert.deepEqual(
-    { whileHidden, afterTriggerClick, afterOtherFactClick, afterCloseDetails },
-    {
-      whileHidden: { modelChips: 1, isSpan: true },
-      afterTriggerClick: {
-        modelChips: 1,
-        triggerInFacts: true,
-        panelParentIsHeader: true,
-        triggerClicks: 1,
-        detailsOpen: false,
-      },
-      afterOtherFactClick: true,
-      afterCloseDetails: false,
-    },
-  );
+  assert.deepEqual([named, chosen], [['SPAN Gemini 4 Neonhigh'], ['BUTTON Gemini 4 Neonhigh']]);
+  assert.deepEqual([opened, details.hidden, header.element.querySelector(':scope > .agy-model-popover:not([hidden])') !== null], [true, true, true]);
 });

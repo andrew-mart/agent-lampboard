@@ -18,13 +18,21 @@ import { tabName } from './tab-name.js';
 /**
  * @param {Opened} opened
  * @param {Told<'title'>} told
- * @returns {string | undefined} — a session's title, none for one with no title or not listed yet; a terminal's workspace and
- *   tab, its id until herdr is heard from
+ * @returns {string | undefined} — a session's title, none for one with no title or not listed yet; what a terminal is called
  */
 export function nameOf(opened, { sessions, layout }) {
   if (opened.kind === 'session') return sessions.find(({ id }) => id === opened.id)?.title;
-  const place = placeOf(layout, opened);
-  return place === undefined ? opened.id : `${place.workspace.label} · ${tabName(place.workspace, place.tab)}`;
+  return terminalName(opened.id, layout);
+}
+
+/**
+ * @param {string} paneId
+ * @param {import('./herdr.js').HerdrLayout} layout
+ * @returns {string} — its workspace and tab, its id until herdr is heard from
+ */
+export function terminalName(paneId, layout) {
+  const place = placeOf(layout, { kind: 'pane', id: paneId });
+  return place === undefined ? paneId : `${place.workspace.label} · ${tabName(place.workspace, place.tab)}`;
 }
 
 /**

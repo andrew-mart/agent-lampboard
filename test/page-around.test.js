@@ -133,17 +133,18 @@ for (const [where, herdr] of /** @type {const} */ ([['run in herdr', { shop: { t
   });
 }
 
-test('Over a session stands that its agent works, until it ends the turn: the branch is looked at again then', async (t) => {
+test('Over a session stands that its agent works, until it ends the turn: the branch, the tasks and what the box shows are asked for again then', async (t) => {
   const asked = session({ title: 'Move the clock out', cwd: '/home/ann/shop', minutesAgo: 1, said: [prompt('Move it out')] });
   const page = await openPage(t, { sessions: [asked] }, { at: `#/${asked.id}` });
   page.viewer.answers('GET /api/branch', { branch: 'fake-clock' });
   const over = () => [page.texts('.session-head [data-status="working"]').length, page.texts('.fact-branch')];
-  const before = over();
+  const requests = ['GET /api/branch', 'GET /api/tasks', 'GET /api/live'].map((request) => () => page.viewer.asked(request));
+  const [before, times] = [over(), requests.map((all) => all().length)];
 
   await page.viewer.writes(asked, answer('Done, on a branch.'), turnEnd());
 
   assert.deepEqual([before, over()], [[1, []], [0, ['fake-clock']]]);
-  assert.deepEqual(page.viewer.asked('GET /api/branch').at(-1)?.query, { session: asked.id });
+  assert.deepEqual(requests.map((all, index) => all().slice(times[index]).map(({ query }) => query)), Array(3).fill([{ session: asked.id }]));
 });
 
 test('A conversation of agy is restarted with where it compacts, as the viewer keeps it', async (t) => {
