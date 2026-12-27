@@ -31,6 +31,8 @@ import { readAgyUsage, readChatGptUsage, readCodexUsage, readUsage } from './usa
  *   started, gone on with and ended there.
  * @property {import('./composer.js').ComposedAgent} inPane A session in its pane: how what the page does there is done.
  * @property {(session: string) => Promise<boolean>} holds It tells whether it has a session open now.
+ * @property {() => Promise<readonly import('./sessions.js').StartedSession[]>} [started] It lists the sessions it has open, for
+ *   those with no transcript yet to find them by. Codex does not: it names no folder for one before its first message.
  * @property {(session: string) => Promise<import('../public/model/session-status.js').SessionStatus | undefined>} [statusOf] It
  *   tells the model and the effort that a session is at, when no status line wrote them (session-status.js).
  * @property {(folder: string | undefined) => Promise<readonly import('./commands.js').SlashCommand[]>} commands It lists what
@@ -95,17 +97,14 @@ export async function createAgents(settings, deps) {
     missRetryMs: 2000,
     codexRoot: join(settings.codex.folder, 'sessions'),
     agy: createAgyConversations(agyHome),
-    // those open with no transcript yet: Claude Code's, and agy's runs before their first message
-    started: async () => [...(await claude.started()), ...(await agy.started())],
+    started: async () => (await Promise.all(Object.values(agents).map((agent) => agent.started?.() ?? []))).flat(),
   });
   const shared = { ...deps, sessions, trustFolder: trustingIn(deps.herdr) };
-  const claude = claudeCode(settings.claude, shared);
-  const agy = await antigravity(settings.agy, agyHome, shared);
-  return {
-    agents: { claude: claude.agent, agy: agy.agent, codex: codex(settings.codex, shared) },
-    sessions,
-    transcripts: createTranscripts({ index: sessions, forkedFrom: claude.forkedFrom, agyRewound: agy.rewound }),
-  };
+  const { agent: claude, forkedFrom } = claudeCode(settings.claude, shared);
+  const { agent: agy, rewound } = await antigravity(settings.agy, agyHome, shared);
+  /** @type {Agents} */
+  const agents = { claude, agy, codex: codex(settings.codex, shared) };
+  return { agents, sessions, transcripts: createTranscripts({ index: sessions, forkedFrom, agyRewound: rewound }) };
 }
 
 /**
@@ -123,10 +122,11 @@ function claudeCode({ folder, stateFile, command, gptCommand }, shared) {
     inTabs,
     inPane: claudeSession,
     holds: async (session) => latestRecords(await readRecords()).has(session),
+    started: async () => startedSessions(await readRecords()),
     commands: (cwd) => claudeCommands({ config: folder, cwd }),
     usage: () => readUsage({ claudeState: stateFile, rateLimits: state.at('rate-limits.json') }),
   };
-  return { agent, forkedFrom: inTabs.forkedFrom, started: async () => startedSessions(await readRecords()) };
+  return { agent, forkedFrom: inTabs.forkedFrom };
 }
 
 /**
@@ -151,12 +151,13 @@ async function antigravity({ folder, command }, home, shared) {
     inTabs: agyInTabs({ command: isInstalled ? command : undefined, runs: processes.open, seen: check.vouch }, shared),
     inPane: agySessions(() => readAgyQueuedMode(home)),
     holds: processes.holds,
+    started: async () => agyStartedSessions(await processes.open()),
     statusOf: processes.statusOf,
     commands: (cwd) => agyCommands({ config: join(folder, 'config'), cwd }),
     usage: () => readAgyUsage(state.at('agy-statusline.json'), Date.now()),
     models: async () => models?.list() ?? [],
   };
-  return { agent, rewound: processes.rewound, started: async () => agyStartedSessions(await processes.open()) };
+  return { agent, rewound: processes.rewound };
 }
 
 /**
