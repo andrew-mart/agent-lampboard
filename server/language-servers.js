@@ -45,7 +45,7 @@ export function createLanguageServers({ kinds, isWorkedIn, idleMs, answerMs, ret
   const broken = new Map();
   /** A look-up may be under way then: a server it started would be stopped by nobody. */
   let isClosed = false;
-  /** @type {Map<string, { at: number, project: ReturnType<ServerKind['projectOf']> }>} */
+  /** The projects found lately, by the kind and the folder. @type {Map<string, { at: number, project: ReturnType<ServerKind['projectOf']> }>} */
   const projects = new Map();
 
   /** @param {string} key */
@@ -92,11 +92,12 @@ export function createLanguageServers({ kinds, isWorkedIn, idleMs, answerMs, ret
    * @param {string | undefined} repository
    */
   const projectOf = (kind, file, repository) => {
-    const folder = dirname(file);
-    const known = projects.get(folder);
+    // files of two languages may lie in one folder, and be of two projects
+    const asked = `${kinds.indexOf(kind)} ${dirname(file)}`;
+    const known = projects.get(asked);
     if (known !== undefined && Date.now() - known.at < projectKeptMs) return known.project;
     const project = kind.projectOf(file, repository);
-    projects.set(folder, { at: Date.now(), project });
+    projects.set(asked, { at: Date.now(), project });
     return project;
   };
 
