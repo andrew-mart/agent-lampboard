@@ -86,13 +86,13 @@ function createComputers(computers) {
  * What is at a path on another computer to pin: its viewer, asked what is in the folder there, tells a file from one.
  * @param {OtherViewer} there
  * @param {string} path
- * @returns {Promise<{ ok: true, kind: 'file' | 'folder' } | { ok: false, error: 'not-absolute' | 'not-found' | 'computer-away' }>}
+ * @returns {Promise<{ ok: true, path: string, kind: 'file' | 'folder' } | { ok: false, error: 'not-absolute' | 'not-found' | 'computer-away' }>}
  */
 export async function pinnableThere(there, path) {
   const listing = parseFolderListing(await there.ask(`/api/dir?${new URLSearchParams({ path })}`));
   if (listing === undefined) return { ok: false, error: 'computer-away' };
-  if (listing.ok) return { ok: true, kind: 'folder' };
-  if (listing.error === 'not-a-folder') return { ok: true, kind: 'file' };
+  if (listing.ok) return { ok: true, path, kind: 'folder' };
+  if (listing.error === 'not-a-folder') return { ok: true, path, kind: 'file' };
   return { ok: false, error: listing.error === 'not-absolute' ? 'not-absolute' : 'not-found' };
 }
 

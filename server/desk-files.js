@@ -3,14 +3,15 @@
 // lives with the work: every herdr workspace, session and device that takes the desk up sees the same notes and files.
 // The pinned files' paths are kept relative to the desk's folder, so the desk goes on naming them when the folder moves;
 // here, read, they are whole. The file: { name, notes, pins, history } — the notes' changes, to undo them.
+import { randomUUID } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord, text } from '../public/model/narrow.js';
-import { parseSteps } from '../public/model/notes-history.js';
-import { parseNotes } from '../public/model/notes.js';
+import { parseSteps, recordStep, stepOf } from '../public/model/notes-history.js';
+import { changeNotes, changesFrom, parseNotes } from '../public/model/notes.js';
 import { parsePins, pinKey } from '../public/model/pins.js';
-import { createStateFile } from './state-file.js';
+import { createStateFile, fileBehind, isTrouble } from './state-file.js';
 import { createTurns } from './turns.js';
 
 /**
@@ -20,13 +21,18 @@ import { createTurns } from './turns.js';
  * @typedef {{ name: string, notes: readonly Note[], pins: readonly Pin[], history: readonly NoteStep[] }} Desk — the
  *   pins' paths whole
  * @typedef {{ ok: true, path: string } | { ok: false, error: 'exists' }} DeskMoved
+ * @typedef {{ left: readonly Note[] | undefined }} NoteMoved — left: the notes that stay on its desk; undefined where nothing
+ *   was moved, for there is no such note, or no such desk to put it on
  */
 
 /**
  * Desks by their files' paths. A desk may be moved, or its file removed, between its being found and what is done with it:
  * each function tells undefined then, and makes no desk of its own accord.
  * @typedef {object} DeskFiles
- * @property {(path: string) => Promise<Desk | undefined>} read
+ * @property {(path: string) => Promise<Desk | undefined>} read — rejects where the desk is there and cannot be read: all of
+ *   it, for what the viewer cannot read would be gone with the next change
+ * @property {(path: string) => Promise<string | undefined>} nameOf — tells the desk's name, or that of its file where the
+ *   desk cannot be read
  * @property {(path: string, change: (desk: Desk) => Desk) => Promise<Desk | undefined>} change — changes a desk and tells
  *   it as changed. The function is called again when another viewer has changed the desk meanwhile
  * @property {(path: string, name: string) => Promise<void>} make — makes an empty desk of this name, where there is none yet
@@ -34,9 +40,13 @@ import { createTurns } from './turns.js';
  *   names
  * @property {(path: string, folder: string, follow: FollowDesk) => Promise<DeskMoved | undefined>} move — puts a desk in
  *   another folder's .desks, and refuses where that folder has a desk of its file's name. What another viewer changes on it
- *   at the old place meanwhile goes with it; if it is changed at the new place as well, only what was added at the old one
- *   does. When its file cannot go from the old place, the desk stays there, and nowhere else. But if someone has changed it
- *   at the new place already, it stays at the new one, and the old file is left behind
+ *   at the old place meanwhile goes with it, though it is changed at the new place as well; only the order of its notes and
+ *   the names of its pins stay as they are there. When its file cannot go from the old place, the desk stays there, and
+ *   nowhere else. But if someone has changed it at the new place already, it stays at the new one, and the old file is left
+ *   behind
+ * @property {(path: string, id: string, to: string) => Promise<NoteMoved | undefined>} moveNote — puts a note of a desk on
+ *   another one. It is there before it goes from here, with what is written in it meanwhile. If the other desk has the note
+ *   from an earlier time and it says something else there, both texts are kept
  *
  * @typedef {(from: string, to: string) => Promise<unknown>} FollowDesk — makes everyone who knows the desk by its path know
  *   the new one. It is called while the desk is at both places, and the other way round when the desk has to stay
@@ -44,6 +54,8 @@ import { createTurns } from './turns.js';
 
 /** The folder within a folder that holds its desks. */
 const desksFolder = '.desks';
+/** How many changes of its notes a desk keeps. */
+const keptSteps = 200;
 
 /**
  * The folder a desk is of: the one whose .desks holds it.
@@ -89,8 +101,8 @@ export function createDeskFiles() {
     return file;
   };
   /**
-   * Moves go one after another. Each holds the file that the desk leaves while it waits for the one it goes to, so two that
-   * cross would wait for each other.
+   * Moves go one after another, of desks and of notes. Each holds the file that something leaves while it waits for the one it
+   * goes to, so two that cross would wait for each other.
    */
   const inTurn = createTurns();
 
@@ -98,6 +110,14 @@ export function createDeskFiles() {
     async read(path) {
       const held = await fileAt(path).read();
       return held === undefined ? undefined : withWholePaths(held, deskFolder(path));
+    },
+    async nameOf(path) {
+      try {
+        return (await fileAt(path).read())?.name;
+      } catch (error) {
+        if (!isTrouble(error)) throw error;
+        return basename(path, '.json');
+      }
     },
     async change(path, change) {
       const folder = deskFolder(path);
@@ -122,8 +142,8 @@ export function createDeskFiles() {
         const target = join(folder, desksFolder, basename(path));
         if (await isThere(target)) return { ok: false, error: 'exists' };
         const there = fileAt(target);
-        /** The desk as the move has put it at the new place. @type {Desk | undefined} */
-        let copy;
+        /** The desk as it was taken from the old place last, with its paths as they are at the new one. @type {Desk | undefined} */
+        let taken;
         /** Where those who know the desk by its path are led. */
         let ledTo = path;
         /** @param {string} place */
@@ -132,19 +152,26 @@ export function createDeskFiles() {
           ledTo = place;
         };
 
-        /** @param {Desk} held — is the desk as its file at the old place has it */
+        /**
+         * @param {Desk} held — is the desk as its file at the old place has it
+         * @returns {Promise<boolean>} — whether it is at the new one now: another of its name may have got there meanwhile
+         */
         const putThere = async (held) => {
+          const before = taken;
           const desk = withPathsWithin(withWholePaths(held, deskFolder(path)), folder);
-          copy = await there.change((now) => {
-            if (now === undefined || isDeepStrictEqual(now, copy)) return desk;
-            if (copy === undefined) throw new Error(`Another desk was put at ${target} meanwhile`);
-            return withAdded(now, desk);
+          let isAnother = false;
+          await there.change((now) => {
+            isAnother = now !== undefined && before === undefined;
+            if (now === undefined || isDeepStrictEqual(now, before)) return desk;
+            return before === undefined ? now : withChangesFrom(now, { before, now: desk });
           });
+          if (!isAnother) taken = desk;
+          return !isAnother;
         };
         /** Whoever changes the desk at the new place now waits for this, and finds the desk where it is then. */
         const takeBack = () =>
           there.change(async (now) => {
-            const isChangedThere = now !== undefined && !isDeepStrictEqual(now, copy);
+            const isChangedThere = now !== undefined && !isDeepStrictEqual(now, taken);
             await lead(isChangedThere ? target : path);
             return isChangedThere ? now : undefined;
           });
@@ -152,39 +179,77 @@ export function createDeskFiles() {
         try {
           // The whole move is one change of the desk at the old place. Any other in this viewer waits for it, and finds no desk
           // there then. It is made again when another viewer has changed the desk there meanwhile, and that goes along
-          await fileAt(path).change(async (held) => {
-            if (held === undefined) return undefined;
-            await putThere(held);
+          const left = await fileAt(path).change(async (held) => {
+            if (held === undefined || !(await putThere(held))) return held;
             await lead(target);
             return undefined;
           });
+          if (left !== undefined) return { ok: false, error: 'exists' };
         } catch (error) {
           // the log has been told of a file that is in the way
-          if (copy !== undefined) await takeBack().catch(() => undefined);
+          if (taken !== undefined) await takeBack().catch(() => undefined);
           if (ledTo === path) throw error;
           console.error(new Error(`The desk was moved to ${target}, and its old file stays at ${path}`, { cause: error }));
           // whatever waited to be put on the desk at the old place is in the old file now
           const left = await fileAt(path).tryRead();
           if (left !== undefined) await putThere(left).catch(() => undefined);
         }
-        return copy === undefined ? undefined : { ok: true, path: target };
+        return taken === undefined ? undefined : { ok: true, path: target };
+      }),
+    moveNote: (path, id, to) =>
+      inTurn(async () => {
+        if ((await fileBehind(path)) === (await fileBehind(to))) return { left: undefined };
+        /** The note as the other desk was given it last. @type {readonly Note[]} */
+        let given = [];
+        // One change of the desk that the note leaves, as the move of a desk is. It is made again when another viewer has changed
+        // the desk meanwhile: so the note goes from here as it is there, and not otherwise
+        const desk = await fileAt(path).change(async (held) => {
+          const now = held?.notes.filter((note) => note.id === id) ?? [];
+          if (held === undefined || now.length === 0) return held;
+          const there = await fileAt(to).change((other) => (other === undefined ? undefined : withNotesFrom(other, { before: given, now })));
+          if (there === undefined) return held;
+          given = now;
+          return withNoteChange(held, { action: 'remove', id });
+        });
+        return desk === undefined ? undefined : { left: given.length === 0 ? undefined : desk.notes };
       }),
   };
 }
 
 /**
- * Adds to a desk what another has more: the notes, the pinned files and the steps that are not on it yet.
+ * Changes the notes of a desk, and keeps the change among its steps.
  * @param {Desk} desk
- * @param {Pick<Desk, 'notes' | 'pins' | 'history'>} other
+ * @param {import('../public/model/notes.js').NoteChange} change
  * @returns {Desk}
  */
-export function withAdded(desk, { notes, pins, history }) {
-  return {
-    ...desk,
-    notes: [...desk.notes, ...notes.filter((note) => !desk.notes.some(({ id }) => id === note.id))],
-    pins: [...desk.pins, ...pins.filter((pin) => !desk.pins.some(({ path }) => pinKey(path) === pinKey(pin.path)))],
-    history: [...desk.history, ...history.filter((step) => !desk.history.some(({ id }) => id === step.id))],
-  };
+export function withNoteChange(desk, change) {
+  const notes = changeNotes(desk.notes, change);
+  const step = stepOf(desk.notes, notes, change, { id: randomUUID(), at: new Date().toISOString() });
+  return { ...desk, notes, history: step === undefined ? desk.history : recordStep(desk.history, step, keptSteps) };
+}
+
+/**
+ * Gives a desk what was changed of its notes on another one.
+ * @param {Desk} desk
+ * @param {{ before: readonly Note[], now: readonly Note[] }} other — is told at changesFrom
+ * @returns {Desk}
+ */
+function withNotesFrom(desk, other) {
+  return changesFrom(desk.notes, other).reduce(withNoteChange, desk);
+}
+
+/**
+ * Gives a desk what was changed on it at another place where it was as well.
+ * @param {Desk} desk
+ * @param {{ before: Desk, now: Desk }} other — the desk there, as it was at both places, and as it is
+ * @returns {Desk}
+ */
+function withChangesFrom(desk, { before, now }) {
+  /** @param {readonly Pin[]} pins @param {Pin} pin */
+  const isAmong = (pins, pin) => pins.some(({ path }) => pinKey(path) === pinKey(pin.path));
+  const pinnedThere = now.pins.filter((pin) => !isAmong(before.pins, pin) && !isAmong(desk.pins, pin));
+  const left = desk.pins.filter((pin) => isAmong(now.pins, pin) || !isAmong(before.pins, pin));
+  return { ...withNotesFrom(desk, { before: before.notes, now: now.notes }), pins: [...pinnedThere, ...left] };
 }
 
 /** @param {string} path */
@@ -198,11 +263,34 @@ function isThere(path) {
 /**
  * @param {unknown} json
  * @param {string} name — for a file that tells none
- * @returns {Desk | undefined}
+ * @returns {Desk | undefined} — undefined where there is something in it that the viewer cannot read
  */
 function deskIn(json, name) {
   if (!isRecord(json)) return undefined;
-  return { name: text(json.name) ?? name, notes: parseNotes(json.notes), pins: parsePins(json.pins), history: parseSteps(json.history) };
+  const [notes, pins, history] = [allOf(json.notes, parseNotes), allOf(json.pins, pinsIn), allOf(json.history, parseSteps)];
+  if (notes === undefined || pins === undefined || history === undefined) return undefined;
+  return { name: text(json.name) ?? name, notes, pins, history };
+}
+
+/**
+ * @template Item
+ * @param {unknown} stored — is a list in the file of a desk, which may be left out there
+ * @param {(stored: readonly unknown[]) => readonly Item[]} parse — leaves out what it cannot read
+ * @returns {readonly Item[] | undefined} — undefined where there is something that it cannot read
+ */
+function allOf(stored, parse) {
+  if (stored === undefined) return [];
+  if (!Array.isArray(stored)) return undefined;
+  const items = parse(stored);
+  return items.length === stored.length ? items : undefined;
+}
+
+/**
+ * The folder of the desk itself, pinned on it, had no path in the files of older versions.
+ * @param {readonly unknown[]} stored
+ */
+function pinsIn(stored) {
+  return parsePins(stored.map((pin) => (isRecord(pin) && pin.path === '' ? { ...pin, path: '.' } : pin)));
 }
 
 /**

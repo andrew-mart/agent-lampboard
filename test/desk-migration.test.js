@@ -51,7 +51,7 @@ async function before() {
   const deskFiles = createDeskFiles();
   /** @type {Record<string, import('../server/desks.js').SessionPlace>} */
   const places = { a: { startedIn: shop, workspace: 'shop' }, d: { startedIn: join(root, 'dev'), workspace: 'shop' }, c: { startedIn: blog, workspace: undefined } };
-  const desks = createDesks({ registry: join(state, 'desks.json'), files: deskFiles, limit: 200, place: async (id) => places[id] });
+  const desks = createDesks({ registry: join(state, 'desks.json'), files: deskFiles, place: async (id) => places[id] });
   /** One run of the move, as the viewer does it on starting. */
   const move = () => moveToDesks({ ...files, report: join(state, 'desks-moved.json'), orphans: join(state, 'orphaned'), files: deskFiles, desks, sessions, workspaceOf: (id) => workspaces[id] });
   return { root, state, shop, blog, goneKey, files, kept, desks, deskFiles, sessions, move };

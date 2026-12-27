@@ -3,7 +3,7 @@
 // one over it, else at the nearest desk found there; the first note or file pinned where there is none makes one, named
 // after its workspace, else after its folder.
 import { stepOf } from '../public/model/notes-history.js';
-import { changeNotes, parseNoteChange } from '../public/model/notes.js';
+import { changeNotes, changesFrom, parseNoteChange } from '../public/model/notes.js';
 import { changePins, parsePinChange, pinAsFound } from '../public/model/pins.js';
 import { notFound, ofSession, refusal } from './memory-line.js';
 
@@ -142,7 +142,7 @@ export function createMemoryDesks(known, { placeOf, disk }) {
       const to = desks.find((desk) => desk.path === body.to);
       const note = from?.notes.find(({ id }) => id === body.id);
       if (from === undefined || to === undefined || to === from || note === undefined) return notFound;
-      changeNotesOf(to, { action: 'add', note });
+      for (const change of changesFrom(to.notes, { before: [], now: [note] })) changeNotesOf(to, change);
       changeNotesOf(from, { action: 'remove', id: note.id });
       return from.notes;
     }),

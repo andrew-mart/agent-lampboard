@@ -10,8 +10,8 @@ import { basename, join } from 'node:path';
 import { isRecord } from '../public/model/narrow.js';
 import { parseSteps } from '../public/model/notes-history.js';
 import { notesFolderOf, parseNotes } from '../public/model/notes.js';
-import { parsePins } from '../public/model/pins.js';
-import { deskPathIn, withAdded } from './desk-files.js';
+import { parsePins, pinKey } from '../public/model/pins.js';
+import { deskPathIn } from './desk-files.js';
 import { workFolderOf } from './desks.js';
 import { folderKey } from './folders.js';
 import { createStateFile } from './state-file.js';
@@ -65,6 +65,21 @@ export async function moveToDesks({ notes, history, pins, report, orphans, files
   await desks.adopt({ workspaces, folders, recent: moved.filter((desk) => desk.orphaned).map((desk) => desk.path) });
   await writeFile(report, `${JSON.stringify({ at: new Date().toISOString(), desks: moved, workspaces }, null, 2)}\n`);
   return { moved: true, desks: moved, workspaces };
+}
+
+/**
+ * Adds to a desk what the old files have more: the notes, the pinned files and the steps that are not on it yet.
+ * @param {import('./desk-files.js').Desk} desk
+ * @param {Pick<import('./desk-files.js').Desk, 'notes' | 'pins' | 'history'>} old
+ * @returns {import('./desk-files.js').Desk}
+ */
+function withAdded(desk, { notes, pins, history }) {
+  return {
+    ...desk,
+    notes: [...desk.notes, ...notes.filter((note) => !desk.notes.some(({ id }) => id === note.id))],
+    pins: [...desk.pins, ...pins.filter((pin) => !desk.pins.some(({ path }) => pinKey(path) === pinKey(pin.path)))],
+    history: [...desk.history, ...history.filter((step) => !desk.history.some(({ id }) => id === step.id))],
+  };
 }
 
 /**

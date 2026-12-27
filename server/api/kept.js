@@ -127,10 +127,10 @@ export function keptAddresses({ state, desks, computersOf }) {
     if ((scope !== 'folder' && scope !== 'session') || asked === undefined) return refuse(response, 400, 'Bad change of the pinned files');
     let change = asked;
     if (asked.action === 'add') {
-      // a file or folder pinned is one there — a path typed by hand may name none — and pinned as what it is
+      // a file or folder pinned is one there — a path typed by hand may name none — and pinned as what it is, by its whole path
       const found = await pinnable(asked.pin.path, request);
       if (!found.ok) return sendJson(response, { ok: false, error: found.error }, statusOf[found.error]);
-      change = { ...asked, pin: pinAsFound(asked.pin, found.kind) };
+      change = { ...asked, pin: pinAsFound({ ...asked.pin, path: found.path }, found.kind) };
     }
     const changed = await (scope === 'session' ? state.pins.change(session, change) : desks.changePins(session, change));
     return changed === undefined ? refuse(response, 404, noDeskFolder) : sendJson(response, await pinsOf(session));

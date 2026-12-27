@@ -262,7 +262,7 @@ async function withServer(
   /** @type {string[]} */
   const deskLookups = [];
   const desks = createDesks({
-    registry: join(work, 'desks.json'), files: createDeskFiles(), limit: 200,
+    registry: join(work, 'desks.json'), files: createDeskFiles(),
     place: async (id) => {
       deskLookups.push(id);
       return places[id];
@@ -414,6 +414,18 @@ function post(port, path, headers, body) {
     request.on('error', reject);
     request.end(body);
   });
+}
+
+/** Until the end of the test the home folder is this one. @param {import('node:test').TestContext} t @param {string} folder */
+function haveHomeAt(t, folder) {
+  for (const name of ['USERPROFILE', 'HOME']) {
+    const before = process.env[name];
+    process.env[name] = folder;
+    t.after(() => {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    });
+  }
 }
 
 /** @param {number} port */
@@ -1487,6 +1499,20 @@ test('pins_Should_ShowFolderPinsBesideEverySessionInIt_AndSessionPinsBesideItAlo
   );
 });
 
+// As it is typed, the page offers what is there. A desk keeps the paths of its pins from its own folder on.
+test('What is pinned by its path from the home folder is that file, pinned once', async (t) => {
+  const { base, port, root } = await withServer(t);
+  haveHomeAt(t, root);
+  await writeFile(join(root, 'plan.md'), '# Plan\n');
+
+  for (const scope of ['folder', 'session', 'folder', 'session']) {
+    await post(port, '/api/pins', pageHeaders(port), JSON.stringify({ session: sessionId, scope, change: { action: 'add', pin: { path: '~/plan.md', at } } }));
+  }
+
+  const plan = { path: join(root, 'plan.md'), at };
+  assert.deepEqual(await (await fetch(`${base}/api/pins?session=${sessionId}`)).json(), { folder: [plan], session: [plan] });
+});
+
 // A note written beside a session is its project folder's: another session started in the same folder shows it, one in
 // another folder does not; a change of another shape is refused
 test('notes_Should_BeSharedBySessionsOfOneFolder_AndRefuseChangeOfUnknownShape', async (t) => {
@@ -1631,7 +1657,8 @@ test('one desk response resolves a session only once for both the current and of
   assert.deepEqual(deskLookups, [sessionId]);
 });
 
-// A desk lies in its project, and a merge may leave its marks in the file: a page asks for it again and again meanwhile
+// A desk lies in its project, and a merge may leave its marks in the file: a page asks for it again and again meanwhile. That
+// there is a desk is told all the same, by the name of its file
 test('A desk whose file is broken is told to the log once, however often it is asked for or changed', async (t) => {
   const { port, work } = await withServer(t);
   const change = JSON.stringify({ session: sessionId, change: { action: 'add', note } });
@@ -1643,7 +1670,7 @@ test('A desk whose file is broken is told to the log once, however often it is a
   for (const path of ['/api/notes', '/api/pins', '/api/desk', '/api/notes']) statuses.push((await rawGet(port, `${path}?session=${sessionId}`, {})).status);
   statuses.push((await post(port, '/api/notes', pageHeaders(port), change)).status);
 
-  assert.deepEqual(statuses, Array(5).fill(500));
+  assert.deepEqual(statuses, [500, 500, 200, 500, 500]);
   assert.deepEqual(log.mock.calls.map(({ arguments: [told] }) => told instanceof Error && told.message.includes('x.json')), [true]);
 });
 
@@ -3075,15 +3102,7 @@ test('folderFile_Should_SendPageInSandbox_And_RefuseWhatLiesOutsideItsFolder', a
 // text file linked so does
 test('folderFile_Should_SendDocumentOfFolderNamedFromHome', async (t) => {
   const { root, base } = await withServer(t);
-  const saved = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
-  process.env.USERPROFILE = root;
-  process.env.HOME = root;
-  t.after(() => {
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  });
+  haveHomeAt(t, root);
   await mkdir(join(root, 'docs'));
   await writeFile(join(root, 'docs', 'page.html'), '<p>from home</p>');
 

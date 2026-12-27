@@ -6,15 +6,12 @@
 // where there is none makes one: in the folder the session started in, named after its workspace, else after the folder.
 // Which desk is chosen for what is kept on this computer: { workspaces: { <label>: <desk> }, folders: { <folder>: <desk> },
 // recent: [<desk>, …] }.
-import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { basename, dirname, parse } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord, recordOf, text } from '../public/model/narrow.js';
-import { recordStep, stepOf } from '../public/model/notes-history.js';
-import { changeNotes } from '../public/model/notes.js';
 import { changePins } from '../public/model/pins.js';
-import { deskFolder, deskPathIn } from './desk-files.js';
+import { deskFolder, deskPathIn, withNoteChange } from './desk-files.js';
 import { folderKey } from './folders.js';
 import { createStateFile, fileBehind } from './state-file.js';
 
@@ -46,21 +43,20 @@ export function workFolderOf({ agent, cwd, startedIn }) {
 }
 
 /**
- * @param {{ registry: string, files: DeskFiles, limit: number, place: (sessionId: string) => Promise<SessionPlace | undefined> }} deps
- *   — registry: the file of which desk is chosen for what; limit: how many changes of its notes a desk keeps; place: a
- *   session's, none for a session not known
+ * @param {{ registry: string, files: DeskFiles, place: (sessionId: string) => Promise<SessionPlace | undefined> }} deps
+ *   — registry: the file of which desk is chosen for what; place: a session's, none for a session not known
  */
-export function createDesks({ registry, files, limit, place }) {
+export function createDesks({ registry, files, place }) {
   /** @type {import('./state-file.js').StateFile<Chosen>} */
   const choices = createStateFile(registry, { what: 'desks chosen', empty: { workspaces: {}, folders: {}, recent: [] }, parse: chosenIn, startsOver: false });
   /** @param {string} path @returns {Promise<DeskRef | undefined>} — none where there is no desk */
   const refOf = async (path) => {
-    const desk = await files.read(path);
-    return desk === undefined ? undefined : { path, name: desk.name, folder: deskFolder(path) };
+    const name = await files.nameOf(path);
+    return name === undefined ? undefined : { path, name, folder: deskFolder(path) };
   };
 
   /** @param {string} path */
-  const isThere = async (path) => (await files.read(path)) !== undefined;
+  const isThere = async (path) => (await files.nameOf(path)) !== undefined;
   /**
    * The desk a session is at: its workspace's, else its folder's or one above it — chosen, else found there.
    * @param {SessionPlace} where
@@ -132,16 +128,6 @@ export function createDesks({ registry, files, limit, place }) {
     if (changed !== undefined || (await makeDesk(where)) === undefined) return changed;
     return changeDesk(where, change);
   };
-  /**
-   * Changes the notes of a desk, and keeps the change among its steps.
-   * @param {NoteChange} change
-   * @returns {(desk: Desk) => Desk}
-   */
-  const withNotesChanged = (change) => (desk) => {
-    const notes = changeNotes(desk.notes, change);
-    const step = stepOf(desk.notes, notes, change, { id: randomUUID(), at: new Date().toISOString() });
-    return { ...desk, notes, history: step === undefined ? desk.history : recordStep(desk.history, step, limit) };
-  };
 
   return {
     /**
@@ -185,7 +171,7 @@ export function createDesks({ registry, files, limit, place }) {
      */
     async changeNotes(sessionId, change) {
       const where = await place(sessionId);
-      return where === undefined ? undefined : (await changeDesk(where, withNotesChanged(change)))?.notes;
+      return where === undefined ? undefined : (await changeDesk(where, (desk) => withNoteChange(desk, change)))?.notes;
     },
     /**
      * @param {string} sessionId @param {PinChange} change
@@ -196,16 +182,15 @@ export function createDesks({ registry, files, limit, place }) {
       return where === undefined ? undefined : (await changeDesk(where, (desk) => ({ ...desk, pins: changePins(desk.pins, change) })))?.pins;
     },
     /**
-     * A desk taken up by the session — its workspace, else its folder.
+     * A desk taken up by the session — its workspace, else its folder. One that cannot be read is not.
      * @param {string} sessionId @param {string} path
      * @returns {Promise<DeskRef | undefined>} — none where there is no such desk
      */
     async choose(sessionId, path) {
       const where = await place(sessionId);
-      const ref = await refOf(path);
-      if (where === undefined || ref === undefined) return undefined;
+      if (where === undefined || (await files.read(path)) === undefined) return undefined;
       await takeUp(where, path);
-      return ref;
+      return refOf(path);
     },
     /**
      * A new desk of this name in the folder the session started in — one of the name there already taken up instead —
@@ -232,21 +217,14 @@ export function createDesks({ registry, files, limit, place }) {
       return moved ?? { ok: false, error: 'no-desk' };
     },
     /**
-     * Puts a note of the session's desk on another one. It is there before it goes from here, so nothing is lost on the way.
+     * Puts a note of the session's desk on another one.
      * @param {string} sessionId @param {string} noteId @param {string} to — the other desk's file
      * @returns {Promise<readonly Note[] | undefined>} — the notes left; none where there is no such note or desk
      */
     async moveNote(sessionId, noteId, to) {
       const where = await place(sessionId);
-      if (where === undefined) return undefined;
-      const from = await atDesk(where, async (path) => {
-        if (path === undefined) return undefined;
-        const desk = await files.read(path);
-        return desk === undefined ? undefined : { path, note: desk.notes.find((one) => one.id === noteId) };
-      });
-      if (from?.note === undefined || (await fileBehind(from.path)) === (await fileBehind(to))) return undefined;
-      if ((await files.change(to, withNotesChanged({ action: 'add', note: from.note }))) === undefined) return undefined;
-      return (await changeDesk(where, withNotesChanged({ action: 'remove', id: noteId })))?.notes;
+      const moved = where === undefined ? undefined : await atDesk(where, async (path) => (path === undefined ? undefined : files.moveNote(path, noteId, to)));
+      return moved?.left;
     },
   };
 }
