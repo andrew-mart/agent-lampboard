@@ -108,6 +108,18 @@ export async function createAgents(settings, deps) {
 }
 
 /**
+ * The agent that has a session open now; none of them, unless it is open.
+ * @template {Pick<Agent, 'holds'>} Known
+ * @param {Readonly<Record<string, Known>>} agents
+ * @param {string} session
+ * @returns {Promise<Known | undefined>}
+ */
+export async function holderOf(agents, session) {
+  for (const agent of Object.values(agents)) if (await agent.holds(session)) return agent;
+  return undefined;
+}
+
+/**
  * Claude Code tells of its open sessions in a registry of its own (registry.js).
  * @param {ClaudeSettings} settings
  * @param {Shared} shared

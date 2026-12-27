@@ -137,6 +137,20 @@ test('A session just started is ready for its first prompt, as its agent tells t
   assert.match(feeds[1] ?? '', /"model":"Gemini 4","effort":"high"/);
 });
 
+// Codex tells of a thread just started by its lock alone: it is not among the sessions listed yet
+test('A session just started offers the commands of its own agent', async (t) => {
+  const home = await newHome();
+  await keptByClaude(home, beans.id, 101);
+  await put(join(home, `codex/thread-writer-locks/${peas.id}.lock`), '');
+  await put(join(home, 'claude/skills/weed/SKILL.md'), '---\nname: weed\n---\n');
+  await put(join(home, 'codex/prompts/prune.md'), 'Prune them');
+  const { ask } = pageOf(await startViewerIn(t, home, { herdr: { run: simulatedHerdr().run, isQuick: true }, computer }));
+
+  const offered = await Promise.all([beans, peas].map(async ({ id }) => (await ask(`/api/commands?session=${id}`)).map((/** @type {{ name: string }} */ { name }) => name)));
+
+  assert.deepEqual(offered.map((names) => ['/weed', '/prompts:prune'].filter((name) => names.includes(name))), [['/weed'], ['/prompts:prune']]);
+});
+
 test('A tab duplicated from a session shows the conversation it was made of, until one of its own is written', async (t) => {
   const home = await newHome();
   const herdr = simulatedHerdr();

@@ -4,6 +4,7 @@
 // page shows. And what a page asks about a feed besides: a picture in it, an entry whole, the prompts before those shown, the
 // subagents and the commands that its session has at work in the background.
 import { fileURLToPath } from 'node:url';
+import { holderOf } from '../agents.js';
 import { createChanges } from '../changes.js';
 import { feedVersion } from '../feed-version.js';
 import { createFeedPages } from '../feeds.js';
@@ -100,8 +101,7 @@ export async function feedAddresses({ transcripts, sessions, agents, herdrView, 
 
   /** Whether an agent has a session open now. Claude Code writes its transcript with the first message alone. @param {string} session */
   async function isOpen(session) {
-    for (const agent of Object.values(agents)) if (await agent.holds(session)) return true;
-    return false;
+    return (await holderOf(agents, session)) !== undefined;
   }
 
   /** The model, the effort and the context of a session now: as its status line told them, else as its agent does. @param {string} session */

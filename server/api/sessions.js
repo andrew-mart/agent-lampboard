@@ -2,6 +2,7 @@
 // The sessions there are, and what stands beside one: what git says of the folder it works in, the "/" commands that its agent
 // has for it, the agents' models to choose from and how much of their accounts is used.
 import { placeOf } from '../../public/model/herdr.js';
+import { holderOf } from '../agents.js';
 import { branchChanges, branchFileDiff } from '../branch-changes.js';
 import { isCommit, readBranch } from '../git.js';
 import { refuse, sendJson } from '../http.js';
@@ -14,7 +15,7 @@ import { sessionFolder } from '../session-folder.js';
  *
  * @typedef {object} SessionsDeps
  * @property {Pick<import('../sessions.js').SessionIndex, 'list' | 'changes' | 'info'>} sessions
- * @property {Readonly<Record<import('../../public/model/composer.js').Agent, Pick<Agent, 'commands' | 'usage' | 'models'>>>} agents
+ * @property {Readonly<Record<import('../../public/model/composer.js').Agent, Pick<Agent, 'holds' | 'commands' | 'usage' | 'models'>>>} agents
  * @property {Pick<import('../herdr-view.js').HerdrView, 'layout'>} herdrView
  */
 
@@ -50,7 +51,9 @@ export function sessionAddresses({ sessions, agents, herdrView }) {
         // the session moved on with cd
         '/api/commands': async ({ session, response }) => {
           const known = await sessions.info(session);
-          return sendJson(response, await agents[known?.agent ?? 'claude'].commands(known?.startedIn));
+          // a thread of Codex's just started is not listed until something is said in it
+          const agent = known === undefined ? ((await holderOf(agents, session)) ?? agents.claude) : agents[known.agent];
+          return sendJson(response, await agent.commands(known?.startedIn));
         },
       },
     },
