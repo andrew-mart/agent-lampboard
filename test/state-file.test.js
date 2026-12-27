@@ -201,7 +201,7 @@ test('A broken file is left as it is, and a change to it is refused', async (t) 
   const cases = {
     '': /fruit\.json: it is not valid JSON; fix or remove the file/,
     '{"kiwi":': /fruit\.json: it is not valid JSON; fix or remove the file/,
-    '["kiwi"]': /fruit\.json: it is JSON, but of something other than the fruit counts; fix or remove the file/,
+    '["kiwi"]': /fruit\.json: it is JSON, but not such as the viewer writes for the fruit counts; fix or remove the file/,
   };
   for (const [broken, message] of Object.entries(cases)) {
     const file = fruitFile();

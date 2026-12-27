@@ -11,7 +11,7 @@ import { isRecord, text } from '../public/model/narrow.js';
 import { parseSteps, recordStep, stepOf } from '../public/model/notes-history.js';
 import { changeNotes, changesFrom, parseNotes } from '../public/model/notes.js';
 import { parsePins, pinKey } from '../public/model/pins.js';
-import { createStateFile, fileBehind } from './state-file.js';
+import { createStateFile, fileBehind, isTrouble } from './state-file.js';
 import { createTurns } from './turns.js';
 
 /**
@@ -29,7 +29,10 @@ import { createTurns } from './turns.js';
  * Desks by their files' paths. A desk may be moved, or its file removed, between its being found and what is done with it:
  * each function tells undefined then, and makes no desk of its own accord.
  * @typedef {object} DeskFiles
- * @property {(path: string) => Promise<Desk | undefined>} read
+ * @property {(path: string) => Promise<Desk | undefined>} read — rejects where the desk is there and cannot be read: all of
+ *   it, for what the viewer cannot read would be gone with the next change
+ * @property {(path: string) => Promise<string | undefined>} nameOf — tells the desk's name, or that of its file where the
+ *   desk cannot be read
  * @property {(path: string, change: (desk: Desk) => Desk) => Promise<Desk | undefined>} change — changes a desk and tells
  *   it as changed. The function is called again when another viewer has changed the desk meanwhile
  * @property {(path: string, name: string) => Promise<void>} make — makes an empty desk of this name, where there is none yet
@@ -107,6 +110,14 @@ export function createDeskFiles() {
     async read(path) {
       const held = await fileAt(path).read();
       return held === undefined ? undefined : withWholePaths(held, deskFolder(path));
+    },
+    async nameOf(path) {
+      try {
+        return (await fileAt(path).read())?.name;
+      } catch (error) {
+        if (!isTrouble(error)) throw error;
+        return basename(path, '.json');
+      }
     },
     async change(path, change) {
       const folder = deskFolder(path);
@@ -252,11 +263,34 @@ function isThere(path) {
 /**
  * @param {unknown} json
  * @param {string} name — for a file that tells none
- * @returns {Desk | undefined}
+ * @returns {Desk | undefined} — undefined where there is something in it that the viewer cannot read
  */
 function deskIn(json, name) {
   if (!isRecord(json)) return undefined;
-  return { name: text(json.name) ?? name, notes: parseNotes(json.notes), pins: parsePins(json.pins), history: parseSteps(json.history) };
+  const [notes, pins, history] = [allOf(json.notes, parseNotes), allOf(json.pins, pinsIn), allOf(json.history, parseSteps)];
+  if (notes === undefined || pins === undefined || history === undefined) return undefined;
+  return { name: text(json.name) ?? name, notes, pins, history };
+}
+
+/**
+ * @template Item
+ * @param {unknown} stored — is a list in the file of a desk, which may be left out there
+ * @param {(stored: readonly unknown[]) => readonly Item[]} parse — leaves out what it cannot read
+ * @returns {readonly Item[] | undefined} — undefined where there is something that it cannot read
+ */
+function allOf(stored, parse) {
+  if (stored === undefined) return [];
+  if (!Array.isArray(stored)) return undefined;
+  const items = parse(stored);
+  return items.length === stored.length ? items : undefined;
+}
+
+/**
+ * The folder of the desk itself, pinned on it, had no path in the files of older versions.
+ * @param {readonly unknown[]} stored
+ */
+function pinsIn(stored) {
+  return parsePins(stored.map((pin) => (isRecord(pin) && pin.path === '' ? { ...pin, path: '.' } : pin)));
 }
 
 /**

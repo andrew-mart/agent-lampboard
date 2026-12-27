@@ -443,6 +443,42 @@ test('A desk that a link leads to as well is offered once, and a note put onto i
   assert.deepEqual({ offered: offered.map(({ path }) => path), left, notes: await notesOf('task') }, { offered: [deskPathIn(folder('link'), 'orders')], left: undefined, notes: ['First'] });
 });
 
+// By the link the desk has another path.
+test('Of the notes put on one desk at once, by its folder and by a link to that, none is lost', async (t) => {
+  const { desks, folder, notesOf } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' }, linked: { startedIn: 'link', workspace: 'same orders', gone: true } });
+  await desks.create('task', 'release');
+  try {
+    symlinkSync(folder('acme'), folder('link'), 'junction');
+  } catch {
+    return t.skip('this system makes no links here');
+  }
+  await desks.choose('linked', deskPathIn(folder('link'), 'release'));
+  const names = Array.from({ length: 12 }, (_, n) => `note ${n}`).sort();
+
+  await Promise.all(names.map((name, n) => desks.changeNotes(n % 2 === 0 ? 'task' : 'linked', { action: 'add', note: note(name, name) })));
+
+  assert.deepEqual((await notesOf('task')).sort(), names);
+});
+
+// It is among those offered to others, for it was taken up lately. Its user is to find it there, and to mend it.
+test('A desk that cannot be read is told of by the name of its file, and keeps no session from another', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const { desks, folder } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' }, plain: { startedIn: 'acme' }, other: { startedIn: 'shop', workspace: 'shop' } });
+  await desks.create('other', 'shop');
+  await desks.create('task', 'release');
+  writeFileSync(deskPathIn(folder('acme'), 'release'), '{"name":"Release of May","notes":7}');
+
+  const told = await Promise.all(['task', 'plain', 'other'].map(async (id) => {
+    const { current, offered } = await desks.state(id);
+    return [current?.name, offered.map(({ name }) => name)];
+  }));
+
+  assert.deepEqual(told, [['release', ['release', 'shop']], ['release', ['release', 'shop']], ['shop', ['shop', 'release']]]);
+  await assert.rejects(desks.notes('task'), /release\.json/);
+  await assert.rejects(desks.changeNotes('plain', { action: 'add', note: note('n1', 'Rent') }), /release\.json/);
+  await assert.rejects(desks.choose('other', deskPathIn(folder('acme'), 'release')), /release\.json/);
+});
+
 test('While the file of the desks chosen is broken no desk is chosen, and the file is left as it is', async (t) => {
   t.mock.method(console, 'error', () => undefined);
   const { desks, registry, folder } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' } });

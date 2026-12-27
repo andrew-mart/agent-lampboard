@@ -1548,7 +1548,8 @@ test('one desk response resolves a session only once for both the current and of
   assert.deepEqual(deskLookups, [sessionId]);
 });
 
-// A desk lies in its project, and a merge may leave its marks in the file: a page asks for it again and again meanwhile
+// A desk lies in its project, and a merge may leave its marks in the file: a page asks for it again and again meanwhile. That
+// there is a desk is told all the same, by the name of its file
 test('A desk whose file is broken is told to the log once, however often it is asked for or changed', async (t) => {
   const { port, work } = await withServer(t);
   const change = JSON.stringify({ session: sessionId, change: { action: 'add', note } });
@@ -1560,7 +1561,7 @@ test('A desk whose file is broken is told to the log once, however often it is a
   for (const path of ['/api/notes', '/api/pins', '/api/desk', '/api/notes']) statuses.push((await rawGet(port, `${path}?session=${sessionId}`, {})).status);
   statuses.push((await post(port, '/api/notes', pageHeaders(port), change)).status);
 
-  assert.deepEqual(statuses, Array(5).fill(500));
+  assert.deepEqual(statuses, [500, 500, 200, 500, 500]);
   assert.deepEqual(log.mock.calls.map(({ arguments: [told] }) => told instanceof Error && told.message.includes('x.json')), [true]);
 });
 

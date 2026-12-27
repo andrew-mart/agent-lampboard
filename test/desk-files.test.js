@@ -52,12 +52,19 @@ test('deskFiles_Should_ListFoldersDesks', async () => {
   );
 });
 
-// Taken for an empty desk, it would be written over by the next change.
-test('A file that is no desk is refused, and left as it is', async (t) => {
+// Written again, it would be without what the viewer cannot read of it: a note that someone wrote there by hand, or all of them.
+test('A file that is no desk, or not all of it can be read, is refused and left as it is', async (t) => {
   t.mock.method(console, 'error', () => undefined);
   const path = join(tempDir('desk-broken-'), 'broken.json');
   const files = createDeskFiles();
-  for (const broken of ['{ not json', '7']) {
+  for (const broken of [
+    '{ not json',
+    '7',
+    JSON.stringify({ notes: { n1: plan } }),
+    JSON.stringify({ notes: [plan, { id: 'n2', text: 'Rent' }] }),
+    JSON.stringify({ notes: [plan], pins: [{ path: 'spec.md' }] }),
+    JSON.stringify({ notes: [plan], history: [{ id: 's1', at: plan.at, action: 'burn', before: plan }] }),
+  ]) {
     await writeFile(path, broken);
 
     await assert.rejects(files.read(path), /broken\.json/);
@@ -66,6 +73,21 @@ test('A file that is no desk is refused, and left as it is', async (t) => {
 
     assert.equal(await readFile(path, 'utf8'), broken);
   }
+});
+
+// The folder of the desk itself, pinned on it, had no path there.
+test('A desk that an older version wrote is read, and one that leaves out what it has none of', async () => {
+  const folder = tempDir('desk-older-');
+  const files = createDeskFiles();
+  await files.make(deskPathIn(folder, 'checkout'), 'checkout');
+  await writeFile(deskPathIn(folder, 'older'), JSON.stringify({ notes: [{ id: 'n1', text: '', at: plan.at }], pins: [{ path: '', at: plan.at, kind: 'folder' }] }));
+
+  assert.deepEqual(await files.read(deskPathIn(folder, 'older')), {
+    name: 'older',
+    notes: [{ id: 'n1', text: '', at: plan.at, shown: 'inline' }],
+    pins: [{ path: folder, at: plan.at, kind: 'folder' }],
+    history: [],
+  });
 });
 
 test('A desk is made only when that is asked, and not over one that is there', async () => {

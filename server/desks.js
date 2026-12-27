@@ -51,12 +51,12 @@ export function createDesks({ registry, files, place }) {
   const choices = createStateFile(registry, { what: 'desks chosen', empty: { workspaces: {}, folders: {}, recent: [] }, parse: chosenIn, startsOver: false });
   /** @param {string} path @returns {Promise<DeskRef | undefined>} — none where there is no desk */
   const refOf = async (path) => {
-    const desk = await files.read(path);
-    return desk === undefined ? undefined : { path, name: desk.name, folder: deskFolder(path) };
+    const name = await files.nameOf(path);
+    return name === undefined ? undefined : { path, name, folder: deskFolder(path) };
   };
 
   /** @param {string} path */
-  const isThere = async (path) => (await files.read(path)) !== undefined;
+  const isThere = async (path) => (await files.nameOf(path)) !== undefined;
   /**
    * The desk a session is at: its workspace's, else its folder's or one above it — chosen, else found there.
    * @param {SessionPlace} where
@@ -182,16 +182,15 @@ export function createDesks({ registry, files, place }) {
       return where === undefined ? undefined : (await changeDesk(where, (desk) => ({ ...desk, pins: changePins(desk.pins, change) })))?.pins;
     },
     /**
-     * A desk taken up by the session — its workspace, else its folder.
+     * A desk taken up by the session — its workspace, else its folder. One that cannot be read is not.
      * @param {string} sessionId @param {string} path
      * @returns {Promise<DeskRef | undefined>} — none where there is no such desk
      */
     async choose(sessionId, path) {
       const where = await place(sessionId);
-      const ref = await refOf(path);
-      if (where === undefined || ref === undefined) return undefined;
+      if (where === undefined || (await files.read(path)) === undefined) return undefined;
       await takeUp(where, path);
-      return ref;
+      return refOf(path);
     },
     /**
      * A new desk of this name in the folder the session started in — one of the name there already taken up instead —

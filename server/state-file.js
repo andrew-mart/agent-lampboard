@@ -8,9 +8,9 @@
 // one that came meanwhile. There is no lock: what another program writes in the instant between the two is lost.
 //
 // A file that is there and cannot be read is never written over: another program may hold it, or a permission is missing.
-// Nor is a broken file, which holds no JSON, or JSON of something else. Its user made what was in it, so a change is refused
-// until they fix or remove the file. Where the value fills up again by itself, it starts over: the broken file is put aside
-// under another name, and a new one is begun.
+// Nor is a broken file, which holds no JSON, or JSON that the viewer does not write. Its user made what was in it, so a change
+// is refused until they fix or remove the file. Where the value fills up again by itself, it starts over: the broken file is
+// put aside under another name, and a new one is begun.
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync } from 'node:fs';
 import { chmod, mkdir, readdir, readFile, readlink, realpath, rm, stat, writeFile } from 'node:fs/promises';
@@ -63,7 +63,7 @@ const inTrouble = (tell) => (error) => {
  * @param {string} kind.what - names what the file holds, for the log and the errors: "bookmarks"
  * @param {T} kind.empty - is the value while there is no file; where that is undefined, a change to undefined removes the file
  * @param {(json: unknown) => T | undefined} kind.parse - finds the value in the file's JSON; it tells undefined for JSON of
- *   something else
+ *   something else, or with something in it that is not to be lost and cannot be read
  * @param {boolean} kind.startsOver - tells what a change does to a broken file: true puts it aside, false refuses the change
  * @returns {StateFile<T>}
  */
@@ -122,7 +122,7 @@ export function createStateFile(file, { what, empty, parse, startsOver }) {
       throw broken('it is not valid JSON', cause);
     }
     const value = parse(json);
-    if (value === undefined) throw broken(`it is JSON, but of something other than the ${what}`);
+    if (value === undefined) throw broken(`it is JSON, but not such as the viewer writes for the ${what}`);
     return value;
   };
 
