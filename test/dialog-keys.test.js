@@ -645,6 +645,20 @@ const questions = [
       'Cancel (Esc)': 'esc',
     },
   },
+  // one that is ticked may be out of view: the way to send them is offered all the same
+  {
+    what: 'Claude Code: several answers in a low terminal, none of those in view ticked',
+    agent: 'claude',
+    screen: lowQuestion({ header: 'Ask · Beds', answers: ['[✔] Sunny', '[ ] Shady', '[ ] Dry', '[ ] Low', '[ ] Type something else'], onward: 'Submit', room: 2, cursor: 3 }),
+    keys: {
+      '☐ Dry': '3',
+      '☐ Low': '4',
+      '↑ 2 more': 'up up up',
+      '↓ 1 more': 'down',
+      Submit: 'down down enter',
+      'Cancel (Esc)': 'esc',
+    },
+  },
   {
     what: 'Claude Code: several answers in a low terminal, the cursor on the row that goes on',
     agent: 'claude',

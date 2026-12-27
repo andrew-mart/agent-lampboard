@@ -48,6 +48,8 @@ export function labelAndDetail(row) {
 
 /** A row that the terminal has no room for: the arrows go over it all the same. @type {ScreenOption} */
 const outOfView = { label: '', current: false };
+/** @param {ScreenOption} row */
+export const isOutOfView = (row) => row === outOfView;
 
 /**
  * A list from its first row to its last, those out of view among them.

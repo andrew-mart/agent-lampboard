@@ -7,7 +7,7 @@
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js). Each answer comes with the keys Claude Code takes for it.
 import { endsInDialogKeys, isBoxCutAbove, rowsInView, showsTranscript, shownInBox } from './claude-screen.js';
-import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, labelAndDetail, onRow, rowsOver, toNext, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
+import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, isOutOfView, labelAndDetail, onRow, rowsOver, toNext, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { rewindDialog } from './rewind.js';
 
 /**
@@ -199,11 +199,12 @@ function tickedAnswers(rows, { line, isOneOfSeveral }) {
   };
   const given = rows.map((row, at) => ({ ...row, steps: stepsOf(row, at) }));
   const options = given.filter((row) => row.number !== undefined);
-  const last = given.find((row) => row.number === undefined && row.label !== '');
+  const last = given[rows.findIndex((row) => row.number === undefined && !isOutOfView(row))];
   /** @type {TerminalWay | undefined} */
   const onward = last && { label: last.label, leaves: false, steps: last.steps };
-  // with none ticked, the review it goes to would have nothing in it
-  if (!isOneOfSeveral) return { options, ways: onward !== undefined && options.some((option) => option.checked) ? [onward] : [] };
+  // with none ticked, the review it goes to would have nothing in it; one that is may be out of view
+  const mayBeTicked = rows.some((row) => row.checked === true || isOutOfView(row));
+  if (!isOneOfSeveral) return { options, ways: onward !== undefined && mayBeTicked ? [onward] : [] };
   if (isOnAnswer || onward === undefined) return { options, ways: besideQuestions };
   return { options, ways: [toPrevious(onRow(rows, 0, ['left'])), toNext(onward.steps)] };
 }
