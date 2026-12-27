@@ -74,6 +74,19 @@ test('The sizes of the text are chosen a step at a time, that of the session and
   assert.deepEqual([usual, sizes()], [['1', '1'], ['1.1', '0.9']]);
 });
 
+test('A size of the text stands between its buttons, and past the largest there is no larger', () => {
+  const { settings } = settingsOf();
+  settings.set('noteSize', '135');
+  document.body.replaceChildren(...settings.rareControls());
+  const control = document.querySelector('[aria-label="Note text size"]');
+  const now = () => [control?.querySelector('.text-size-value')?.textContent, control?.querySelector('[title="Larger text"]')?.hasAttribute('disabled')];
+  const before = now();
+
+  control?.querySelector('[title="Larger text"]')?.dispatchEvent(new window.Event('click'));
+
+  assert.deepEqual([before, now()], [['135%', false], ['150%', true]]);
+});
+
 test('Who asks to hear of a setting is told as another is chosen for it, until they hear no more', () => {
   const { settings } = settingsOf();
   let heard = 0;

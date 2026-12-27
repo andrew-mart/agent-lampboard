@@ -2322,7 +2322,7 @@ button {
   }
 }
 
-/* On a phone they are a row of a session's details instead (system-row.js), in the details' grid as its other rows are,
+/* On a phone they are a row of a session's details instead (system-meters.js: createSystemRow), in the details' grid as its other rows are,
    wrapping when the row is too narrow for them; a wider screen shows them in the tabs' row, not here. */
 .head-system {
   display: contents;
@@ -3666,7 +3666,7 @@ input.herdr-row-name.failed {
   display: none;
 }
 
-/* The conversation's text size, in the view menu: A−, the size now, A+ (text-size.js); the usual size until one is chosen. */
+/* The conversation's text size, in the view menu: A−, the size now, A+ (settings.js); the usual size until one is chosen. */
 :root {
   --text-size: 1;
   --note-text-size: 1;
@@ -3867,7 +3867,7 @@ input.herdr-row-name.failed {
   max-width: 832px;
   margin: 0 auto;
   padding: 28px 40px 140px;
-  /* the conversation at the text size chosen in the view menu (text-size.js): its text, code and tables alike */
+  /* the conversation at the text size chosen in the view menu (settings.js): its text, code and tables alike */
   zoom: var(--text-size);
 }
 
@@ -7629,7 +7629,7 @@ table.diff tr.gap td {
 
 /* A note in its editor (note-editor.js, note-editor-cm.js): in the outline's card, smaller; in the side panel, as a
    document reads. What it says shows as it reads while the editor is being made, not to jump when it comes. */
-/* the notes' text at the size chosen in the view menu (text-size.js): what is inside them sized from it */
+/* the notes' text at the size chosen in the view menu (settings.js): what is inside them sized from it */
 .note-editor {
   color: var(--text-2);
   font-size: calc(13px * var(--note-text-size));

@@ -1,17 +1,29 @@
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://viewer.example/' });
-Object.assign(globalThis, { window, document: window.document, location: window.location, localStorage: window.localStorage });
-// a phone's browser: what is opened from there does not show on the viewer's computer
-globalThis.matchMedia = /** @type {typeof matchMedia} */ (/** @type {unknown} */ ((/** @type {string} */ query) => ({ matches: query === '(pointer: coarse)' })));
+/** The browser the page is in: on a phone, unless a test says so, where nothing opened shows on the viewer's computer. */
+const browser = { hostname: 'viewer.example', isPhone: true };
+Object.assign(globalThis, {
+  window,
+  document: window.document,
+  location: { get hostname() { return browser.hostname; } },
+  localStorage: window.localStorage,
+  matchMedia: (/** @type {string} */ query) => ({ matches: browser.isPhone && query === '(pointer: coarse)' }),
+});
+beforeEach(() => {
+  Object.assign(browser, { hostname: 'viewer.example', isPhone: true });
+  window.localStorage.clear();
+});
 const { createComputer } = await import('../public/view/computer.js');
 
 /** @typedef {import('../public/model/machine.js').Machine} Machine */
 
-/** The computer as its viewer tells of it. @param {Partial<Machine>} told */
-const computerOf = (told) => createComputer(Promise.resolve({ instance: 'current', port: 7788, editor: false, vscode: false, separator: /** @type {const} */ ('/'), browse: [], computers: [], ...told }));
+/** What a viewer tells of its computer that has nothing to offer. @satisfies {Machine} */
+const plain = { instance: 'current', port: 7788, editor: false, vscode: false, separator: /** @type {const} */ ('/'), browse: [], computers: [] };
+/** @param {Partial<Machine>} told */
+const computerOf = (told) => createComputer(Promise.resolve({ ...plain, ...told }));
 
 /** Lets what was started on its own come to its end. */
 const settled = () => new Promise((resolve) => setImmediate(resolve));
@@ -81,20 +93,83 @@ test('The menu tells only of a computer that stayed awake, not of the connection
   }
 });
 
-test('On a phone a folder, and a file at its line, open in VS Code in the browser, if the viewer runs it', async (t) => {
-  const { open } = window;
-  t.after(() => void (window.open = open));
+test('A viewer that does not run VS Code offers none, for a folder or for a file', async () => {
+  const [withIt, without] = [computerOf({ vscode: true }), computerOf({ vscode: false })];
+  const buttons = [withIt, without].map((computer) => computer.folderButtons(() => '/home/ann/shop').inVsCode);
+  await settled();
+
+  assert.deepEqual(buttons.map((button) => button.hidden), [false, true]);
+  assert.deepEqual([typeof (await withIt.file.vscode), await without.file.vscode], ['function', undefined]);
+});
+
+const folder = '/home/ann/shop';
+const [folderInBrowser, fileInBrowser] = ['web /vscode/?folder=%2Fhome%2Fann%2Fshop', 'web /api/vscode/open?path=%2Fhome%2Fann%2Fshop%2Fcart.js&line=12'];
+const folderThere = `there ${JSON.stringify({ folder })}`;
+
+/**
+ * What a folder and then a file at its line open as, on the viewer's computer and in the browser, in order; and how often the
+ * browser asked the viewer at its own 127.0.0.1 whether it is there.
+ * @param {import('node:test').TestContext} t
+ * @param {{ starts?: boolean, isThere?: boolean }} [viewer] - starts: the computer's own VS Code does; isThere: it answers there
+ */
+async function openedInVsCode(t, { starts = true, isThere = false } = {}) {
   /** @type {string[]} */
   const opened = [];
-  window.open = (url) => (opened.push(String(url)), null);
-  const [withIt, without] = [computerOf({ vscode: true }), computerOf({ vscode: false })];
-  const [button, noButton] = [withIt, without].map((computer) => computer.folderButtons(() => '/home/ann/shop').inVsCode);
+  let asked = 0;
+  const [{ fetch }, { open }] = [globalThis, window];
+  t.after(() => void (Object.assign(globalThis, { fetch }), Object.assign(window, { open })));
+  globalThis.fetch = async (address, init) => {
+    if (String(address).startsWith('http://127.0.0.1')) {
+      asked += 1;
+      if (!isThere) throw new TypeError('Failed to fetch');
+      return Response.json(plain);
+    }
+    opened.push(`there ${String(init?.body)}`);
+    return Response.json({ ok: starts });
+  };
+  window.open = (url) => (opened.push(`web ${String(url)}`), null);
+  const computer = computerOf({ vscode: true });
+  const { inVsCode } = computer.folderButtons(() => folder);
+  const openFile = await computer.file.vscode;
   await settled();
 
-  button?.click();
-  (await withIt.file.vscode)?.('/home/ann/shop/src/cart.js', 12);
+  inVsCode.click();
+  const atOnce = [...opened];
   await settled();
+  openFile?.(`${folder}/cart.js`, 12);
+  await settled();
+  return { opened, atOnce, asked };
+}
 
-  assert.deepEqual([button?.hidden, noButton?.hidden, await without.file.vscode], [false, true, undefined]);
-  assert.deepEqual(opened, ['/vscode/?folder=%2Fhome%2Fann%2Fshop', '/api/vscode/open?path=%2Fhome%2Fann%2Fshop%2Fsrc%2Fcart.js&line=12']);
+test('In a browser on the viewer\'s computer VS Code opens there, and in the browser if it does not start', async (t) => {
+  browser.isPhone = false;
+  browser.hostname = 'localhost';
+
+  const fileThere = `there ${JSON.stringify({ path: `${folder}/cart.js`, line: 12 })}`;
+  assert.deepEqual((await openedInVsCode(t)).opened, [folderThere, fileThere]);
+  assert.deepEqual((await openedInVsCode(t, { starts: false })).opened, [folderThere, folderInBrowser, fileThere, fileInBrowser]);
+});
+
+// a browser lets a page open a tab only straight from a press
+test('On a phone, and in a browser known to be elsewhere, VS Code opens in the browser at once', async (t) => {
+  const onPhone = await openedInVsCode(t);
+  browser.isPhone = false;
+  window.localStorage.setItem('viewer.browserPlace', JSON.stringify({ instance: 'current', place: 'elsewhere' }));
+  const elsewhere = await openedInVsCode(t);
+
+  const inBrowser = { opened: [folderInBrowser, fileInBrowser], atOnce: [folderInBrowser], asked: 0 };
+  assert.deepEqual([onPhone, elsewhere], [inBrowser, inBrowser]);
+});
+
+test('A browser that does not know where it is asks as something is opened, once, and opens what is for there', async (t) => {
+  browser.isPhone = false;
+  const there = await openedInVsCode(t, { isThere: true });
+  window.localStorage.clear();
+  // a browser that has no permission to give knows no such name
+  Object.defineProperty(globalThis.navigator, 'permissions', { configurable: true, value: { query: async () => assert.fail('no such permission') } });
+  t.after(() => void Reflect.deleteProperty(globalThis.navigator, 'permissions'));
+  const elsewhere = await openedInVsCode(t);
+
+  assert.deepEqual([there.asked, there.opened[0]], [1, folderThere]);
+  assert.deepEqual([elsewhere.asked, elsewhere.opened], [1, [folderInBrowser, fileInBrowser]]);
 });

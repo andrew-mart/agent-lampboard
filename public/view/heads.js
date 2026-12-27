@@ -12,7 +12,7 @@ import { recall, remember } from './remembered.js';
 import { createRestartRow } from './restart-row.js';
 import { createPaneHeader, createSessionHeader } from './session-header.js';
 import { sideButtons } from './side-buttons.js';
-import { createSystemRow } from './system-row.js';
+import { createSystemRow } from './system-meters.js';
 import { branchOf, changesOf, projectAt } from './viewer-files.js';
 
 /** @typedef {import('../model/herdr.js').Opened} Opened */

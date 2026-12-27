@@ -1,13 +1,12 @@
 // @ts-check
 // The settings of the view, as this browser keeps them (model/view-settings.js): applied to the page, most by an attribute
 // of its root, which the styles go by; and what they are chosen by, over whatever the page shows.
-import { actionLabel, choices, nextChoice } from '../model/view-settings.js';
+import { actionLabel, choices, nextChoice, textSizeStep } from '../model/view-settings.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { relabelTables } from './markdown.js';
 import { recall, remember } from './remembered.js';
 import { activityModeEvent } from './session-view.js';
-import { createTextSizeControl } from './text-size.js';
 
 /** @typedef {import('../model/view-settings.js').SettingKey} SettingKey */
 /** @typedef {'notes' | 'phrases' | 'diagnostics'} HeardKey — one that something on the page is to hear of */
@@ -107,7 +106,7 @@ export function createSettings(keepPlace) {
     return button;
   };
   /** @param {'size' | 'noteSize'} key @param {string} label */
-  const sizeControl = (key, label) => createTextSizeControl({ label, size: () => get(key), choose: (size) => set(key, size) });
+  const sizeControl = (key, label) => textSizeControl({ label, size: () => get(key), choose: (size) => set(key, size) });
 
   return {
     get,
@@ -127,4 +126,30 @@ export function createSettings(keepPlace) {
     /** What stands behind ⋯ there. */
     rareControls: () => [sizeControl('size', 'Text size'), sizeControl('noteSize', 'Note text size'), ...rare.map(buttonOf)],
   };
+}
+
+/**
+ * The size of the conversation's text, or of the notes': a step smaller, the size it is now, a step larger.
+ * @param {{ label: string, size: () => string, choose: (size: string) => void }} setting — label: whose text; size: in
+ *   percent of the usual size, as the browser keeps it; choose: another one
+ */
+function textSizeControl({ label, size, choose }) {
+  const smaller = h('button', { className: 'text-size-step', text: 'A−', title: 'Smaller text', attrs: { type: 'button', 'aria-label': 'Smaller text' } });
+  const larger = h('button', { className: 'text-size-step', text: 'A+', title: 'Larger text', attrs: { type: 'button', 'aria-label': 'Larger text' } });
+  const value = h('span', { className: 'text-size-value' });
+  // the size as it is now, and a step past either end not there to press
+  const show = () => {
+    value.textContent = `${size()}%`;
+    smaller.disabled = textSizeStep(size(), -1) === size();
+    larger.disabled = textSizeStep(size(), 1) === size();
+  };
+  /** @param {-1 | 1} step */
+  const go = (step) => () => {
+    choose(textSizeStep(size(), step));
+    show();
+  };
+  smaller.addEventListener('click', go(-1));
+  larger.addEventListener('click', go(1));
+  show();
+  return h('div', { className: 'text-size', attrs: { role: 'group', 'aria-label': label } }, [h('span', { className: 'text-size-label', text: label }), smaller, value, larger]);
 }

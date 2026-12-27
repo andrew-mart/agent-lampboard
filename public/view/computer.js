@@ -9,11 +9,10 @@ import { createEditorOpener, createPlaceFinder } from './editor-opener.js';
 import { iconButton } from './icon-button.js';
 import { icon } from './icons.js';
 import { onComputer } from './on-computer.js';
-import { createVsCodeOpener } from './vscode-opener.js';
 
 /**
  * @typedef {import('../model/machine.js').Machine} Machine
- * @typedef {import('./vscode-opener.js').VsCodeTarget} VsCodeTarget
+ * @typedef {{ folder: string } | { path: string, line: number | undefined }} VsCodeTarget
  * @typedef {ReturnType<typeof createComputer>} Computer
  */
 
@@ -35,7 +34,7 @@ const load = {
 export function createComputer(machine) {
   // whether the browser is there or elsewhere is found out once for the page
   const places = createPlaceFinder(machine);
-  const vscode = createVsCodeOpener({ places, desktop: openDesktopVsCode, web: openWebVsCode });
+  const openVsCode = createVsCodeOpener(places);
   const hasVsCode = machine.then((known) => known?.vscode === true);
   return {
     load,
@@ -43,7 +42,7 @@ export function createComputer(machine) {
     file: {
       editor: createEditorOpener(machine, places),
       /** @type {Promise<import('./file-elsewhere.js').OpenInVsCode | undefined>} */
-      vscode: hasVsCode.then((has) => (has ? (path, line) => vscode.open({ path, line }) : undefined)),
+      vscode: hasVsCode.then((has) => (has ? (path, line) => openVsCode({ path, line }) : undefined)),
       fileManager: { places, show: (/** @type {string} */ path) => showInFileManager({ path }) },
     },
     /**
@@ -59,7 +58,7 @@ export function createComputer(machine) {
       });
       inVsCode.addEventListener('click', () => {
         const now = folder();
-        if (now !== undefined) vscode.open({ folder: now });
+        if (now !== undefined) openVsCode({ folder: now });
       });
       const inFileManager = iconButton('head-file-manager', 'folder-open', "Open the session's folder in the computer's file manager");
       onComputer(inFileManager, places, () => {
@@ -75,6 +74,37 @@ export function createComputer(machine) {
 /** A folder opened in the computer's file manager, or a file shown there in its folder. @param {{ folder: string } | { path: string }} target */
 function showInFileManager(target) {
   void tellViewer('/api/folder/open', target);
+}
+
+/**
+ * VS Code opened at a session's folder, or at a file's project with the file at its line: from a browser on the viewer's
+ * computer the computer's own — its settings, extensions and keys — anywhere else VS Code in the browser.
+ * @param {import('./editor-opener.js').PlaceFinder} places
+ * @returns {(target: VsCodeTarget) => void}
+ */
+function createVsCodeOpener(places) {
+  /**
+   * Where the browser is, as last known: a press opens what is for there at once, as a browser lets a page open a tab only then.
+   * @type {import('../model/machine.js').EditorReach}
+   */
+  let known = 'unknown';
+  void places.known().then((place) => {
+    known = place;
+  });
+  /** @param {VsCodeTarget} target */
+  const open = (target) => {
+    if (known !== 'same') return openWebVsCode(target);
+    void openDesktopVsCode(target).then((started) => {
+      if (!started) openWebVsCode(target);
+    });
+  };
+  return (target) => {
+    if (known !== 'unknown') return open(target);
+    void places.find().then((place) => {
+      known = place;
+      open(target);
+    });
+  };
 }
 
 /**
