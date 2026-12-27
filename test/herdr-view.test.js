@@ -732,6 +732,22 @@ test('moveTab_Should_MoveTabInHerdr_And_ShowOrderAtOnce', async () => {
   assert.deepEqual({ outcome, changes: herdr.changes, names: tabNames(await view.layout()) }, { outcome: { ok: true }, changes: ['tab move w2:t1 2'], names: ['tests', '1'] });
 });
 
+// Some of a command the viewer keeps itself, once herdr has done its part
+test('A tab renamed shows its new name at the next look, though the viewer had no room to keep the icon put on it', async () => {
+  const state = stateIn(tempDir('ccw-full-disk-'));
+  const use = async () => {
+    throw new Error('no space left on the disk');
+  };
+  const view = viewOf({ herdr: tabsHerdr().run, refreshMs: 60_000, state: { ...state, recentIcons: { ...state.recentIcons, use } } });
+  const name = async () => (await view.layout()).workspaces[0]?.tabs[0]?.label;
+  const before = await name();
+
+  await assert.rejects(view.carryOut('renameTab', { tab: 'w2:t1', label: '🚀 launch' }), /no space left/);
+
+  assert.notEqual(before, '🚀 launch');
+  assert.equal(await name(), '🚀 launch');
+});
+
 // A workspace dragged in the sidebar moves among the others in herdr, so it stands there on every device
 test('moveWorkspace_Should_MoveWorkspaceInHerdr', async () => {
   const herdr = tabsHerdr();
@@ -756,7 +772,7 @@ test('groups_Should_ComeWithLayout_AsWorkspacesArePutInThem', async () => {
   const made = await told();
   outcomes.push(await view.carryOut('moveGroup', { group: 'Work', before: 'Side projects' }));
   const [moved] = await told();
-  outcomes.push(await view.carryOut('renameGroup', { group: 'Side projects', name: 'Home' }), await view.carryOut('renameGroup', { group: 'Home', name: ' ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: null }));
+  outcomes.push(await view.carryOut('renameGroup', { group: 'Side projects', name: ' Home ' }), await view.carryOut('renameGroup', { group: 'Home', name: ' ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: null }));
 
   assert.deepEqual(
     { none, made, moved, now: await told() },

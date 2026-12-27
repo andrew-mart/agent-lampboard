@@ -384,6 +384,88 @@ test('What Escape alone closes leaves a field outside its own Escape', (t) => {
   assert.deepEqual({ inField, onPage: !desks.hidden, agentStopped: page.agentStopped() }, { inField: { open: true, heard: 1 }, onPage: false, agentStopped: 0 });
 });
 
+/** Something asked, its answer on the way. */
+function onItsWay() {
+  /** @type {(answer: string) => void} */
+  let answered = () => undefined;
+  /** @type {(error: Error) => void} */
+  let brokenOff = () => undefined;
+  /** @type {Promise<string>} */
+  const answer = new Promise((resolve, reject) => {
+    answered = resolve;
+    brokenOff = reject;
+  });
+  return { answer, comes: () => answered('taken'), 'breaks off': () => brokenOff(new Error('no viewer there')) };
+}
+
+// A form sends what is typed in it, and may have to tell that it was not taken: until that is known it stays, whatever is
+// pressed elsewhere, and what it was opened from with it
+for (const [how, told] of /** @type {const} */ ([['comes', 'taken'], ['breaks off', 'no viewer there']])) {
+  test(`What waits for an answer is closed by no press outside until that ${how}`, async (t) => {
+    const page = emptyPage(t);
+    const menu = put('div', { hidden: true });
+    const form = put('form', { into: menu, hidden: true });
+    const asked = onItsWay();
+    page.overlays.open(menu);
+    page.overlays.open(form, { closesOn: 'click' });
+    const shown = () => ({ menu: !menu.hidden, form: !form.hidden });
+
+    const kept = page.overlays.keepOpen(form, asked.answer).catch(({ message }) => message);
+    page.press(document.body);
+    const meanwhile = shown();
+    asked[how]();
+    const answer = await kept;
+    page.press(document.body);
+
+    assert.deepEqual({ meanwhile, answer, then: shown() }, { meanwhile: { menu: true, form: true }, answer: told, then: { menu: false, form: false } });
+  });
+}
+
+test('What waits for an answer closes by Escape, but for one pressed in a field outside', (t) => {
+  const page = emptyPage(t);
+  const form = put('form', { hidden: true });
+  const { field, heard } = fieldWithEscape();
+  page.overlays.open(form);
+  void page.overlays.keepOpen(form, onItsWay().answer);
+
+  page.escape(field);
+  const inField = { open: !form.hidden, heard: heard.times };
+  page.escape(document.body);
+
+  assert.deepEqual({ inField, onPage: !form.hidden }, { inField: { open: true, heard: 1 }, onPage: false });
+});
+
+test('What waits for two answers stays until both are there', async (t) => {
+  const page = emptyPage(t);
+  const menu = put('div', { hidden: true });
+  page.overlays.open(menu);
+  const [first, second] = [onItsWay(), onItsWay()];
+  const kept = [first, second].map(({ answer }) => page.overlays.keepOpen(menu, answer));
+
+  second.comes();
+  await kept[1];
+  page.press(document.body);
+  const afterOne = !menu.hidden;
+  first.comes();
+  await kept[0];
+  page.press(document.body);
+
+  assert.deepEqual({ afterOne, afterBoth: !menu.hidden }, { afterOne: true, afterBoth: false });
+});
+
+test('What is closed and opened again waits for nothing asked before', (t) => {
+  const page = emptyPage(t);
+  const menu = put('div', { hidden: true });
+  page.overlays.open(menu);
+  void page.overlays.keepOpen(menu, onItsWay().answer);
+
+  page.overlays.close(menu);
+  page.overlays.open(menu);
+  page.press(document.body);
+
+  assert.equal(menu.hidden, true);
+});
+
 // A widget in a popup may have something of its own open — an emoji's skin tones — and closes it by Escape itself
 test('Escape taken by what is in a popup leaves the popup open', (t) => {
   const page = emptyPage(t);
