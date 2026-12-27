@@ -1,7 +1,6 @@
 // @ts-check
 // Viewer page: session list on the left, the selected session on the right. Session address is #/<id>.
 import { isRecord, text } from './model/narrow.js';
-import { compactAtOf } from './model/agy-compact.js';
 import { parseSkills } from './model/command-suggest.js';
 import { leftOut } from './model/folder-filter.js';
 import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
@@ -83,7 +82,7 @@ import { createSidebarHead } from './view/sidebar-head.js';
 import { createTasksView } from './view/tasks-view.js';
 import { createHistoryView, linkToEarlier } from './view/history-view.js';
 import { herdrTabButton } from './view/herdr-tab-button.js';
-import { compactAtBox, exitButton, restartButton } from './view/restart-button.js';
+import { createRestartRow } from './view/restart-row.js';
 import { createSessionModelPicker } from './view/session-model-picker.js';
 import { parseAgyModelsReply } from './model/agy-models.js';
 import { createSystemRow } from './view/system-row.js';
@@ -815,7 +814,7 @@ function createPage() {
     /** @type {import('./model/herdr.js').Opened} */
     const opened = { kind: 'session', id };
     const herdrTab = herdrTabButtonFor(opened);
-    const restart = restartButtonFor(id);
+    const restart = createRestartRow(id, { carryOut: herdr.carryOut, onExited: (pane) => address.go(`#/pane/${pane}`) });
     // The header sends /model directly, keeping drafts and attachments in the composer.
     /** @type {ReturnType<typeof createSessionHeader> | undefined} */
     let headerRef;
@@ -929,7 +928,7 @@ function createPage() {
         keepLit.show(lit);
       }),
       // the history tells which launcher it runs in, for the restart in the other
-      state.watch(['layout', 'history'], ({ layout, history }) => restart.show(layout, history[id]?.claudeGpt === true)),
+      state.watch(['layout', 'history'], ({ layout, history }) => restart.show(layout, { isThroughGpt: history[id]?.claudeGpt === true })),
       state.watch(['layout'], ({ layout }) => modelPicker.show(layout)),
     ];
     current = {
@@ -1370,59 +1369,6 @@ function herdrTabButtonFor(opened) {
   button.title = opened.kind === 'session' ? "Open the session's tab in herdr" : 'Open the tab in herdr';
   button.setAttribute('aria-label', button.title);
   return { button, show: herdrTabButton(button, opened, (tab) => void herdr.carryOut('focusTab', { tab })) };
-}
-
-/**
- * The row of a session's details that restarts it — Claude Code, Codex or Antigravity CLI quits in its herdr tab and resumes
- * it there (for Claude Code, also with the variables the viewer was given, or in the other launcher: through GPT, or in
- * ordinary Claude Code) — or quits it to the tab's shell, Claude Code, Codex or agy, once a second press confirms it;
- * there while it runs in one of them in herdr, its buttons hidden — and the row with them — otherwise.
- * @param {string} sessionId
- * @returns {{ row: HTMLElement, show: (layout: import('./model/herdr.js').HerdrLayout, isThroughGpt: boolean) => void }} —
- *   isThroughGpt: whether the session runs through GPT now
- */
-function restartButtonFor(sessionId) {
-  // where an agy session compacts — kept for it by the viewer — set with its restart: the box is there for agy alone
-  const compact = compactAtBox(sessionId, readAgyCompact(sessionId));
-  /** @param {import('./model/herdr-commands.js').RestartLauncher} launcher @param {'none' | 'given'} variables */
-  const restartAs = (launcher, variables) => {
-    if (compact.element.hidden) return herdr.carryOut('restartSession', { session: sessionId, variables, launcher });
-    const at = compact.asked();
-    // what is no threshold restarts nothing: the box says why
-    if (!at.ok) return Promise.resolve(/** @type {const} */ ({ ok: false, error: 'failed' }));
-    return herdr.carryOut('restartSession', { session: sessionId, variables, launcher, compactAt: at.compactAt });
-  };
-  /** @param {'none' | 'given'} variables @param {'as-it-ran' | 'other'} launcher */
-  const made = (variables, launcher) => {
-    const button = h('button', { className: 'head-restart', attrs: { type: 'button' } });
-    return { button, show: restartButton(button, sessionId, { variables, launcher, restart: (asked) => restartAs(asked, variables) }) };
-  };
-  const buttons = [made('none', 'as-it-ran'), made('given', 'as-it-ran'), made('none', 'other')];
-  // and beside them Claude Code, Codex or agy quit to the tab's shell
-  const exiting = h('button', { className: 'head-restart head-exit', attrs: { type: 'button' } });
-  // the agent quit, the page goes on to the tab's terminal: the tab stays at its shell, in its workspace
-  const showExit = exitButton(exiting, sessionId, { exit: () => herdr.carryOut('exitSession', { session: sessionId }), onExited: (pane) => address.go(`#/pane/${pane}`) });
-  const named = h('dt', { text: 'Restart' });
-  const row = h('div', { className: 'head-detail' }, [named, h('dd', { className: 'head-restarts' }, [compact.element, ...buttons.map(({ button }) => button), exiting])]);
-  return {
-    row,
-    show: (layout, isThroughGpt) => {
-      compact.show(layout);
-      for (const { show } of buttons) show(layout, isThroughGpt);
-      showExit(layout);
-      named.textContent = buttons.some(({ button }) => !button.hidden) ? 'Restart' : 'Exit';
-    },
-  };
-}
-
-/**
- * Where an agy session compacts, as the viewer keeps it; none — agy's own, or the viewer out of reach.
- * @param {string} sessionId
- * @returns {Promise<string | undefined>}
- */
-async function readAgyCompact(sessionId) {
-  const answer = await askViewer('/api/agy-compact', { session: sessionId });
-  return isRecord(answer) ? compactAtOf(answer.compactAt) : undefined;
 }
 
 /**

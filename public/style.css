@@ -3591,7 +3591,7 @@ input.herdr-row-name.failed {
   gap: 6px;
 }
 
-/* A session's restart (restart-button.js): a button of words — the variables it restarts with — asking for the second
+/* A session's restart (restart-row.js): a button of words — the variables it restarts with — asking for the second
    press that confirms it, and saying when it failed. */
 .head-restart {
   display: inline-flex;
@@ -3608,7 +3608,7 @@ input.herdr-row-name.failed {
   cursor: pointer;
 }
 
-/* where an agy session compacts, beside its restart (restart-button.js compactAtBox): what is no threshold marked */
+/* where an agy session compacts, beside its restart (restart-row.js: compactAtBox): what is no threshold marked */
 .head-compact {
   width: 13em;
   padding: 3px 8px;

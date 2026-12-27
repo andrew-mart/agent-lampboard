@@ -1,11 +1,69 @@
 // @ts-check
-// A second press confirms restarting the session in its own tab. Codex and agy
-// resume plainly. Only Claude Code offers extra variables or a different launcher.
+// The row of a session's details that restarts it in its own herdr tab, or quits its agent to the tab's shell: a first press
+// asks, a second within a few seconds does it. Codex and agy resume plainly. Only Claude Code offers extra variables or
+// a different launcher. The row is there while one of them runs the session in herdr (style.css: .head-detail).
 import { compactAtOf } from '../model/agy-compact.js';
 import { askerNames } from '../model/composer.js';
 import { placeOf } from '../model/herdr.js';
+import { isRecord } from '../model/narrow.js';
+import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+
+/**
+ * @typedef {import('../model/herdr.js').HerdrLayout} HerdrLayout
+ * @typedef {import('../model/herdr-commands.js').Done} Done
+ * @typedef {import('../model/herdr-commands.js').RestartLauncher} RestartLauncher
+ */
+
+/** How long a button waits for the second press that confirms it. */
+const askingMs = 5000;
+
+/**
+ * @param {string} sessionId
+ * @param {object} actions
+ * @param {import('../model/herdr-commands.js').CarryOut} actions.carryOut
+ * @param {(paneId: string) => void} actions.onExited — the agent quit: its pane, as herdr told it when Exit was pressed.
+ *   Herdr looked at again once it quit has the session in no pane
+ */
+export function createRestartRow(sessionId, { carryOut, onExited }) {
+  const compact = compactAtBox(sessionId, readAgyCompact(sessionId));
+  /** @param {RestartLauncher} launcher @param {'none' | 'given'} variables @returns {Promise<Done>} */
+  const restart = async (launcher, variables) => {
+    if (compact.element.hidden) return carryOut('restartSession', { session: sessionId, variables, launcher });
+    const at = compact.asked();
+    // what is no threshold restarts nothing: the box says why
+    return at.ok ? carryOut('restartSession', { session: sessionId, variables, launcher, compactAt: at.compactAt }) : { ok: false, error: 'failed' };
+  };
+  const restarts = [
+    restartButton(sessionId, { variables: 'none', launcher: 'as-it-ran', restart }),
+    restartButton(sessionId, { variables: 'given', launcher: 'as-it-ran', restart }),
+    restartButton(sessionId, { variables: 'none', launcher: 'other', restart }),
+  ];
+  const exit = exitButton(sessionId, { exit: () => carryOut('exitSession', { session: sessionId }), onExited });
+  const name = h('dt', { text: 'Restart' });
+  const row = h('div', { className: 'head-detail' }, [name, h('dd', { className: 'head-restarts' }, [compact.element, ...restarts.map(({ button }) => button), exit.button])]);
+  return {
+    row,
+    /** @param {HerdrLayout} layout @param {{ isThroughGpt: boolean }} runs — how its Claude Code answers now */
+    show(layout, { isThroughGpt }) {
+      compact.show(layout);
+      for (const { show } of restarts) show(layout, isThroughGpt);
+      exit.show(layout);
+      name.textContent = restarts.some(({ button }) => !button.hidden) ? 'Restart' : 'Exit';
+    },
+  };
+}
+
+/**
+ * Where an agy session compacts, as the viewer keeps it; none — agy's own, or the viewer out of reach.
+ * @param {string} sessionId
+ * @returns {Promise<string | undefined>}
+ */
+async function readAgyCompact(sessionId) {
+  const answer = await askViewer('/api/agy-compact', { session: sessionId });
+  return isRecord(answer) ? compactAtOf(answer.compactAt) : undefined;
+}
 
 /**
  * The box beside an agy session's restart of where it compacts its conversation — agy's AGY_CLI_AUTO_COMPACT_OVERRIDE,
@@ -15,11 +73,11 @@ import { icon } from './icons.js';
  * in a herdr tab, the viewer having agy.
  * @param {string} sessionId
  * @param {Promise<string | undefined>} kept — the session's threshold kept now; none: agy's own
- * @returns {{ element: HTMLInputElement, asked: () => ({ ok: true, compactAt: string | null } | { ok: false }), show: (layout: import('../model/herdr.js').HerdrLayout) => void }}
+ * @returns {{ element: HTMLInputElement, asked: () => ({ ok: true, compactAt: string | null } | { ok: false }), show: (layout: HerdrLayout) => void }}
  *   — asked: the threshold to restart with — null: agy's own, as the request says it — or none, what is typed being no
  *   threshold
  */
-export function compactAtBox(sessionId, kept) {
+function compactAtBox(sessionId, kept) {
   const element = h('input', { className: 'head-compact', attrs: { type: 'text', placeholder: "Compacts at agy's own", spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Where agy compacts the session' } });
   element.title = "Where agy compacts this conversation, from its next start on: tokens (700000), K or M of them (800K, 0.5M), or a share of the model's window (80%); empty — agy's own";
   let typed = false;
@@ -52,22 +110,17 @@ export function compactAtBox(sessionId, kept) {
   };
 }
 
-/** How long the button waits for the second press that confirms a restart. */
-const askingMs = 5000;
-
 /**
- * @param {HTMLButtonElement} button
  * @param {string} sessionId
  * @param {{
  *   variables: 'given' | 'none',
  *   launcher: 'as-it-ran' | 'other',
- *   restart: (launcher: import('../model/herdr-commands.js').RestartLauncher) => Promise<import('../model/herdr-commands.js').Done>,
+ *   restart: (launcher: RestartLauncher, variables: 'given' | 'none') => Promise<Done>,
  * }} how — variables: those the viewer was given set ahead of Claude Code, or none; launcher: the one it runs in, or the
  *   other; restart: the session restarted, once confirmed
- * @returns {(layout: import('../model/herdr.js').HerdrLayout, isThroughGpt?: boolean) => void} — the button shown anew for what
- *   herdr has now; isThroughGpt: whether the session runs through GPT now
  */
-export function restartButton(button, sessionId, { variables: set, launcher, restart }) {
+function restartButton(sessionId, { variables: set, launcher, restart }) {
+  const button = h('button', { className: 'head-restart', attrs: { type: 'button' } });
   /** The agent in the session's tab, as herdr told it last. */
   let agent = 'Claude Code';
   let runsThroughGpt = false;
@@ -76,7 +129,7 @@ export function restartButton(button, sessionId, { variables: set, launcher, res
   let variables = [];
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let asking;
-  /** @returns {import('../model/herdr-commands.js').RestartLauncher} */
+  /** @returns {RestartLauncher} */
   const target = () => {
     if (launcher === 'as-it-ran') return launcher;
     return runsThroughGpt ? 'claude' : 'claude-gpt';
@@ -113,38 +166,38 @@ export function restartButton(button, sessionId, { variables: set, launcher, res
     settle();
     draw('ready');
     button.disabled = true;
-    void restart(target()).then((outcome) => {
+    void restart(target(), set).then((outcome) => {
       button.disabled = false;
       draw(outcome.ok ? 'ready' : 'failed');
     });
   });
-  return (layout, isThroughGpt = false) => {
-    runsThroughGpt = isThroughGpt;
-    const pane = placeOf(layout, { kind: 'session', id: sessionId })?.pane;
-    const plain = set === 'none' && launcher === 'as-it-ran';
-    const restarting = pane?.agent === 'claude' || (plain && (pane?.agent === 'codex' || (pane?.agent === 'agy' && layout.agy === true))) ? pane.agent : undefined;
-    variables = set === 'given' ? (layout.restartEnv ?? []) : [];
-    button.hidden = restarting === undefined || (set === 'given' && variables.length === 0) || (launcher === 'other' && layout.claudeGpt !== true);
-    if (restarting !== undefined) agent = askerNames[restarting];
-    if (button.hidden) settle();
-    if (asking === undefined && !button.classList.contains('failed')) draw('ready');
+  return {
+    button,
+    /** @param {HerdrLayout} layout @param {boolean} isThroughGpt */
+    show(layout, isThroughGpt) {
+      runsThroughGpt = isThroughGpt;
+      const pane = placeOf(layout, { kind: 'session', id: sessionId })?.pane;
+      const plain = set === 'none' && launcher === 'as-it-ran';
+      const restarting = pane?.agent === 'claude' || (plain && (pane?.agent === 'codex' || (pane?.agent === 'agy' && layout.agy === true))) ? pane.agent : undefined;
+      variables = set === 'given' ? (layout.restartEnv ?? []) : [];
+      button.hidden = restarting === undefined || (set === 'given' && variables.length === 0) || (launcher === 'other' && layout.claudeGpt !== true);
+      if (restarting !== undefined) agent = askerNames[restarting];
+      if (button.hidden) settle();
+      if (asking === undefined && !button.classList.contains('failed')) draw('ready');
+    },
   };
 }
 
 /**
  * The button beside the restarts that quits the session's agent — Claude Code, Codex or agy — to its tab's shell: its
- * turn and background commands end, the tab stays at its shell's prompt. A first press asks, a second within a few
- * seconds quits; there while one of them runs the session in a herdr tab. Once the agent quit it says so, until herdr
- * no longer tells the agent in the tab — herdr takes a few seconds to see it gone, and a press meanwhile finds nothing
- * to quit — and the page goes on to the tab's terminal.
- * @param {HTMLButtonElement} button
+ * turn and background commands end, the tab stays at its shell's prompt. There while one of them runs the session in a
+ * herdr tab. Once the agent quit it says so, until herdr no longer tells the agent in the tab — herdr takes a few
+ * seconds to see it gone, and a press meanwhile finds nothing to quit — and the page goes on to the tab's terminal.
  * @param {string} sessionId
- * @param {{ exit: () => Promise<import('../model/herdr-commands.js').Done>, onExited: (paneId: string) => void }} how — exit:
- *   the agent quit, once confirmed; onExited: it quit — its pane as herdr told it when Exit was pressed: herdr looked at
- *   again once it quit has the session in no pane
- * @returns {(layout: import('../model/herdr.js').HerdrLayout) => void} — the button shown anew for what herdr has now
+ * @param {{ exit: () => Promise<Done>, onExited: (paneId: string) => void }} how
  */
-export function exitButton(button, sessionId, { exit, onExited }) {
+function exitButton(sessionId, { exit, onExited }) {
+  const button = h('button', { className: 'head-restart head-exit', attrs: { type: 'button' } });
   /** The agent in the session's tab, as herdr told it last. */
   let agent = 'Claude Code';
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -192,17 +245,21 @@ export function exitButton(button, sessionId, { exit, onExited }) {
       if (outcome.ok && from !== undefined) onExited(from);
     });
   });
-  return (layout) => {
-    const pane = placeOf(layout, { kind: 'session', id: sessionId })?.pane;
-    const quitting = pane?.agent === 'claude' || pane?.agent === 'codex' || pane?.agent === 'agy' ? pane.agent : undefined;
-    button.hidden = quitting === undefined;
-    paneId = pane?.id;
-    if (quitting !== undefined) agent = askerNames[quitting];
-    if (button.hidden) {
-      settle();
-      exited = false;
-      button.classList.remove('failed');
-    }
-    if (asking === undefined && !exited && !button.classList.contains('failed')) draw('ready');
+  return {
+    button,
+    /** @param {HerdrLayout} layout */
+    show(layout) {
+      const pane = placeOf(layout, { kind: 'session', id: sessionId })?.pane;
+      const quitting = pane?.agent === 'claude' || pane?.agent === 'codex' || pane?.agent === 'agy' ? pane.agent : undefined;
+      button.hidden = quitting === undefined;
+      paneId = pane?.id;
+      if (quitting !== undefined) agent = askerNames[quitting];
+      if (button.hidden) {
+        settle();
+        exited = false;
+        button.classList.remove('failed');
+      }
+      if (asking === undefined && !exited && !button.classList.contains('failed')) draw('ready');
+    },
   };
 }
