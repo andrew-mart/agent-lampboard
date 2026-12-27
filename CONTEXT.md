@@ -145,7 +145,10 @@ The rest is in `public/view/`:
 - **A change of what is kept of a session names the state to reach, such as `check` or `uncheck`** (`public/model/checks.js`), and has an id as well (`public/view/viewer-store.js`).
   So it may be told again when its answer was lost, and be made on two devices at once.
 - **A change belongs to the desk that the page showed when it was made** (`public/view/viewer-store.js`, `server/desks.js`), though the session may be at another when the viewer hears of it.
+  The page names a desk by its file. One that was moved is known by the files where it was as well, and is told with them (`was`): it is the same desk.
 - **What is told is done only if the viewer says so** (`refusalIn` in `public/view/ask-viewer.js`). A login or a proxy in front of it may answer instead, with status 200.
+- **A change that was made is answered as made, though the rest of the answer cannot be read** (`server/api/kept.js`): what else is on the desk, say. The page tells a change that failed again and again,
+  and it would be made each time, over what others have changed since.
 - **A JSON file of the viewer's is changed by `server/state-file.js` alone, and one that cannot be read is not written over.** Its user made what is in it.
 - **The files of the agents are only read**, for the agents have them open. `server/agy-conversations.js` copies agy's database before it reads it.
 - **An address under `get` changes nothing** (`server/http.js`): any site can have a browser ask for it. What changes something is taken from the viewer's own page alone (`server/app.js`).

@@ -11,8 +11,8 @@ import { isRecord, text } from './narrow.js';
  * @property {string} [trouble] - why it cannot be read, in the words of the viewer's log, which name the file. Its name is
  *   that of the file then
  *
- * @typedef {{ current: DeskRef | undefined, offered: readonly DeskRef[] }} DeskState — current: none before the first
- *   note or file pinned makes one
+ * @typedef {{ current: DeskRef | undefined, was?: readonly string[], offered: readonly DeskRef[] }} DeskState — current: none
+ *   before the first note or file pinned makes one; was: the files where that was before it was moved
  * @typedef {'no-desk' | 'no-folder' | 'exists' | 'not-found' | 'not-a-folder' | 'not-absolute' | 'viewer-failed' | 'failed'} DeskRefusal
  * @typedef {{ action: 'choose', path: string } | { action: 'create', name: string } | { action: 'move', path: string | undefined, folder: string }} DeskChange
  *   — path: the file of the desk taken up, or of the one that is moved, as the page shows it
@@ -41,7 +41,8 @@ export const isDeskState = (json) => isRecord(json) && Array.isArray(json.offere
  */
 export function parseDeskState(json) {
   if (!isRecord(json)) return { current: undefined, offered: [] };
-  return { current: refOf(json.current), offered: Array.isArray(json.offered) ? json.offered.flatMap((one) => { const ref = refOf(one); return ref === undefined ? [] : [ref]; }) : [] };
+  const offered = Array.isArray(json.offered) ? json.offered.map(refOf).filter((ref) => ref !== undefined) : [];
+  return { current: refOf(json.current), ...(Array.isArray(json.was) ? { was: deskWas(json) } : {}), offered };
 }
 
 /**
@@ -59,6 +60,13 @@ export function deskRefusalOf(error) {
  * @param {unknown} answer
  */
 export const deskIn = (answer) => (isRecord(answer) ? text(answer.desk) : undefined);
+
+/**
+ * The files where the desk that an answer tells of was before it was moved: a page may know it by one of them.
+ * @param {unknown} answer
+ * @returns {readonly string[]}
+ */
+export const deskWas = (answer) => (isRecord(answer) && Array.isArray(answer.was) ? answer.was.filter((path) => typeof path === 'string') : []);
 
 /** Where something is that was changed at a desk which its session has left, for whoever looks for it. @param {string} desk */
 export const onDeskLeft = (desk) => `is on the desk “${desk.split(/[\\/]/).at(-1)?.replace(/\.json$/i, '')}”, which this session has left.`;

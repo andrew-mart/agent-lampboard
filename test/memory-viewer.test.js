@@ -29,8 +29,8 @@ const [there, nowhere] = [{ session: checkout.id }, { session: older.id }];
 const todo = { path: '/home/ann/shop/todo.md', at: '2026-11-10T12:00:00.000Z' };
 /**
  * What either is asked, in order: one asked after a change is asked of what is so by then. Those the server cannot read,
- * or refuses, are among them.
- * @type {[request: string, told?: Readonly<Record<string, unknown>>][]}
+ * or refuses, are among them. changeId: the id that a change is told under.
+ * @type {[request: string, told?: Readonly<Record<string, unknown>>, changeId?: string][]}
  */
 const questions = [
   // what the page asks for as it opens
@@ -148,15 +148,38 @@ const questions = [
   ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/None.json' }],
   ['POST /api/desk', { ...there, action: 'create', name: 'New one' }],
   ['POST /api/desk', there],
+  // moved, and known by where it was
+  ['POST /api/desk', { ...there, action: 'move', folder: '/home/ann/none' }],
+  ['POST /api/desk', { ...there, action: 'move', folder: todo.path }],
+  ['POST /api/desk', { ...there, action: 'move', folder: 'site' }],
+  ['POST /api/desk', { ...there, action: 'move', path: '/home/ann/.desks/None.json', folder: '~/site' }],
+  ['POST /api/desk', { ...there, action: 'move', path: '/home/ann/shop/.desks/New one.json', folder: '~/site' }],
+  ['POST /api/desk', { ...there, action: 'move', path: '/home/ann/shop/.desks/New one.json', folder: '/home/ann/site' }],
+  ['GET /api/notes', { ...there, with: 'desk' }],
+  ['POST /api/notes?with=desk', { ...there, desk: '/home/ann/shop/.desks/New one.json', change: { action: 'add', note: { id: 'n0', text: 'Ship it', at: todo.at, shown: 'panel' } } }],
+  // told again under its id, a change is not made again
+  ['POST /api/notes?with=desk', { ...there, change: { action: 'name', id: 'n0', name: 'Ship' } }, 'c1'],
+  ['POST /api/notes?with=desk', { ...there, change: { action: 'name', id: 'n0', name: 'Shipped' } }, 'c2'],
+  ['POST /api/notes?with=desk', { ...there, change: { action: 'name', id: 'n0', name: 'Ship' } }, 'c1'],
   // a desk whose file is broken
   ['GET /api/desk', { session: parts.id }],
   ['GET /api/notes', { session: parts.id }],
+  ['GET /api/notes', { session: parts.id, with: 'desk' }],
   ['GET /api/notes/history', { session: parts.id }],
   ['GET /api/pins', { session: parts.id }],
   ['POST /api/notes', { session: parts.id, change: { action: 'remove', id: 'Parts-1' } }],
   ['POST /api/pins', { session: parts.id, scope: 'folder', change: { action: 'remove', path: todo.path } }],
   ['POST /api/pins', { session: parts.id, scope: 'session', change: { action: 'remove', path: todo.path } }],
   ['POST /api/notes/move', { session: parts.id, id: 'Parts-1', to: '/home/ann/.desks/Ideas.json' }],
+  ['POST /api/desk', { session: parts.id, action: 'move', folder: '/home/ann/site' }],
+  // what is done at another desk, and for the session alone, is done
+  ['POST /api/notes?with=desk', { session: parts.id, desk: '/home/ann/.desks/Ideas.json', change: { action: 'name', id: 'Ideas-0', name: 'Dark' } }],
+  ['POST /api/pins', { session: parts.id, scope: 'folder', desk: '/home/ann/.desks/Ideas.json', change: { action: 'add', pin: todo } }],
+  ['GET /api/notes/history', { session: parts.id, desk: '/home/ann/.desks/Ideas.json' }],
+  ['POST /api/notes/move', { session: parts.id, desk: '/home/ann/.desks/Ideas.json', id: 'Release-0', to: '/home/ann/shop/.desks/Release.json' }],
+  ['GET /api/pins', { session: icons.id }],
+  ['POST /api/pins', { session: parts.id, scope: 'session', change: { action: 'add', pin: todo } }],
+  ['GET /api/pins', { session: parts.id }],
   ['POST /api/notes', { ...there, change: { action: 'add', note: { id: 'n1', text: 'To be counted', at: todo.at, shown: 'panel' } } }],
   ['POST /api/notes/move', { ...there, id: 'n1', to: '/home/ann/parts/.desks/Parts.json' }],
   ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/parts/.desks/Parts.json' }],
@@ -251,8 +274,8 @@ test('The viewer in memory answers what the page asks as the server does', { ski
   const real = await startRealViewer(t, knows);
   /** @type {Record<string, string[]>} */
   const differing = {};
-  for (const [request, told = {}] of questions) {
-    const found = differences(read(await inMemory(request, told)), read(await real(request, told)));
+  for (const [request, told = {}, changeId] of questions) {
+    const found = differences(read(await inMemory(request, told, changeId)), read(await real(request, told, changeId)));
     // the page looks at herdr as soon as a command is done
     if (request.startsWith(`POST ${commandsAddress}`)) found.push(...differences(read(await inMemory('GET /api/herdr')), read(await real('GET /api/herdr')), 'herdr'));
     if (found.length > 0) differing[`${request} ${JSON.stringify(told)}`] = found;

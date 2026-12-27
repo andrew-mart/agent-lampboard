@@ -2,7 +2,7 @@
 // The files pinned beside a session, kept by the viewer: its desk's — every session at the desk shows them (server/desks.js)
 // — and its own (~/.agent-lampboard/pins.json). A change of its desk's belongs to the desk that showed as it was made, as one
 // of the notes does (notes-store.js).
-import { deskIn, onDeskLeft } from '../model/desks.js';
+import { deskIn, deskWas, onDeskLeft } from '../model/desks.js';
 import { isRecord } from '../model/narrow.js';
 import { changePins, parseSessionPins, pinMoves, scopesOf } from '../model/pins.js';
 import { createViewerStore } from './viewer-store.js';
@@ -32,8 +32,9 @@ const isPinRefusal = (error) => Object.hasOwn(pinRefusals, error);
 /** A session's pins at each desk that it is at. @satisfies {Omit<import('./viewer-store.js').Kept<SessionPins, PinChangeMade>, 'session'>} */
 const pinsKept = {
   address: '/api/pins',
-  isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.folder),
+  isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.folder) && Array.isArray(answer.session),
   nameIn: deskIn,
+  namesBefore: deskWas,
   goesAlong: (/** @type {PinChangeMade} */ { scope }) => scope === 'session',
   parse: parseSessionPins,
   /** @param {SessionPins} now @param {PinChangeMade} made @returns {SessionPins} */
@@ -51,22 +52,23 @@ const pinsKept = {
 /**
  * @param {string} sessionId
  * @param {(pins: SessionPins) => void} onChange — the pins as they stand, each time they change
- * @param {(desk: string | undefined) => void} onDeskWrite — a change was written to a desk; desk: the file of the session's own
- *   by then, as for createNotesStore
+ * @param {(desk: string | undefined) => void} onDesk — told at which desk the session is, as for createNotesStore
  */
-export function createPinsStore(sessionId, onChange, onDeskWrite) {
+export function createPinsStore(sessionId, onChange, onDesk) {
   const pins = createViewerStore({ ...pinsKept, session: sessionId });
+  pins.onName(onDesk);
   pins.onChange(onChange);
   /** @param {PinScope} scope @param {PinChange} change @returns {Promise<PinOutcome>} */
   const change = async (scope, change) => {
     const outcome = await pins.change({ scope, change });
-    if (!outcome.ok) return isPinRefusal(outcome.error) ? outcome.error : 'failed';
-    if (scope === 'folder') onDeskWrite(pins.name());
-    return 'pinned';
+    if (outcome.ok) return 'pinned';
+    return isPinRefusal(outcome.error) ? outcome.error : 'failed';
   };
   return {
     /** The pins as they stand now. */
     now: pins.now,
+    /** The desk that the session is at, by its file, as far as the pins know. */
+    desk: pins.name,
     /** What was changed told at once: whether the viewer has all of it. */
     flush: pins.flush,
     /** The pins read anew: another desk taken up. */

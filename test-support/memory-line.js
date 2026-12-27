@@ -168,18 +168,24 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
     holding.left -= 1;
     await holding.released;
   };
-  /** The viewer's own answer. @param {Asked} one */
+  /** The changes made, each by its session and its id. @type {Set<string>} */
+  const made = new Set();
+  /** The viewer's own answer. @param {Asked} one @returns {Answer} */
   const ownAnswerTo = (one) => {
-    const { request, query, body } = one;
+    const { request, query, body, changeId } = one;
+    const change = changeId === undefined ? undefined : `${body.session} ${changeId}`;
+    // told again, a change is not made again: what is asked at the same address is its answer (server/app.js: takeOnce)
+    if (change !== undefined && made.has(change)) return ownAnswerTo({ request: request.replace('POST', 'GET'), query: { ...query, session: String(body.session) }, body: {} });
     const reply = replies[request];
     if (reply === undefined) {
       slips.add(`It asked for ${request}, which the viewer in memory does not answer`);
       return new Answer(undefined, 404);
     }
     const told = reply(one);
-    if (told instanceof Answer) return told;
     if (told === undefined) slips.add(`It asked for ${request} in a way the viewer cannot read: ${JSON.stringify({ ...query, ...body })}`);
-    return new Answer(told, told === undefined ? 400 : 200);
+    const answer = told instanceof Answer ? told : new Answer(told, told === undefined ? 400 : 200);
+    if (change !== undefined && answer.status === 200) made.add(change);
+    return answer;
   };
   /** @param {Asked} one */
   const answerTo = (one) => {

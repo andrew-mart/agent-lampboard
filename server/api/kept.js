@@ -14,11 +14,12 @@ import { pinnableThere } from '../computers.js';
 import { pinnableAt } from '../files.js';
 import { fieldsOf, refuse, sendJson, sendRevalidated } from '../http.js';
 import { folderAt } from '../project.js';
-import { isTrouble } from '../state-file.js';
+import { inTrouble, isTrouble } from '../state-file.js';
 
 /**
  * @typedef {import('../http.js').Told} Told
  * @typedef {Told & import('../http.js').OfSession} ToldOfSession
+ * @typedef {import('../desks.js').DeskShown | import('../desks.js').DeskUnread} DeskTold
  *
  * @typedef {object} KeptDeps
  * @property {Pick<import('../viewer-state.js').ViewerState, 'agyCompact' | 'bookmarks' | 'checks' | 'kept' | 'later' | 'pins' | 'seen'>} state
@@ -63,10 +64,10 @@ export function keptAddresses({ state, desks, computersOf }) {
         '/api/bookmarks': async ({ session, response }) => sendJson(response, await state.bookmarks.list(session)),
         '/api/checks': async ({ session, response }) => sendJson(response, await state.checks.list(session)),
         '/api/later': async ({ session, response }) => sendJson(response, await state.later.list(session)),
-        '/api/notes': onDesk(async ({ url, session, response }) => sendJson(response, notesFor(url, await desks.at(session)))),
+        '/api/notes': onDesk(async ({ url, session, response }) => sendJson(response, notesFor(url, await (tellsDesk(url) ? desks.own(session) : desks.at(session))))),
         // the changes of a desk's notes, the latest first: ?desk= names the one, as the page was told it
         '/api/notes/history': async ({ url, session, response }) => sendJson(response, (await desks.at(session, url.searchParams.get('desk') ?? undefined)).history),
-        '/api/pins': onDesk(async ({ session, response }) => sendJson(response, await pinsWith(session, await desks.at(session)))),
+        '/api/pins': onDesk(async ({ session, response }) => sendJson(response, await pinsWith(session, await desks.own(session)))),
         '/api/desk': async ({ session, response }) => sendJson(response, await deskOf(session)),
         // where an agy session compacts: null where agy has it as it is
         '/api/agy-compact': async ({ session, response }) => sendJson(response, { compactAt: (await state.agyCompact.get(session)) ?? null }),
@@ -99,8 +100,9 @@ export function keptAddresses({ state, desks, computersOf }) {
   }
 
   /**
-   * Answers what is on a desk, or a change of it. In trouble with the file of one, the page is told all the same at which desk its
-   * session is by now: what is changed there meanwhile waits for that one, and for no other that is taken up since.
+   * Answers what is on a desk, or a change of it. It fails only where nothing was done: the page goes on telling a change until it is
+   * made. In trouble with the file of a desk, the page is told all the same at which one its session is by now: what is changed there
+   * meanwhile waits for that one, and for no other that is taken up since.
    * @template {import('../http.js').Asked & import('../http.js').OfSession} Request
    * @param {(asked: Request) => Promise<void>} answer
    * @returns {(asked: Request) => Promise<void>}
@@ -111,8 +113,7 @@ export function keptAddresses({ state, desks, computersOf }) {
         await answer(asked);
       } catch (error) {
         if (!isTrouble(error)) throw error;
-        const { current } = await desks.state(asked.session);
-        sendJson(asked.response, { ok: false, error: 'viewer-failed', desk: current?.path, why: error.message }, 500);
+        await sendJson(asked.response, { ok: false, error: 'viewer-failed', ...placeOf(await desks.own(asked.session)), why: error.message }, 500);
       }
     };
   }
@@ -137,12 +138,15 @@ export function keptAddresses({ state, desks, computersOf }) {
   }
 
   /**
-   * The files pinned beside a session: its desk's, and its own. The page may know one by its path from the home folder.
+   * The files pinned beside a session: its desk's, and its own; of what cannot be read, why. The page may know a file by its path from
+   * the home folder.
    * @param {string} session
-   * @param {import('../desks.js').DeskShown} desk
+   * @param {DeskTold} desk
    */
-  async function pinsWith(session, { path, pins }) {
-    return { desk: path, home: homedir(), folder: pins, session: await state.pins.list(session) };
+  async function pinsWith(session, desk) {
+    const ofDesk = 'why' in desk ? { why: desk.why } : { folder: desk.pins };
+    const own = await state.pins.list(session).then((pins) => ({ session: pins }), inTrouble((why) => ({ why })));
+    return { ...placeOf(desk), home: homedir(), ...ofDesk, ...own };
   }
 
   /**
@@ -162,7 +166,7 @@ export function keptAddresses({ state, desks, computersOf }) {
       change = { ...asked, pin: pinAsFound({ ...asked.pin, path: found.path }, found.kind) };
     }
     if (scope === 'session') await state.pins.change(session, change);
-    const desk = await (scope === 'session' ? desks.at(session) : desks.changePins(session, change, text(fields.desk)));
+    const desk = await (scope === 'session' ? desks.own(session) : desks.changePins(session, change, text(fields.desk)));
     return desk === undefined ? refuse(response, 404, noDeskFolder) : sendJson(response, await pinsWith(session, desk));
   }
 
@@ -178,8 +182,8 @@ export function keptAddresses({ state, desks, computersOf }) {
 
   /** The session's desk — null for none yet — and the desks it can take up. @param {string} session */
   async function deskOf(session) {
-    const { current, offered } = await desks.state(session);
-    return { current: current ?? null, offered };
+    const { current, offered, was } = await desks.state(session);
+    return { current: current ?? null, was, offered };
   }
 
   /**
@@ -208,13 +212,23 @@ export function keptAddresses({ state, desks, computersOf }) {
 }
 
 /**
- * The notes on a desk as a page takes them. One that was loaded before they told which desk they are on does not ask for that,
- * and is told the notes alone.
+ * The notes on a desk as a page takes them, or why they cannot be read.
  * @param {URL} url
- * @param {import('../desks.js').DeskShown} desk
+ * @param {DeskTold} desk
  */
-function notesFor(url, { path, notes }) {
-  return url.searchParams.get('with') === 'desk' ? { desk: path, notes } : notes;
+function notesFor(url, desk) {
+  if ('why' in desk) return { ...placeOf(desk), why: desk.why };
+  return tellsDesk(url) ? { ...placeOf(desk), notes: desk.notes } : desk.notes;
+}
+
+/** Which desk it is, and by what other names a page may know it. @param {DeskTold} desk */
+function placeOf({ path, was }) {
+  return { desk: path, was };
+}
+
+/** Whether a page is told which desk the notes are on: one loaded before they told that is told them alone. @param {URL} url */
+function tellsDesk(url) {
+  return url.searchParams.get('with') === 'desk';
 }
 
 /** @param {unknown} count — herdr's, of the changes of an agent's state @returns {count is number} */
