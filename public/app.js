@@ -556,12 +556,20 @@ state.watch(['layout', 'sessions', 'shown'], (now, before) => {
   }
   address.go(`#/${goTo}`);
 });
+
+/**
+ * The prompts that wait go: those of the sessions not shown too, and those that a page closed out of the viewer's reach left
+ * in the browser.
+ */
+function sendWaiting() {
+  boxes.sendWaiting();
+}
+// the viewer answers, or answers again
 state.watch(['isInReach'], ({ isInReach }) => {
-  // prompts waiting for the viewer go once it answers: those left by a page closed out of its reach as this one opens
-  if (isInReach) boxes.sendWaiting();
+  if (isInReach) sendWaiting();
 });
-// an agent that asked something may have been answered: what waits for it goes
-state.watch(['layout'], () => boxes.sendWaiting());
+// an agent that asked something may have been answered
+state.watch(['layout'], sendWaiting);
 
 /**
  * The documents of the side panel changed, or it was opened or put away: those put away are in the dock, and how busy the
