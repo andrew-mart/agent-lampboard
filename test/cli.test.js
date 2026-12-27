@@ -132,7 +132,7 @@ test('parseCommand_Should_ReadEditorCommand', () => {
     [
       { program: 'rider64.exe', args: ['{project}', '--line', '{line}', '{path}'] },
       undefined,
-      { ok: false, error: 'Invalid --editor-command value "rider64.exe --line {line}": expected the command of an editor with {path} for the file — and {line}, {project} if it takes them — such as "code --goto {path}:{line}".' },
+      { ok: false, error: 'Invalid --editor-command value "rider64.exe --line {line}": expected the name or the whole path of an editor with {path} for the file — and {line}, {project} if it takes them — such as "code --goto {path}:{line}".' },
     ],
   );
 });
@@ -140,15 +140,29 @@ test('parseCommand_Should_ReadEditorCommand', () => {
 // VS Code in the browser runs when the viewer is given the VS Code CLI to start it with — a path with spaces as it is;
 // a path of nothing is none
 test('parseCommand_Should_ReadVsCodeCli', () => {
-  const given = parseCommand(['--vscode', 'C:/Program Files/Microsoft VS Code/bin/code-tunnel.exe']);
+  const given = parseCommand(['--vscode', '/Program Files/Microsoft VS Code/bin/code-tunnel.exe']);
   const blank = parseCommand(['--vscode', '  ']);
   const server = parseCommand(['--csharp-server', ' roslyn-language-server ']);
   const noServer = parseCommand(['--csharp-server', '']);
 
   assert.deepEqual(
     [given.ok && given.command.vscode, server.ok && server.command.csharpServer, noServer.ok, blank],
-    ['C:/Program Files/Microsoft VS Code/bin/code-tunnel.exe', 'roslyn-language-server', false, { ok: false, error: 'Invalid --vscode value "  ": expected the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere.' }],
+    ['/Program Files/Microsoft VS Code/bin/code-tunnel.exe', 'roslyn-language-server', false, { ok: false, error: 'Invalid --vscode value "  ": expected the name or the whole path of the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere.' }],
   );
+});
+
+// The viewer starts these from the folder it works in, which is the home folder in the background: another path would lead to
+// another program there, or to none
+test('A program that the viewer starts itself is given by its name or by its whole path', () => {
+  const programs = ['code', '/opt/Some Editor/code', './code', 'bin/code', '../code', '~/bin/code'];
+  /** @param {readonly string[]} argv */
+  const isTaken = (argv) => parseCommand(argv).ok;
+
+  const taken = programs.map((program) => [isTaken(['--vscode', program]), isTaken(['--csharp-server', program]), isTaken(['--editor-command', `"${program}" {path}`])]);
+
+  const [yes, no] = [[true, true, true], [false, false, false]];
+  assert.deepEqual(taken, [yes, yes, no, no, no, no]);
+  assert.deepEqual(parseCommand(['--vscode', 'bin/code']), { ok: false, error: 'Invalid --vscode value "bin/code": expected the name or the whole path of the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere.' });
 });
 
 // A tab opened from the page starts Claude Code with "claude", or with the command the viewer is given — a wrapper of
@@ -261,7 +275,7 @@ test('The viewer in the background is given every option that the command was', 
     ...['--palette', 'moss', '--no-herdr', '--start-menu', '--public-url', 'https://garden.example.com', '--public-url=https://shed.example.com:8443/'],
     ...['--claude-command', 'my-claude', '--claude-gpt-command', 'my-claude-gpt', '--codex-command', 'codex --yolo', '--agy-command=agy --model "Gemini 4"'],
     ...['--restart-env', 'GARDEN=beans', '--restart-env=SHED=', '--chatgpt-usage-file', '~/quota.json', '--vscode=-code', '--csharp-server', 'roslyn-language-server'],
-    ...['--editor-command', '"C:/Some Editor/editor.exe" {path} {line}', '--browse', '/srv/garden', '--browse', '~/a shed', '--computers', '~/computers.json'],
+    ...['--editor-command', '"/opt/Some Editor/editor" {path} {line}', '--browse', '/srv/garden', '--browse', '~/a shed', '--computers', '~/computers.json'],
   ];
 
   for (const given of [['--background', '--port', '7801'], ['-bp', '7801'], ['--restart', '-p7801', '--no-open']]) {

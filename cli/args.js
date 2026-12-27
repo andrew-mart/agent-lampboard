@@ -1,6 +1,6 @@
 // @ts-check
 // Arguments of the agent-lampboard command.
-import { isAbsolute } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
 import { parseArgs } from 'node:util';
 import { paletteNamed, palettes } from '../public/model/palettes.js';
 import { parseEditorCommand } from '../server/editor.js';
@@ -72,9 +72,9 @@ const expected = {
   'codex-command': 'the command that starts Codex in a terminal, such as codex',
   'agy-command': 'the command that starts Antigravity CLI in a terminal, such as agy',
   'restart-env': 'NAME=VALUE, the value with no space, quote or $ in it',
-  'editor-command': 'the command of an editor with {path} for the file — and {line}, {project} if it takes them — such as "code --goto {path}:{line}"',
-  vscode: 'the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere',
-  'csharp-server': "the C# language server's program — roslyn-language-server",
+  'editor-command': 'the name or the whole path of an editor with {path} for the file — and {line}, {project} if it takes them — such as "code --goto {path}:{line}"',
+  vscode: 'the name or the whole path of the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere',
+  'csharp-server': "the name or the whole path of the C# language server's program — roslyn-language-server",
   browse: 'the whole path of a folder, such as /srv/projects or ~/projects',
   computers: 'the whole path of a settings file, such as ~/computers.json',
 };
@@ -124,9 +124,9 @@ function commandOf(values) {
     codexCommand: oneLine(values['codex-command']) ?? refuse('codex-command', values['codex-command']),
     agyCommand: oneLine(values['agy-command']) ?? refuse('agy-command', values['agy-command']),
     restartEnv: values['restart-env'].map((variable) => shellVariableOf(variable) ?? refuse('restart-env', variable)),
-    editor: ifGiven(values['editor-command'], (command) => parseEditorCommand(command.trim()) ?? refuse('editor-command', command)),
-    vscode: ifGiven(values.vscode, (program) => notBlank(program) ?? refuse('vscode', program)),
-    csharpServer: ifGiven(values['csharp-server'], (program) => notBlank(program) ?? refuse('csharp-server', program)),
+    editor: ifGiven(values['editor-command'], (command) => editorIn(command) ?? refuse('editor-command', command)),
+    vscode: ifGiven(values.vscode, (program) => programIn(program) ?? refuse('vscode', program)),
+    csharpServer: ifGiven(values['csharp-server'], (program) => programIn(program) ?? refuse('csharp-server', program)),
     browse: values.browse.map((folder) => wholePathIn(folder) ?? refuse('browse', folder.trim())),
     computers: ifGiven(values.computers, (file) => wholePathIn(file) ?? refuse('computers', file.trim())),
   };
@@ -189,6 +189,22 @@ function oneLine(text) {
 function wholePathIn(text) {
   const path = text.trim();
   return isAbsolute(path) || /^~[\\/]/.test(path) ? path : undefined;
+}
+
+/**
+ * A program that the viewer starts itself: its name, to be found among the programs there are, or its whole path, for the
+ * same reason.
+ * @param {string} text
+ */
+function programIn(text) {
+  const program = notBlank(text);
+  return program !== undefined && (isAbsolute(program) || basename(program) === program) ? program : undefined;
+}
+
+/** @param {string} text */
+function editorIn(text) {
+  const editor = parseEditorCommand(text.trim());
+  return editor !== undefined && programIn(editor.program) !== undefined ? editor : undefined;
 }
 
 /**
