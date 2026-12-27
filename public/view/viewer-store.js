@@ -43,7 +43,7 @@ export const unsavedEvent = 'viewer:unsaved';
  * @property {boolean} [isInCommon] - whether the sessions that have a list of one name have the same one: what each has by
  *   a name is its own unless told
  * @property {(change: Change) => boolean} [goesAlong] - whether such a change is of the session itself, and so of whichever list
- *   it has by the time the viewer hears of it. Any other stays with the list that it was made in
+ *   it has by the time the viewer hears of it: none is of a list in common. Any other stays with the list that it was made in
  * @property {(answer: unknown) => Value} parse — what the viewer answered, read; undefined, nothing answered yet: as when
  *   nothing is kept
  * @property {(value: Value, change: Change) => Value} [apply] - a change made on what shows, and nothing changed where it is
@@ -93,8 +93,6 @@ export const unsavedEvent = 'viewer:unsaved';
 const allHolders = new Map();
 /** The lists, by the address and whose each is, and its name. @type {Map<string, WeakRef<object>>} */
 const allLists = new Map();
-/** The lists in which something waits to be told: they are held until it is. @type {Set<object>} */
-const waitingLists = new Set();
 /** What was let go of last, the latest at the end: held for whoever comes back to it, the viewer out of reach too. */
 /** @type {Set<object>} */
 const leftLast = new Set();
@@ -298,8 +296,7 @@ function createHolder(key, kept) {
       const turn = takeTurn();
       const answer = await askViewer(address, { session }, { withinMs: answerMs });
       learn({ turn, answer });
-      // in vain, and nothing was asked or told since
-      if (!isKept(answer) && turn === askedTurn) retry.later();
+      if (!isKept(answer)) retry.later();
     },
     async tell({ change, id }, name) {
       const turn = takeTurn();
@@ -376,11 +373,11 @@ function waitingOf(change, holder) {
  */
 function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse, apply, join, refusals = {}, isSaidThere, elsewhere }) {
   const untold = parse(undefined);
-  /** What the viewer told last. */
+  /** What the viewer told last, with what was changed here and made since. */
   let told = untold;
   /** The turn of that: an answer to an earlier one comes too late. */
   let toldTurn = 0;
-  /** What was changed here and made since, each with the last turn by then: an answer to that, or to an earlier one, may be without it. */
+  /** What was made lately, each with the last turn by then: an answer to that, or to an earlier one, may be without it. */
   /** @type {readonly { change: Change, turn: number }[]} */
   let made = [];
   /** What was changed here since, in its order: the first is on its way, or waits to be told again. */
@@ -390,7 +387,7 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
   /** The sessions that have it. @type {Set<Holder<Value, Change>>} */
   const holders = new Set();
   const isFollowed = () => [...holders].some((holder) => holder.isFollowed());
-  /** With these made on it: one that the page cannot make by itself shows once the viewer has made it. */
+  /** With these changes made: one that the page cannot make by itself shows once the viewer has made it. */
   /** @param {Value} list @param {readonly { change: Change }[]} changes */
   const withMade = (list, changes) => (apply === undefined ? list : changes.reduce((now, { change }) => apply(now, change), list));
   const show = () => {
@@ -426,14 +423,11 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
   };
   /** The browser asks its user before it closes the page. @param {Event} event */
   const askBeforeClosing = (event) => event.preventDefault();
-  /** As long as something waits, the list is held, though no session has it any more, and hears when to tell it. */
+  /** As long as something waits, the window tells when to tell it, and holds the list, though no session has it any more. */
   const holdOn = () => {
     const isWaiting = waiting.length > 0;
     hearWindow(isWaiting, { focus: look, [viewerBackEvent]: look, beforeunload: askBeforeClosing });
-    if (isWaiting) return void waitingLists.add(list);
-    waitingLists.delete(list);
-    retry.stop();
-    unsaved.toldAll();
+    if (!isWaiting) unsaved.toldAll();
   };
 
   /** The viewer's answer to a change. @param {Waiting<Value, Change>} one */
@@ -475,6 +469,7 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
     waiting = before === undefined ? waiting.slice(1) : [before, ...waiting.slice(1)];
     // made, it is in this list, though the answer comes too late, or has another one
     if (error === undefined) told = withMade(told, [first]);
+    // in the answer it is as the viewer made it, and is not made once more in that
     const isTaken = first.holder.hear(answered) === list;
     if (error === undefined) made = [...made, { change: first.change, turn: turns }];
     else show();
@@ -533,11 +528,10 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
     },
     remove(holder) {
       holders.delete(holder);
-      const along = waiting.filter((one) => name === undefined || (one.holder === holder && goesAlong?.(one.change) === true));
+      const along = waiting.filter(({ change }) => name === undefined || goesAlong?.(change) === true);
       if (along.length > 0) {
         waiting = waiting.filter((one) => !along.includes(one));
         tellAsking(false);
-        show();
         holdOn();
       }
       return along;

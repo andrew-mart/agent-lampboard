@@ -30,6 +30,15 @@ test('Another desk taken up brings its notes and files in place of the others', 
   assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] });
 });
 
+test('Another desk taken up elsewhere is there whole as soon as a file is unpinned, its notes too', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+
+  await page.press('Unpin CHANGELOG.md');
+
+  assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] });
+});
+
 test('A desk read before another was taken up, told late, does not come back', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   const reads = page.viewer.asked('GET /api/desk').length;
@@ -296,6 +305,20 @@ for (const { where, opens, note } of [
     assert.deepEqual([...desk(page).notes, ...page.texts('.note .cm-content')], ['Tell Ann. And Ben.']);
   });
 }
+
+// Told later, it would be made at a desk that the session has left, and its reader be told so
+test('What was changed at a desk is told before another one is taken up', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.hold('POST /api/notes');
+  await page.press('Write a note');
+  await page.press('Release');
+  await page.press(atIdeas);
+  const meanwhile = page.viewer.asked('POST /api/desk').length;
+
+  await page.viewer.release('POST /api/notes');
+
+  assert.deepEqual([meanwhile, desk(page).name], [0, 'Ideas']);
+});
 
 const cannotWrite = 'Not saved yet: the viewer cannot write it, its log says why';
 

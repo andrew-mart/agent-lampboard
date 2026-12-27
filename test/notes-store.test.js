@@ -62,6 +62,8 @@ test('only a confirmed note change calls for a desk refresh', async (t) => {
   store.add('Plan', 'inline', '');
   assert.equal(writes, 0);
   await nextChange();
+  store.add('Ideas and more', 'inline', '');
+  await viewer.next('POST /api/notes').answer({ ok: false, error: 'Too long' }, 413);
   store.add('Ideas', 'inline', '');
   await viewer.next('POST /api/notes').fail();
   assert.equal(writes, 1);
@@ -347,6 +349,22 @@ test('A note is put on another desk from the one it is on, though its session ha
   await nextMade();
 
   assert.equal(viewer.next('POST /api/notes/move').body.desk, release);
+});
+
+test('A note of a desk that was left is put on another one only once what was written in it is saved there', async (t) => {
+  const { release, ideas } = desksOf(t);
+  const { store, viewer, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')]);
+  store.setShown('1', 'panel');
+  typedOn(store, '1', '# Plan', '# Plan\n- more');
+  isAtAnotherDesk(ideas, []);
+  await nextMade();
+
+  void store.toDesk('1', '/home/ann/.desks/Old.json');
+  await new Promise((done) => setImmediate(done));
+  const meanwhile = viewer.waiting();
+  const { desk } = await nextMade();
+
+  assert.deepEqual([meanwhile, desk, viewer.waiting()], [['POST /api/notes'], release, ['POST /api/notes/move']]);
 });
 
 // Its steps are those of the desk shown: undone at another one, a note removed would come back there
