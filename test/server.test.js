@@ -1696,7 +1696,8 @@ test('Notes and pins are told with their desk, and what was changed at one is ch
 
   const there = join(work, '.desks', 'x.json');
   assert.deepEqual([onNext, moved.current.path], [{ desk: next, notes: [note] }, there]);
-  assert.deepEqual(ofFirst, [{ desk: there, notes: [second] }, [second], [second], { desk: there, home, folder: [], session: [] }]);
+  // a page may know the desk by where it was
+  assert.deepEqual(ofFirst, [{ desk: there, was: [first], notes: [second] }, [second], [second], { desk: there, was: [first], home, folder: [], session: [] }]);
 });
 
 test('What goes on a desk is refused for a session that no folder is known of', async (t) => {
@@ -1880,8 +1881,8 @@ test('A desk whose file is broken is told to be there, and why nothing on it can
   assert.deepEqual(log.mock.calls.map(({ arguments: [told] }) => told instanceof Error && told.message), [why]);
 });
 
-test('A change of a desk that was left and cannot be read is told at which desk the session is by now', async (t) => {
-  const { port } = await withServer(t);
+test('A change of a desk that was left and cannot be read is told at which desk the session is by now, and where that was before', async (t) => {
+  const { port, work } = await withServer(t);
   t.mock.method(console, 'error', () => undefined);
   /** @param {string} address @param {Record<string, unknown>} told */
   const tell = async (address, told) => {
@@ -1892,11 +1893,12 @@ test('A change of a desk that was left and cannot be read is told at which desk 
   await tell('/api/notes', { change });
   const { current: left } = JSON.parse(String((await rawGet(port, `/api/desk?session=${sessionId}`, {})).body));
   const { current: taken } = await tell('/api/desk', { action: 'create', name: 'Next task' });
+  const { current: moved } = await tell('/api/desk', { action: 'move', folder: join(work, 'y') });
   await writeFile(left.path, '<<<<<<< HEAD');
 
-  const { status, error, desk } = await tell('/api/notes', { desk: left.path, change });
+  const { status, error, desk, was } = await tell('/api/notes', { desk: left.path, change });
 
-  assert.deepEqual([status, error, desk], [500, 'viewer-failed', taken.path]);
+  assert.deepEqual([status, error, desk, was], [500, 'viewer-failed', moved.path, [taken.path]]);
 });
 
 /** The pin of a file that is there. */

@@ -390,6 +390,44 @@ test('A desk moved stays that of the session that moves it and of those it is ch
   }
 });
 
+// A page may know it by one of them still, and is to go on with it as the same desk
+test('A desk is told with the files where it was before it was moved, though it cannot be read, but not with one where another desk is by now', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const { desks, folder } = desksOf({ task: { startedIn: 'acme' } });
+  const [first, second, third] = ['acme', 'shop', 'blog'].map((name) => deskPathIn(folder(name), 'release'));
+  assert.ok(first && second && third);
+  for (const name of ['shop', 'blog']) mkdirSync(folder(name));
+  /** Where the desk is, and where it is told to have been: with what is on it, and among those offered. */
+  const places = async () => {
+    const [{ path, was }, state] = [await desks.own('task'), await desks.state('task')];
+    assert.deepEqual([state.current?.path, state.was], [path, was]);
+    return [path, was];
+  };
+
+  await desks.create('task', 'release');
+  const made = await places();
+  await desks.move('task', folder('shop'));
+  const changed = await desks.changeNotes('task', { action: 'add', note: note('n1', 'Ask Ben') }, first);
+  await desks.move('task', folder('blog'));
+  writeFileSync(third, '<<<<<<< HEAD');
+  const broken = await places();
+  await createDeskFiles().make(first, 'release');
+  const taken = await places();
+
+  assert.deepEqual([made, [changed?.path, changed?.was]], [[first, undefined], [second, [first]]]);
+  assert.deepEqual([broken, taken], [[third, [first, second]], [third, [second]]]);
+});
+
+test('A desk moved back to where it was is not told to have been there, but where it was meanwhile', async () => {
+  const { desks, folder } = desksOf({ task: { startedIn: 'acme' }, other: { startedIn: 'shop' } });
+  await desks.create('task', 'release');
+
+  await desks.move('task', folder('shop'));
+  await desks.move('task', folder('acme'));
+
+  assert.deepEqual((await desks.at('task')).was, [deskPathIn(folder('shop'), 'release')]);
+});
+
 test('A desk is moved though one beside it is broken', async () => {
   const { desks, folder } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' } });
   await desks.create('task', 'release');

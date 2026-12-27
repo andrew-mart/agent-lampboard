@@ -143,8 +143,11 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
         for (const note of inPanel(sessionId)) note.save();
         await Promise.all([notes.flush(), pins.flush()]);
         const outcome = await desk.change(what);
-        // whatever came of it: one the viewer did not answer may have been made all the same
-        notes.reload(desk.now().current?.path);
+        const { current, was } = desk.now();
+        // another desk is taken up with what is written from now on, before its notes have come
+        if (outcome.ok && what.action !== 'move') notes.reload(current?.path, was);
+        // one the viewer did not answer may have been taken up all the same
+        else notes.reload();
         pins.reload();
         return outcome.ok ? undefined : deskRefusalOf(outcome.error);
       },

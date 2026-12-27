@@ -3,7 +3,7 @@
 // device, sees the same ones. A change belongs to the desk that showed as it was made, though its session is at another one
 // by the time the viewer hears of it. The history of their changes is read from the viewer too; a step of it undone is a
 // change as any other.
-import { deskIn, onDeskLeft } from '../model/desks.js';
+import { deskIn, deskWas, onDeskLeft } from '../model/desks.js';
 import { isRecord } from '../model/narrow.js';
 import { newId } from '../model/new-id.js';
 import { changeNotes, joinNoteChanges, markOf, parseNotes, withName } from '../model/notes.js';
@@ -43,6 +43,7 @@ const notesKept = {
   address: '/api/notes?with=desk',
   isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.notes),
   nameIn: deskIn,
+  namesBefore: deskWas,
   isInCommon: true,
   parse: (/** @type {unknown} */ answer, /** @type {readonly Note[]} */ before = []) => (isRecord(answer) && Array.isArray(answer.notes) ? parseNotes(answer.notes) : before),
   apply: changeNotes,

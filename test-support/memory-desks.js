@@ -138,27 +138,34 @@ export function createMemoryDesks(known, { placeOf, disk }) {
     const { path, name, folder } = desk;
     return desk.isBroken ? { path, name, folder, trouble: troubleOf(desk) } : { path, name, folder };
   };
+  /** Where a desk was before it was moved, but for a file in which another desk is by now. @param {Desk | undefined} desk */
+  const placesBefore = (desk) => {
+    const was = [...moved.keys()].filter((path) => moved.get(path) === desk && inFile(path) === undefined);
+    return was.length === 0 ? {} : { was };
+  };
   /** @param {string} session */
   const state = (session) => {
     const place = placeOf(session);
     if (place === undefined) return { current: null, offered: [] };
     const current = deskAt(place);
     const offered = new Set([...(current === undefined ? [] : [current]), ...upward(place.folder).flatMap(inFolder), ...recent]);
-    return { current: current === undefined ? null : told(current), offered: [...offered].map(told) };
+    return { current: current === undefined ? null : told(current), ...placesBefore(current), offered: [...offered].map(told) };
   };
+  /** @param {Desk | undefined} desk */
+  const placeOfDesk = (desk) => ({ desk: desk?.path, ...placesBefore(desk) });
   /** The notes on the desk of a session, or why they cannot be read: what was done at another one is done. */
   /** @param {string} session @param {Asked['query']} query */
   const notesOf = (session, query) => {
     const desk = at(session);
-    if (desk?.isBroken) return { desk: desk.path, why: troubleOf(desk) };
+    if (desk?.isBroken) return { ...placeOfDesk(desk), why: troubleOf(desk) };
     // a page loaded before they told their desk is told them alone
-    return query.with === 'desk' ? { desk: desk?.path, notes: desk?.notes ?? [] } : (desk?.notes ?? []);
+    return query.with === 'desk' ? { ...placeOfDesk(desk), notes: desk?.notes ?? [] } : (desk?.notes ?? []);
   };
   /** @param {string} session */
   const pinsOf = (session) => {
     const desk = at(session);
     const ofDesk = desk?.isBroken ? { why: troubleOf(desk) } : { folder: desk?.pins ?? [] };
-    return { desk: desk?.path, home, ...ofDesk, session: ownPins.get(session) ?? [] };
+    return { ...placeOfDesk(desk), home, ...ofDesk, session: ownPins.get(session) ?? [] };
   };
   /**
    * A reply about desks, which is another one in trouble with the file of one.
@@ -176,7 +183,7 @@ export function createMemoryDesks(known, { placeOf, disk }) {
     });
   /** A reply with what is on the desk of a session. Where nothing could be done, the page is told which one it is at all the same. */
   /** @param {(session: string, asked: Asked) => unknown} reply */
-  const onDesk = (reply) => ofDesk(reply, (session, { message }) => refusalWith({ error: 'viewer-failed', desk: at(session)?.path, why: message }, 500));
+  const onDesk = (reply) => ofDesk(reply, (session, { message }) => refusalWith({ error: 'viewer-failed', ...placeOfDesk(at(session)), why: message }, 500));
   /** Puts a desk in another folder: why not, if it does not. @param {string} session @param {unknown} named @param {string} folder */
   const move = (session, named, folder) => {
     const to = wholePath(folder);

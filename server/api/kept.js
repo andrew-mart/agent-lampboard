@@ -113,8 +113,7 @@ export function keptAddresses({ state, desks, computersOf }) {
         await answer(asked);
       } catch (error) {
         if (!isTrouble(error)) throw error;
-        const { current } = await desks.state(asked.session);
-        await sendJson(asked.response, { ok: false, error: 'viewer-failed', desk: current?.path, why: error.message }, 500);
+        await sendJson(asked.response, { ok: false, error: 'viewer-failed', ...placeOf(await desks.own(asked.session)), why: error.message }, 500);
       }
     };
   }
@@ -147,7 +146,7 @@ export function keptAddresses({ state, desks, computersOf }) {
   async function pinsWith(session, desk) {
     const ofDesk = 'why' in desk ? { why: desk.why } : { folder: desk.pins };
     const own = await state.pins.list(session).then((pins) => ({ session: pins }), inTrouble((why) => ({ why })));
-    return { desk: desk.path, home: homedir(), ...ofDesk, ...own };
+    return { ...placeOf(desk), home: homedir(), ...ofDesk, ...own };
   }
 
   /**
@@ -183,8 +182,8 @@ export function keptAddresses({ state, desks, computersOf }) {
 
   /** The session's desk — null for none yet — and the desks it can take up. @param {string} session */
   async function deskOf(session) {
-    const { current, offered } = await desks.state(session);
-    return { current: current ?? null, offered };
+    const { current, offered, was } = await desks.state(session);
+    return { current: current ?? null, was, offered };
   }
 
   /**
@@ -218,8 +217,13 @@ export function keptAddresses({ state, desks, computersOf }) {
  * @param {DeskTold} desk
  */
 function notesFor(url, desk) {
-  if ('why' in desk) return { desk: desk.path, why: desk.why };
-  return tellsDesk(url) ? { desk: desk.path, notes: desk.notes } : desk.notes;
+  if ('why' in desk) return { ...placeOf(desk), why: desk.why };
+  return tellsDesk(url) ? { ...placeOf(desk), notes: desk.notes } : desk.notes;
+}
+
+/** Which desk it is, and by what other names a page may know it. @param {DeskTold} desk */
+function placeOf({ path, was }) {
+  return { desk: path, was };
 }
 
 /** Whether a page is told which desk the notes are on: one loaded before they told that is told them alone. @param {URL} url */

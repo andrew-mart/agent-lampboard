@@ -2,7 +2,7 @@
 // The files pinned beside a session, kept by the viewer: its desk's — every session at the desk shows them (server/desks.js)
 // — and its own (~/.agent-lampboard/pins.json). A change of its desk's belongs to the desk that showed as it was made, as one
 // of the notes does (notes-store.js).
-import { deskIn, onDeskLeft } from '../model/desks.js';
+import { deskIn, deskWas, onDeskLeft } from '../model/desks.js';
 import { isRecord } from '../model/narrow.js';
 import { changePins, parseSessionPins, pinMoves, scopesOf } from '../model/pins.js';
 import { createViewerStore } from './viewer-store.js';
@@ -34,6 +34,7 @@ const pinsKept = {
   address: '/api/pins',
   isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.folder) && Array.isArray(answer.session),
   nameIn: deskIn,
+  namesBefore: deskWas,
   goesAlong: (/** @type {PinChangeMade} */ { scope }) => scope === 'session',
   parse: parseSessionPins,
   /** @param {SessionPins} now @param {PinChangeMade} made @returns {SessionPins} */
