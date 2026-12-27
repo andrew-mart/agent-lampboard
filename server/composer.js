@@ -44,7 +44,8 @@ import { toTerminalInput } from './herdr.js';
  *   opened a picker of the agent's, it was no prompt
  * @property {(prompt: string, how: { wasLeft: boolean }) => Promise<import('./prompt-box.js').Sent>} sendNow — into the turn under
  *   way; an empty one: what waits in the agent's queue goes there
- * @property {(text: string) => Promise<void>} takeOut — out of the box, where it holds this and nothing else
+ * @property {(prompt: string) => Promise<boolean>} takeOut — a prompt that was left in the box; false: it is there still, or a part of
+ *   it, and another would go together with it
  * @property {(asked: QueueAsked) => Promise<TakeBackOutcome>} takeBackQueue
  * @property {() => Promise<ClearInputOutcome>} clearInput
  * @property {(question: string) => Promise<BtwReply>} btw — question: on one line
@@ -149,7 +150,7 @@ export function createComposer({ herdr, panes, agents }) {
   function sendPrompt(sessionId, prompt, send) {
     return drive(sessionId, async (session) => {
       const left = leftPrompts.get(sessionId);
-      if (left !== undefined && left !== prompt) await session.takeOut(left);
+      if (left !== undefined && left !== prompt && !(await session.takeOut(left))) return { ok: false, error: 'box-not-empty' };
       const sent = await send(session, { wasLeft: left === prompt });
       if (!sent.ok) {
         if (sent.isTyped === true && prompt !== '') leftPrompts.set(sessionId, prompt);

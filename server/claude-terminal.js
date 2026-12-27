@@ -1,13 +1,13 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
-import { settleOn } from './agent-terminal.js';
+import { endsDrawn, hasDrawn, settleOn, settleWhileChanging } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
-import { holdsQueued, inputBox, plainScreen, shownInBox, textInBox } from './claude-screen.js';
-import { asTyped } from './claude-typing.js';
+import { holdsQueued, inputBox, isBoxCutAbove, plainScreen, shownInBox, textInBox } from './claude-screen.js';
+import { asTyped, backspacesFor } from './claude-typing.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { byLetters, clearDraft, emptyBox, isEmpty, isInBox, lastOnesOf, sendTyped, takeOut, typeIntoBox } from './prompt-box.js';
+import { byLetters, clearDraft, emptyBox, erase, erasedLooks, isEmpty, isEndOf, isInBox, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
 import { driveStop } from './stop.js';
 
@@ -66,7 +66,7 @@ export function claudeSession(pane, { status, statusSince }) {
     },
     send: (prompt, how) => (prompt === '/model' ? openPicker(terminal) : sendPrompt(terminal, prompt, how)),
     sendNow: (prompt, how) => sendNow(terminal, prompt, how),
-    takeOut: (text) => takeOut(terminal, text),
+    takeOut: (prompt) => takeOut(terminal, prompt),
     takeBackQueue: (asked) => takeBackQueue(terminal, asked),
     clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, { draftOf, eraseAround: byLetters(terminal) }),
     btw: (question) => driveBtw(terminal, question),
@@ -125,6 +125,24 @@ async function typePrompt(terminal, prompt, how) {
   // behind the ! of a shell command, alone in the box even, the prompt would run
   if (shownInBox(free.screen)?.startsWith('!') === true) return { ok: false, error: 'box-not-empty' };
   return typeIntoBox(terminal, prompt);
+}
+
+/**
+ * Takes a prompt of the page's out of the box, where it was left. Somebody's words may stand before it, out of view even: they stay.
+ * @param {ClaudeTerminal} terminal
+ * @param {string} prompt
+ * @returns {Promise<boolean>} — whether it is out; false: it stands there still, or a part of it
+ */
+async function takeOut(terminal, prompt) {
+  const screen = (await terminal.read()) ?? '';
+  const shown = shownInBox(screen) ?? '';
+  const isThere = shown !== '' && (isBoxCutAbove(screen) ? isEndOf(shown, prompt) : endsDrawn(shown, prompt));
+  if (!isThere) return true;
+  const count = backspacesFor(prompt);
+  await erase(terminal, count);
+  await settleWhileChanging(terminal, (now) => inputBox(now) === '', shownInBox, erasedLooks(count));
+  const after = (await terminal.read()) ?? '';
+  return inputBox(after) === '' || !hasDrawn(prompt, shownInBox(after) ?? '');
 }
 
 /**

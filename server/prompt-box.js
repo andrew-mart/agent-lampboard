@@ -37,7 +37,7 @@ const eraseTries = 3;
  * keys that came together, which takes it seconds in a long text.
  * @param {number} count — of the keys
  */
-const erasedLooks = (count) => ({ still: settleLooks + Math.ceil(count / 400), most: typedLooks.most });
+export const erasedLooks = (count) => ({ still: settleLooks + Math.ceil(count / 400), most: typedLooks.most });
 /** How many times a draft taller than its box is erased at most, a part of it in view each time. */
 const clearPasses = 6;
 /** The looks such a draft may stand still, before the lines that came into view are erased as well. */
@@ -173,10 +173,11 @@ export function isSameWords(one, other) {
  * edge of the box.
  * @param {AgentTerminal} terminal
  * @param {string} text
+ * @returns {Promise<boolean>} — false: it holds the text still, or a part of it
  */
 export async function takeOut(terminal, text) {
   const shown = terminal.box.textIn((await terminal.read()) ?? '') ?? '';
-  if (shown !== '' && isSameDrawn(text, shown)) await emptyBox(terminal, shown);
+  return shown === '' || !isSameDrawn(text, shown) || emptyBox(terminal, shown);
 }
 
 /**

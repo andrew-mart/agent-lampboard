@@ -744,6 +744,34 @@ for (const [agent, what, left] of leftInTheBox) {
   });
 }
 
+// Of a tall one the end alone shows, and what someone wrote before it, out of view even, is theirs
+for (const [place, screen] of screensOfClaude) {
+  for (const [what, draft] of [['', ''], [', behind a draft,', 'Mind the frost. ']]) {
+    test(`Claude Code: a prompt taller than ${place}${what} changed since something was asked over it goes in its place`, async () => {
+      const terminal = simulatedClaude({ ...screen, box: draft, trouble: { at: 1, what: 'asked' } });
+      const composer = claudeIs('busy')(terminal);
+
+      const first = await composer.send(session, `${tall}\n\tand the path C:\\beds\\`);
+      await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+      const second = await composer.send(session, 'Water the pots');
+
+      assert.deepEqual({ first, second, queued: terminal.queued(), left: terminal.box() }, { first: refused, second: queued, queued: [`${draft}Water the pots`], left: '' });
+    });
+  }
+}
+
+// Both would go as one
+test('Claude Code: a changed prompt is not typed behind the one that does not leave the box', async () => {
+  const terminal = simulatedClaude({ trouble: { at: 1, what: 'asked' } });
+  const composer = claudeIs('busy')({ ...terminal, run: async (args) => (args.includes('backspace') ? { ok: true, json: undefined, text: '' } : terminal.run(args)) });
+  await composer.send(session, tall);
+  await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+
+  const second = await composer.send(session, 'Water the pots');
+
+  assert.deepEqual({ second, queued: terminal.queued(), left: terminal.box() }, { second: { ok: false, error: 'box-not-empty' }, queued: [], left: tall });
+});
+
 // A paste shows by a mark alone, and words by what they are but for the breaks a narrow box puts in: neither is the page's own for that
 test('What someone else left in the box is not taken for a prompt of the page', async () => {
   const pasted = simulatedCodex({ box: '[Pasted Content 3456 chars]' });

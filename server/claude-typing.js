@@ -25,11 +25,24 @@ const insert = '\u001b[2~';
  * @param {string} text
  */
 export function asTyped(text) {
-  const words = text.replaceAll('\t', '    ').replace(/\\$/, '\\ ');
+  const words = wordsOf(text);
   if (words.length <= typedAtMost && !hasLoneCharacter(words)) return words;
   const [first = ''] = words;
   const runs = words.slice(first.length).match(run) ?? [];
   return asPaste(first) + runs.join(insert);
+}
+
+/**
+ * How many Backspaces take a text out of the box again: one for each letter as it is read, its accents with it, or an emoji of several.
+ * @param {string} text
+ */
+export function backspacesFor(text) {
+  return [...new Intl.Segmenter().segment(wordsOf(text))].length;
+}
+
+/** The words that stand in the box for a text. @param {string} text */
+function wordsOf(text) {
+  return text.replaceAll('\t', '    ').replace(/\\$/, '\\ ');
 }
 
 /** Whether a line of it is a single character. @param {string} text */
