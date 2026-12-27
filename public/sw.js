@@ -145,6 +145,8 @@ async function pageFile(event, url) {
   const address = url.pathname + url.search;
   const { file, state } = await fileOfBuild(files, address);
   if (state === 'new') event.waitUntil(files.keep(address, file.clone()));
+  // the file of another build, as an older viewer answers with, would run among the page's own
+  if (state === 'foreign' && file.ok && wordOn(file) !== null) return Response.error();
   return file;
 }
 

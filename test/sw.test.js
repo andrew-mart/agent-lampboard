@@ -210,10 +210,10 @@ test('serviceWorker_Should_TakeAFileOfANewBuildFromTheBuildBefore_WhenTheViewerS
 });
 
 // A viewer before this one answered so for any build with what it had, and what it answered is in the browser still
-test('A file by the word of another build than its address names is not kept, and one kept so is asked for anew', async () => {
+test('A file by the word of another build than its address names does not come, and one kept so is asked for anew', async () => {
   const feed = '/b/beef01/view/feed.js';
   const fromAnother = startWorker({ viewer: { [feed]: { body: 'export const feed = 2;', tag: '"feed 2"', by: 'c0ffee' } } });
-  await fromAnother.ask(feed);
+  const other = await fromAnother.ask(feed);
 
   const mended = startWorker({
     viewer: { [feed]: { body: 'export const feed = 1;', tag: '"feed 1"', by: 'beef01' } },
@@ -221,10 +221,18 @@ test('A file by the word of another build than its address names is not kept, an
   });
   const answer = await mended.ask(feed);
 
-  assert.deepEqual([fromAnother.held('viewer-files'), answer?.body, mended.held('viewer-files')], [[], 'export const feed = 1;', [`${feed} by beef01`]]);
+  // to the page that request failed on its way: Response.error()
+  assert.deepEqual([other, fromAnother.held('viewer-files'), answer?.body, mended.held('viewer-files')], [{ status: 0, body: '' }, [], 'export const feed = 1;', [`${feed} by beef01`]]);
 });
 
-// The session of a login in front of the viewer is over, and it answers with its own page, well, whatever is asked for
+test('The refusal of a viewer that has another build reaches the page as it is', async () => {
+  const { ask } = startWorker({ viewer: { '/b/beef01/view/feed.js': { body: 'Of another build', status: 404, by: 'c0ffee' } } });
+
+  assert.deepEqual(await ask('/b/beef01/view/feed.js'), { status: 404, body: 'Of another build' });
+});
+
+// The session of a login in front of the viewer is over, and it answers with its own page, well, whatever is asked for. The
+// page has that as it is: it may as well be the file, by way of a proxy that leaves out a header it does not know
 test("A login's page in the place of a file, an entry or an image is not kept, and one kept so is asked for anew", async () => {
   const login = { body: '<h1>Sign in</h1>', type: 'text/html', tag: '"login"' };
   const addresses = { 'viewer-files': '/b/c0ffee/view/feed.js', 'viewer-data': '/api/entry?session=1&entry=2' };
