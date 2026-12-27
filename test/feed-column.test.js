@@ -260,6 +260,31 @@ for (const { device, goOn } of /** @type {const} */ ([
   });
 }
 
+test('Twenty sessions left go on, however short: for one more the one left longest ago is let go of', (t) => {
+  const names = Array.from({ length: 22 }, (_, at) => `s${at}`);
+  const { open, done } = columnOf(t, { tabs: names });
+  for (const name of names.slice(0, 21)) open(name);
+  open('s0');
+  done();
+
+  open('s21');
+
+  assert.deepEqual(done().filter((what) => what.endsWith('let go of')), ['s1 let go of'], 's0 was come back to since');
+});
+
+test('A feed that has grown long out of sight leaves less room for the others', (t) => {
+  const { column, open, done } = columnOf(t, { device: 'phone' });
+  for (const name of ['one', 'two', 'six']) open(name);
+  const scroller = column.feedOf(idOf('two'))?.scroller;
+  assert.ok(scroller);
+  scroller.innerHTML += '<i></i>'.repeat(8000);
+  done();
+
+  open('far');
+
+  assert.deepEqual(done().filter((what) => what.endsWith('let go of')), ['one let go of', 'two let go of']);
+});
+
 test('A change that resizes the feed is made with its reader kept in place; with a terminal shown it is just made', (t) => {
   const { column, open, openTerminal, done } = columnOf(t);
   let changes = 0;

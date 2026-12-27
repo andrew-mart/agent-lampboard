@@ -13,12 +13,13 @@ import { watchFeedSwipe } from './edge-swipe.js';
 import { createFeedPager } from './feed-pager.js';
 import { recall, remember } from './remembered.js';
 import { createSwipeAlong } from './swipe-along.js';
-import { createWarmSessions } from './warm-sessions.js';
 
 /** How long after something is shown on a phone the feeds of the tabs beside it are put together. */
 const besideAfterMs = 1500;
 /** How long after a swipe is let go of the feeds wait at most for what they are told, whatever became of it. */
 const heldMostMs = 2000;
+/** So many feeds go on out of sight at most, short as they may be. */
+const keptAtMost = 20;
 /** Where the browser keeps the place a reader of the app is at. */
 const placeKey = 'viewer.readingPlace';
 
@@ -66,13 +67,26 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
   let session;
   /** Where the reader left each session. @type {Map<string, ReadingPlace>} */
   const places = new Map();
-  /** The sessions left. @type {ReturnType<typeof createWarmSessions<F>>} */
-  const kept = createWarmSessions({
-    most: 20,
-    budget: elementsAtMost(),
-    weigh: ({ scroller }) => scroller.getElementsByTagName('*').length,
-    letGo: (feed) => feed.dispose(),
-  });
+  /** The feeds that go on out of sight, by session: the one left longest ago first. @type {Map<string, F>} */
+  const kept = new Map();
+  const roomFor = elementsAtMost();
+  /**
+   * A feed goes on out of sight, however long it is, and of the others as many as there is room for: those left longest ago are
+   * let go of. They grow while they are there, and are counted as they are by now.
+   * @param {string} id @param {F} feed
+   */
+  const keep = (id, feed) => {
+    kept.delete(id);
+    const others = [...kept].map(([other, { scroller }]) => ({ other, elements: elementsIn(scroller) }));
+    kept.set(id, feed);
+    let elements = others.reduce((sum, one) => sum + one.elements, elementsIn(feed.scroller));
+    for (const oldest of others) {
+      if (kept.size <= keptAtMost && elements <= roomFor) break;
+      elements -= oldest.elements;
+      kept.get(oldest.other)?.dispose();
+      kept.delete(oldest.other);
+    }
+  };
   if (isApp) keepPlaceOver(places, () => session && { session: session.id, place: session.feed.view.place() });
 
   // ---------- What is shown
@@ -81,7 +95,7 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
   const leave = () => {
     if (session === undefined) return;
     places.set(session.id, session.feed.view.place());
-    kept.keep(session.id, session.feed);
+    keep(session.id, session.feed);
     session = undefined;
   };
   /**
@@ -130,7 +144,7 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
     const feed = mount(opened.id, agentShown(opened.id), places.get(opened.id));
     feed.scroller.classList.add('parked');
     column.prepend(feed.scroller);
-    kept.keep(opened.id, feed);
+    keep(opened.id, feed);
     return feed.scroller;
   };
   /** On a phone, once what is shown has settled, the feeds of the tabs beside are put together for a swipe. */
@@ -245,7 +259,8 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
         session.feed.dispose();
         session = undefined;
       }
-      const feed = kept.takeOut(id);
+      const feed = kept.get(id);
+      kept.delete(id);
       if (feed?.agent === agent) return feed;
       feed?.dispose();
       return mount(id, agent, places.get(id));
@@ -278,6 +293,9 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
     },
   };
 }
+
+/** @param {HTMLElement} scroller */
+const elementsIn = (scroller) => scroller.getElementsByTagName('*').length;
 
 /**
  * As many elements as the feeds out of sight may have together: each costs the page about 3 KB, and a long session's feed has
