@@ -922,18 +922,35 @@ test('What left the box for the viewer is the page\'s until the viewer has it: a
   assert.deepEqual([back, after.shown().text, after.draft()], Array(3).fill('Look at this\n\nThen commit\n\nAnd push'));
 });
 
-test('Of two tabs that show the session after a page was gone, one has its words in the box', async (t) => {
+test('Of two tabs that show the session after a page was gone, one has each of its prompts in the box', async (t) => {
   const page = openPage(t);
   await page.open();
-  page.box.type('Then commit');
-  page.box.setAside();
+  for (const words of ['Then commit', 'And push']) {
+    page.box.type(words);
+    page.box.setAside();
+  }
   page.isGone();
 
   const tabs = [openPage(t, { after: page }), openPage(t, { after: page })];
   for (const tab of tabs) tab.show();
   await settled();
 
-  assert.deepEqual(tabs.map((tab) => tab.shown().text).toSorted(), ['', 'Then commit']);
+  const prompts = tabs.flatMap((tab) => tab.shown().text.split('\n\n')).filter((words) => words !== '');
+  assert.deepEqual(prompts.toSorted(), ['And push', 'Then commit']);
+});
+
+test('A prompt with a picture on its way is not in the box as its session is come back to, in a browser without locks either', async (t) => {
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+  const page = openPage(t);
+  await page.open();
+  await page.box.attach([picture('shot.png')]);
+  await page.write('Look at this');
+
+  page.leave();
+  await page.open();
+  await settled();
+
+  assert.deepEqual([page.shown().text, page.shown().sending?.text], ['', 'Look at this']);
 });
 
 test('Nothing of a prompt with pictures or of one set aside is left in the browser once it is known what became of it', async (t) => {
