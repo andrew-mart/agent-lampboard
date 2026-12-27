@@ -1,9 +1,9 @@
 // @ts-check
 // The page, and every file it loads: its own of public/, the packages' it is given under /vendor/. It names its files under
 // the build's path, /b/<build>/…, the build being a fingerprint of them all: after an update of the viewer each has a new
-// address, and no cache can serve an old one.
+// address, and no cache can serve an old one. A viewer has one build, that of the files that were there as it started.
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assetFile } from 'file-views/server';
@@ -108,27 +108,22 @@ const contentTypes = {
 const buildPath = /^\/b\/([0-9a-f]{1,64})(\/.+)$/;
 
 /**
- * @param {import('../public/model/palettes.js').Palette} palette — the page's colours and tab icon
+ * @typedef {ReadonlyMap<string, { body: Buffer, tag: string }>} Held — files, by where each lies on the disk
+ * @typedef {Awaited<ReturnType<typeof readPage>>} Page
  */
-export async function createPageFiles(palette) {
-  const build = await pageBuild();
-  const startModules = await modulesAtStart();
-  const fileIcons = createFileIcons();
 
-  /** The page, linking its files under the build's path. */
-  async function page() {
-    const assets = `/b/${build}`;
-    // CodeMirror's modules, for the file panel's editor: the import map names each
-    const editor = Object.entries(editorImports(assets)).map(([name, address]) => `,
-        ${JSON.stringify(name)}: ${JSON.stringify(address)}`);
-    const preloads = startModules.map((address) => `<link rel="modulepreload" href="${assets}${address}">`);
-    const template = await readFile(join(publicDir, 'index.html'), 'utf8');
-    return template
-      .replaceAll('{{editorImports}}', editor.join(''))
-      .replaceAll('{{modulePreloads}}', preloads.join('\n  '))
-      .replaceAll('{{assets}}', assets)
-      .replaceAll('{{palette}}', palette);
-  }
+/** This viewer's: its page is as old as its code, and read once. @type {Promise<Page> | undefined} */
+let ownPage;
+
+/**
+ * @param {import('../public/model/palettes.js').Palette} palette — the page's colours and tab icon
+ * @param {string} [folder] - where the page's own files are, if it is another page than this viewer's
+ */
+export async function createPageFiles(palette, folder = publicDir) {
+  const page = await (folder === publicDir ? (ownPage ??= readPage(folder)) : readPage(folder));
+  const { held, build } = page;
+  const html = htmlOf(page, palette);
+  const fileIcons = createFileIcons();
 
   /**
    * The icon theme's choices, or one of its icons.
@@ -143,6 +138,25 @@ export async function createPageFiles(palette) {
     return sendBody(response, 200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': cacheControl, 'X-Content-Type-Options': 'nosniff' }, await readFile(answer.file));
   }
 
+  /**
+   * @param {string} pathname
+   * @param {ServerResponse} response
+   * @param {string} cacheControl
+   */
+  async function serveFile(pathname, response, cacheControl) {
+    const path = pageFile(folder, pathname);
+    const file = path === undefined ? undefined : (held.get(path) ?? (await fileOfPackage(folder, path)));
+    if (path === undefined || file === undefined) return refuse(response, 404, 'Not found');
+    // Without the build path the browser asks every time (no-cache) but downloads the file again only when it has changed;
+    // under a new build path the page's service worker asks whether the file it kept from the build before has. The tag
+    // is of what the file holds, not of when it was written: an update of the viewer writes every file anew.
+    if (hasAlready(response, file.tag)) {
+      response.writeHead(304, { ETag: file.tag, 'Cache-Control': cacheControl }).end();
+      return;
+    }
+    await sendBody(response, 200, { 'Content-Type': contentTypes[extname(path)] ?? 'application/octet-stream', 'Cache-Control': cacheControl, ETag: file.tag }, file.body);
+  }
+
   return {
     /** An open page compares it with the build it was loaded from, and offers to reload after an update. */
     build,
@@ -155,7 +169,7 @@ export async function createPageFiles(palette) {
      */
     async serve(pathname, response) {
       if (pathname === '/' || pathname === '/index.html') {
-        return sendBody(response, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, Buffer.from(await page()));
+        return sendBody(response, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, html);
       }
       const [, asked, built] = buildPath.exec(pathname) ?? [];
       if (asked !== undefined && asked !== build) {
@@ -171,61 +185,84 @@ export async function createPageFiles(palette) {
 }
 
 /**
- * @param {string} pathname
- * @param {ServerResponse} response
- * @param {string} cacheControl
+ * A page as its files are now. An update puts others in their place while the viewer still runs, until it is started anew: it
+ * goes on with these, some eight megabytes, and its page stays of one build.
+ * @param {string} folder
  */
-async function serveFile(pathname, response, cacheControl) {
-  const file = pageFile(pathname === '/' ? '/index.html' : pathname);
-  const info = file === undefined ? undefined : await stat(file).catch(() => undefined);
-  if (file === undefined || info === undefined || !info.isFile()) return refuse(response, 404, 'Not found');
-  // Without the build path the browser asks every time (no-cache) but downloads the file again only when it has changed;
-  // under a new build path the page's service worker asks whether the file it kept from the build before has. The tag
-  // is of what the file holds, not of when it was written: an update of the viewer writes every file anew.
-  const body = await readFile(file);
-  const tag = tagOf(body);
-  if (hasAlready(response, tag)) {
-    response.writeHead(304, { ETag: tag, 'Cache-Control': cacheControl }).end();
-    return;
-  }
-  const headers = { 'Content-Type': contentTypes[extname(file)] ?? 'application/octet-stream', 'Cache-Control': cacheControl, ETag: tag };
-  await sendBody(response, 200, headers, body);
+async function readPage(folder) {
+  const held = await filesOfBuild(folder);
+  const template = textOf(held, join(folder, 'index.html'));
+  return { held, build: fingerprintOf(held), template, startModules: await modulesAtStart(held, { folder, template }) };
 }
 
 /**
- * The file a page's address names, under the build path: a package's the page loads, or one of public/.
- * @param {string} pathname
- * @returns {string | undefined}
+ * The files that the page is put together of.
+ * @param {string} folder
+ * @returns {Promise<Held>}
  */
-function pageFile(pathname) {
-  const ofPackage = vendor.get(pathname) ?? lucideIconFile(pathname) ?? katexFontFile(pathname) ?? fileViewsFile(pathname) ?? editorFile(pathname);
-  return ofPackage ?? publicFile(pathname);
-}
-
-/**
- * A file from public/; a path outside it ("..") is not served.
- * @param {string} pathname
- * @returns {string | undefined}
- */
-function publicFile(pathname) {
-  const file = resolve(publicDir, `.${decodeURIComponent(pathname)}`);
-  return file.startsWith(publicDir + sep) ? file : undefined;
-}
-
-/**
- * A fingerprint of the page files: it changes whenever one of them changes, and the page's file URLs change with it.
- * @returns {Promise<string>}
- */
-async function pageBuild() {
-  const names = await readdir(publicDir, { recursive: true });
+async function filesOfBuild(folder) {
+  const own = (await readdir(folder, { recursive: true, withFileTypes: true })).flatMap((one) => (one.isFile() ? [join(one.parentPath, one.name)] : []));
   const views = ['file-views.js', 'file-views.css'].flatMap((name) => assetFile(name) ?? []);
-  const files = [...names.map((name) => join(publicDir, name)), ...vendor.values(), ...views, ...editorModuleFiles(), fileIconsManifest].sort();
+  const paths = [...own, ...vendor.values(), ...views, ...editorModuleFiles(), fileIconsManifest].sort();
+  const bodies = await Promise.all(paths.map((path) => readFile(path)));
+  return new Map(bodies.map((body, at) => [paths[at] ?? '', { body, tag: tagOf(body) }]));
+}
+
+/**
+ * What the page takes from a package for itself alone, read as it is asked for: an icon, a font, a piece of the file views.
+ * @param {string} folder — the page's own files: one that was not there as the viewer started is of another build
+ * @param {string} path
+ */
+async function fileOfPackage(folder, path) {
+  const body = path.startsWith(folder + sep) ? undefined : await readFile(path).catch(() => undefined);
+  return body === undefined ? undefined : { body, tag: tagOf(body) };
+}
+
+/** The build: it changes whenever something in one of the files does, and the page's file URLs change with it. @param {Held} held */
+function fingerprintOf(held) {
   const hash = createHash('sha256');
-  for (const file of files) {
-    const info = await stat(file).catch(() => undefined);
-    if (info?.isFile()) hash.update(`${file}:${info.size}:${info.mtimeMs}\n`);
-  }
+  for (const [path, { tag }] of held) hash.update(`${path}:${tag}\n`);
   return hash.digest('hex').slice(0, 12);
+}
+
+/**
+ * The page itself, linking its files under the build's path.
+ * @param {Page} page
+ * @param {import('../public/model/palettes.js').Palette} palette
+ */
+function htmlOf({ build, template, startModules }, palette) {
+  const assets = `/b/${build}`;
+  // CodeMirror's modules, for the file panel's editor: the import map names each
+  const editor = Object.entries(editorImports(assets)).map(([name, address]) => `,
+        ${JSON.stringify(name)}: ${JSON.stringify(address)}`);
+  const preloads = startModules.map((address) => `<link rel="modulepreload" href="${assets}${address}">`);
+  const html = template
+    .replaceAll('{{editorImports}}', editor.join(''))
+    .replaceAll('{{modulePreloads}}', preloads.join('\n  '))
+    .replaceAll('{{assets}}', assets)
+    .replaceAll('{{palette}}', palette);
+  return Buffer.from(html);
+}
+
+/** @param {Held} held @param {string} path */
+function textOf(held, path) {
+  const file = held.get(path);
+  if (file === undefined) throw new Error(`The page has no file ${path}`);
+  return file.body.toString('utf8');
+}
+
+/**
+ * The file a page's address names, under the build path: a package's the page loads, or one of its own.
+ * @param {string} folder
+ * @param {string} pathname
+ * @returns {string | undefined}
+ */
+function pageFile(folder, pathname) {
+  const ofPackage = vendor.get(pathname) ?? lucideIconFile(pathname) ?? katexFontFile(pathname) ?? fileViewsFile(pathname) ?? editorFile(pathname);
+  if (ofPackage !== undefined) return ofPackage;
+  // a path outside the folder ("..") is not served
+  const file = resolve(folder, `.${decodeURIComponent(pathname)}`);
+  return file.startsWith(folder + sep) ? file : undefined;
 }
 
 /**
@@ -233,16 +270,17 @@ async function pageBuild() {
  * relative path, or by a name the page's import map gives. The page names them for the browser to ask for at once, not
  * a step at a time as each one's imports come to light: seven steps deep, a round trip each over a slow link, and after
  * an update of the viewer each file asked about again so (sw.js).
+ * @param {Held} held
+ * @param {{ folder: string, template: string }} page — template: index.html as it is there
  * @returns {Promise<string[]>} — their addresses under the build path: /view/session-view.js
  */
-async function modulesAtStart() {
-  const template = await readFile(join(publicDir, 'index.html'), 'utf8');
+async function modulesAtStart(held, { folder, template }) {
   const named = importMapOf(template);
   const graph = await moduleGraph(['/app.js'], {
-    read: (address) => {
-      const file = pageFile(address);
+    read: async (address) => {
+      const file = pageFile(folder, address);
       if (file === undefined) throw new Error(`The page imports ${address}, which is no file of the page's`);
-      return readFile(file, 'utf8');
+      return textOf(held, file);
     },
     follow: (specifier, importer) => (specifier.startsWith('.') ? new URL(specifier, `http://page${importer}`).pathname : named.get(specifier)),
   });
