@@ -3,7 +3,7 @@
 // stay lit to come back to, and where the sessions ran in it. And what the page has done there: a look at herdr follows each,
 // so that the change shows at once.
 import { parseArchiveReply } from '../model/composer.js';
-import { parseHerdrLayout, placeOf } from '../model/herdr.js';
+import { agentToKeepLit, parseHerdrLayout } from '../model/herdr.js';
 import { parseHistory } from '../model/history.js';
 import { answersSeen, keepToggled } from '../model/lamps.js';
 import { parseWorkspaces } from '../model/session-list.js';
@@ -79,9 +79,8 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
     /** The agent of the session, or the terminal, that the page shows. */
     toggleKeptOpen() {
       const { opened, layout } = state.now();
-      const place = opened && placeOf(layout, opened);
-      // a tab with its lamps off has none to keep lit
-      if (place !== undefined && place.tab.lamps !== 'off') toggleKept(place.pane);
+      const agent = opened && agentToKeepLit(layout, opened);
+      if (agent !== undefined) toggleKept(agent);
     },
     /** @type {import('../model/herdr-commands.js').CarryOut} */
     async carryOut(name, parts) {

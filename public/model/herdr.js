@@ -99,6 +99,19 @@ export function placeOf(layout, opened) {
 }
 
 /**
+ * The agent of what the page shows whose lamp can be kept lit to come back to: a plain shell has none, nor has a tab with its
+ * lamps turned off.
+ * @param {HerdrLayout} layout
+ * @param {Opened} opened
+ * @returns {HerdrPane | undefined}
+ */
+export function agentToKeepLit(layout, opened) {
+  const place = placeOf(layout, opened);
+  if (place === undefined || place.tab.lamps === 'off') return undefined;
+  return opened.kind === 'pane' && place.pane.agent === undefined ? undefined : place.pane;
+}
+
+/**
  * Before its first message a session only has the working folder of its terminal.
  * @param {HerdrLayout} layout
  * @param {string} id
