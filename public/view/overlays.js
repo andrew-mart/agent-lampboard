@@ -64,6 +64,8 @@
 const drawnPx = 8;
 /** What a click does something on, however far the hand slipped in it. */
 const actingOnClick = 'a, button, summary, label';
+/** The keys that do something, whatever has the cursor. Any other writes there, or moves it. */
+const actingKeys = ['Enter', 'Escape'];
 
 export function createOverlays() {
   /**
@@ -89,12 +91,37 @@ export function createOverlays() {
   /** Where the press landed that the next click comes of. */
   /** @type {Landing | undefined} */
   let landed;
+  /**
+   * The key pressed last: where — in a view let go of since, maybe — and whether something has opened or closed since.
+   * @type {{ target: WeakRef<EventTarget>, isDone: boolean }}
+   */
+  let lastKey = { target: new WeakRef(window), isDone: false };
+  /**
+   * A key held down is pressed again and again by the browser, where the cursor is by then. Once something has opened or
+   * closed it has done what it was pressed for, and nothing hears the rest: a name taken gives the cursor back to a terminal,
+   * where Enter sends and Escape stops the agent; a question asked has it at the button that says yes. But a key that writes
+   * goes on where it was pressed: a menu closes by itself at times.
+   * @param {KeyboardEvent} event
+   */
+  const keepTheRest = (event) => {
+    if (!event.repeat) {
+      lastKey = { target: new WeakRef(event.target ?? window), isDone: false };
+      return;
+    }
+    const isWriting = !actingKeys.includes(event.key) && event.target === lastKey.target.deref();
+    if (!lastKey.isDone || isWriting) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  // before any other of the page's
+  window.addEventListener('keydown', keepTheRest, true);
 
   /** @param {Overlay} overlay @param {ClosedBy} by */
   const shut = (overlay, by) => {
     for (const child of opened().filter(({ parent }) => parent === overlay).reverse()) shut(child, by);
     // closing a child may have closed this one too
     if (!opened().includes(overlay)) return;
+    lastKey.isDone = true;
     forget(overlay);
     overlay.putBack();
     overlay.how.opener?.setAttribute('aria-expanded', 'false');
@@ -117,7 +144,6 @@ export function createOverlays() {
   const shutByEscape = (overlay, event) => {
     event.preventDefault();
     event.stopPropagation();
-    keepTheRest();
     shut(overlay, 'escape');
   };
   /**
@@ -221,6 +247,7 @@ export function createOverlays() {
      * @param {Opening} [opening]
      */
     open(element, opening = {}) {
+      lastKey.isDone = true;
       const known = overlayOf.get(element);
       if (known !== undefined) tellAnew(known, opening);
       else if (hasPlace(element, opening)) add(element, opening);
@@ -329,27 +356,12 @@ function giveFocusBack({ element, how, focusBefore, isLeft }) {
 }
 
 /**
- * Whether an Escape is to be left alone: a held key repeats itself, having closed something as it was first pressed; and
- * a dialog of the browser's own is closed by the browser, once the page has heard the key.
+ * Whether an Escape is to be left alone: held down, it has stopped the agent as it was first pressed; and a dialog of the
+ * browser's own is closed by the browser, once the page has heard the key.
  * @param {KeyboardEvent} event
  */
 function isTaken(event) {
   return event.repeat || isBrowsersDialogOpen();
-}
-
-/**
- * An Escape held down is pressed by the browser again and again. The first closed what it was for, and nothing hears the rest:
- * a terminal would send each on to its program, where Escape stops the agent.
- */
-function keepTheRest() {
-  const held = new window.AbortController();
-  /** @param {KeyboardEvent} event */
-  const onKey = (event) => {
-    if (event.key !== 'Escape' || !event.repeat) return held.abort();
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  window.addEventListener('keydown', onKey, { capture: true, signal: held.signal });
 }
 
 /** A dialog opened with showModal; one standing open in an answer's text is no more than text. */

@@ -8,13 +8,15 @@ import { checkout, icons } from '../test-support/sessions.js';
 // in a field is for the next one
 
 // As the browsers tell of each. In Safari the word is over by the time the key comes; a phone's keyboard has every word composed, and the last one open
-// still as its Enter is pressed
-test('Enter is meant but for the one that an input method takes', () => {
+// still as its Enter is pressed. Held down, the key is pressed again by the browser, an input method taking the first alone
+test('Enter is meant but for the one that an input method takes, and the rest of one held down', () => {
+  const once = { repeat: false };
   const pressed = {
-    Enter: { keyCode: 13, isComposing: false },
-    "a phone's Enter": { keyCode: 13, isComposing: true },
-    'one that ends a word': { keyCode: 229, isComposing: true },
-    'one that ends a word in Safari': { keyCode: 229, isComposing: false },
+    Enter: { ...once, keyCode: 13, isComposing: false },
+    "a phone's Enter": { ...once, keyCode: 13, isComposing: true },
+    'one that ends a word': { ...once, keyCode: 229, isComposing: true },
+    'one that ends a word in Safari': { ...once, keyCode: 229, isComposing: false },
+    'the rest of one held down': { repeat: true, keyCode: 13, isComposing: false },
   };
 
   const meant = Object.entries(pressed).filter(([, event]) => isEnterMeant({ key: 'Enter', ...event })).map(([name]) => name);
@@ -36,6 +38,7 @@ const told = async (page, request, answer) => {
 };
 /** @type {Record<string, { to: (page: Page) => Promise<void>, asks: string, writes?: string }>} — to: into the field; asks: the viewer, once Enter is meant */
 const fields = {
+  'the prompt box': { to: (page) => page.press('Prompt for Claude'), asks: 'POST /api/send' },
   "an answer of one's own": {
     async to(page) {
       await told(page, 'GET /api/live', { state: 'live', status: 'busy', pane: 'w1:p1', queued: [], dialog: colour });

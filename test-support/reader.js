@@ -231,6 +231,18 @@ export function createReader({ window: windowNow, device, settled, passes }) {
       await settled();
     },
     /**
+     * A key held down a moment too long: the browser presses it again, where the cursor is by then.
+     * @param {string} name @param {{ meanwhile?: () => Promise<void> }} [how] - meanwhile: what comes to pass before that
+     */
+    async holdKey(name, { meanwhile = settled } = {}) {
+      const { document, KeyboardEvent } = windowNow();
+      const { held: _, ...pressed } = keyOf(name);
+      for (const repeat of [false, true, true]) {
+        (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { ...pressed, repeat, bubbles: true, cancelable: true }));
+        await (repeat ? settled : meanwhile)();
+      }
+    },
+    /**
      * A tab of the bar dragged past another of them, or onto a workspace in the sidebar.
      * @param {string} name @param {{ after: string } | { ontoWorkspace: string }} to
      */

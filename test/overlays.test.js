@@ -106,6 +106,94 @@ test('The rest of an Escape held down is kept from what has the focus', (t) => {
   assert.deepEqual({ closingTheMenu: hold(), nothingOpen: hold() }, { closingTheMenu: 0, nothingOpen: 3 });
 });
 
+/** A key pressed where the cursor is, or — held down — pressed there again by the browser. @param {string} key @param {{ repeat?: boolean }} [how] */
+function keyDown(key, { repeat = false } = {}) {
+  const event = new window.KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
+  (document.activeElement ?? document.body).dispatchEvent(event);
+  return event;
+}
+
+/** A terminal with the cursor in it, which hears every key. */
+function terminalWithCursor() {
+  const terminal = put('textarea');
+  /** @type {string[]} */
+  const heard = [];
+  terminal.addEventListener('keydown', ({ key }) => void heard.push(key));
+  terminal.focus();
+  return { terminal, heard };
+}
+
+// A name taken a moment after Enter gives the cursor back to a terminal, the finger on the key still: it was pressed for the
+// name, and what stands in the terminal is neither to be sent nor to be rubbed out. Pressed anew the key is the terminal's
+for (const key of ['Enter', 'Backspace']) {
+  test(`The rest of ${key} held down is kept from what has the cursor once the form it was pressed in has closed`, (t) => {
+    const page = emptyPage(t);
+    const { heard } = terminalWithCursor();
+    const form = put('form', { hidden: true });
+    const name = put('input', { into: form });
+    page.overlays.open(form);
+    name.focus();
+
+    keyDown(key);
+    page.overlays.close(form);
+    const rest = [keyDown(key, { repeat: true }), keyDown(key, { repeat: true })].map((event) => event.defaultPrevented);
+    const ofTheRest = heard.length;
+    keyDown(key);
+
+    assert.deepEqual({ rest, ofTheRest, anew: heard }, { rest: [true, true], ofTheRest: 0, anew: [key] });
+  });
+}
+
+// The list of recent tabs takes Enter wherever the cursor is, before anything there hears it, and leaves the cursor where it was
+test('The rest of an Enter held down is heard by nothing once it has closed a list over what has the cursor', (t) => {
+  const page = emptyPage(t);
+  const { heard } = terminalWithCursor();
+  const tabs = put('div', { hidden: true });
+  page.overlays.open(tabs);
+  let chosen = 0;
+  const choose = () => {
+    chosen += 1;
+    page.overlays.close(tabs);
+  };
+  window.addEventListener('keydown', choose, true);
+  t.after(() => window.removeEventListener('keydown', choose, true));
+
+  for (const repeat of [false, true, true]) keyDown('Enter', { repeat });
+
+  assert.deepEqual({ chosen, heard }, { chosen: 1, heard: ['Enter'] });
+});
+
+// Enter on "Close this tab" asks whether to, the cursor at the button that says yes: held a moment too long it would say so
+test('Enter held down on what asks a question does not answer it', (t) => {
+  const page = emptyPage(t);
+  const asking = put('button');
+  const question = put('div', { hidden: true });
+  const yes = put('button', { into: question });
+  asking.focus();
+
+  keyDown('Enter');
+  page.overlays.open(question);
+  yes.focus();
+  const rest = keyDown('Enter', { repeat: true }).defaultPrevented;
+  const anew = keyDown('Enter').defaultPrevented;
+
+  assert.deepEqual({ rest, anew }, { rest: true, anew: false });
+});
+
+// A menu goes by itself at times, its button gone, while its user holds a key elsewhere: words are rubbed out on
+test('A key held down where words are written goes on there, whatever closes meanwhile', (t) => {
+  const page = emptyPage(t);
+  const { heard } = terminalWithCursor();
+  const menu = put('div', { hidden: true });
+  page.overlays.open(menu);
+
+  keyDown('Backspace');
+  page.overlays.close(menu);
+  const rest = [keyDown('Backspace', { repeat: true }), keyDown('Backspace', { repeat: true })].map((event) => event.defaultPrevented);
+
+  assert.deepEqual({ rest, heard }, { rest: [false, false], heard: ['Backspace', 'Backspace', 'Backspace'] });
+});
+
 /** A press lands. @param {Element} element */
 const pointerDown = (element) => void element.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
 
@@ -787,7 +875,7 @@ test('What is open in a view taken out of the page is open still as the view com
 });
 
 // Its user goes from session to session with the desks left open beside each: a session let go of, a long conversation in it,
-// is not to be held by what was open there
+// is not to be held by what was open there, or by the key pressed there last
 test('A view let go of takes along what was open in it', async (t) => {
   const page = emptyPage(t);
   /** @type {WeakRef<object>[]} */
@@ -796,10 +884,13 @@ test('A view let go of takes along what was open in it', async (t) => {
     const session = { feed: 'a long one' };
     const outline = put('aside');
     page.overlays.open(put('div', { hidden: true, into: outline }), { closesOn: 'escape', onClose: () => void session.feed });
+    put('textarea', { into: outline }).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
     sessions.push(new WeakRef(session));
     outline.remove();
   };
   for (let session = 0; session < 5; session++) leaveOneWithDesksOpen();
+  // jsdom itself holds what an event came to last: the key is let go of elsewhere
+  document.body.dispatchEvent(new window.KeyboardEvent('keyup', { key: 'a', bubbles: true }));
 
   assert.equal(await stillHeld(sessions), 0);
 });
