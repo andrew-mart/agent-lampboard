@@ -136,6 +136,17 @@ test('A prompt changed in its middle while it is on its way is the words of the 
   assert.equal(input.selectionStart, 'Run them too, '.length);
 });
 
+test('Words typed among those of a prompt on its way are not taken for more of it, though they begin as the rest of it does', () => {
+  const { input, holds, type, box } = fieldOver();
+  type('Fix the total');
+  holds({ text: '', sending: { text: 'Fix the total' } });
+
+  input.setSelectionRange(8, 8);
+  type('totals and the ');
+
+  assert.equal(box().text, 'Fix the totals and the total');
+});
+
 test('The cursor of a reader who changed a prompt on its way stays at the end of the words, if it is there', () => {
   const { input, holds, type } = fieldOver();
   type('Run the tests');

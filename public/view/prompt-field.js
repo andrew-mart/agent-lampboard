@@ -182,9 +182,10 @@ function standingIn(words) {
 function afterTyping({ text, at, fieldLength }, { words, caret }) {
   const grownBy = words.length - fieldLength;
   if (at === undefined) return { text, at, fieldLength: words.length };
-  const isBefore = caret - Math.max(0, grownBy) <= at;
-  const now = isBefore ? at + grownBy : at;
-  const isWhole = now >= 0 && words.startsWith(text, now);
+  const start = caret - Math.max(0, grownBy);
+  const now = start <= at ? at + grownBy : at;
+  const isAmongItsWords = start > at && start < at + text.length;
+  const isWhole = !isAmongItsWords && now >= 0 && words.startsWith(text, now);
   return { text, at: isWhole ? now : undefined, fieldLength: words.length };
 }
 
