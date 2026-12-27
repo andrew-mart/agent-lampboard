@@ -145,6 +145,14 @@ for (const [what, shown, written, whole] of marked) {
   });
 }
 
+// Claude Code puts a \ into such a tag, and the terminal breaks the tag at its edge
+test('The text of a box that quotes a tag about a pasted text is told by the prompt of the page', () => {
+  const screen = [rule, '❯ Why is there', '  a <\\/pasted_con', '  tent id="ab12">?', rule, footer].join('\n');
+  const prompt = 'Why is there\na </pasted_content id="ab12">?';
+
+  assert.equal(textInBox(screen, { typed: [prompt], written: undefined }), prompt);
+});
+
 // Of messages that the page and the terminal had queued the page knows its own alone, and the first and the last of them may be those
 test('Of two texts that a box with a mark may show the one in the transcript counts', () => {
   const screen = [rule, '❯ one [...Truncated text #1 +2 lines...] four', rule, footer].join('\n');

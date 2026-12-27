@@ -302,6 +302,8 @@ const takenOutOf = (box) => (box.match(turning)?.length ?? 0) + (box.startsWith(
 /** What the model reads in place of the mark. @param {string} text */
 const asPasted = (text) => `\n\n<pasted_content id="0cf2">\n${text}\n</pasted_content id="0cf2">\n`;
 const pastedPart = /\n*<pasted_content id="0cf2">\n([^]*?)\n<\/pasted_content id="0cf2">\n?/g;
+/** A prompt as it is given to the model, and put back: a tag that its words speak of has a \, for it not to be taken for one of these. @param {string} text */
+const spokenOf = (text) => text.replace(/<(?=\/?pasted_content\b)/g, '<\\');
 
 /** Whether a text typed while Claude Code asks something goes to its box: it begins with two words. Else its lines are keys. */
 const isForItsBox = /^[^\S\n]*\S+[^\S\n]+\S/;
@@ -369,7 +371,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   const pastes = new Map();
   /** What the model is given of the box. */
   const prompt = () => {
-    const words = box.replace(unseen, '').normalize('NFC');
+    const words = spokenOf(box.replace(unseen, '').normalize('NFC'));
     return pastes.size === 0 ? words : [...pastes].reduce((text, [mark, pasted]) => text.replace(mark, () => asPasted(pasted)), words).trim();
   };
   /** The mark of a paste in the place of it. @param {string} text */
@@ -394,7 +396,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   };
   /** A prompt back in the box. @param {string} prompt */
   const putBack = (prompt) => {
-    box = shortened(prompt.slice(0, prompt.length - pasted.length));
+    box = shortened(spokenOf(prompt.slice(0, prompt.length - pasted.length)));
     putInBox(pasted, { isPasted: true });
   };
   let queue = [...waiting];

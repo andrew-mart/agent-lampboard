@@ -29,11 +29,12 @@ const unseen = /(?![\t\n])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
 /**
  * A prompt as it is compared with what an agent shows or wrote down of it: what nobody sees may be gone there, a letter and its accent
- * are one, and of a \ in a tag that it speaks of nothing tells whether its writer had put it.
+ * are one, and of a \ in a tag that it speaks of nothing tells whether its writer had put it. Its blanks may be gone before that
+ * (server/agent-terminal.js), those in such a tag, too.
  * @param {string} prompt
  */
 export function asCompared(prompt) {
-  return prompt.replace(lineEnds, '\n').replace(unseen, '').normalize('NFC').replace(/<\\+(?=\/?\s*pasted_content\b)/gi, '<');
+  return prompt.replace(lineEnds, '\n').replace(unseen, '').normalize('NFC').replace(/<\\+(?=\/?\s*pasted_content)/gi, '<');
 }
 
 /**

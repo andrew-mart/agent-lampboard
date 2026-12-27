@@ -1103,6 +1103,8 @@ const stoppedAtOnce = [
   ['that was pasted', { stopped: tall, pasted: tall }],
   ['pasted in part', { stopped: `Water these:\n${tall}`, pasted: tall }],
   ['too long to be shown whole', { stopped: endless }],
+  ['that quotes the tags about a pasted text', { stopped: 'What does\n<pasted_content id="ab12"> mean?' }],
+  ['that ends in such a tag, taller than its box', { stopped: `${tall}\nstood before </pasted_content id="ab12">` }],
 ];
 for (const [what, start] of stoppedAtOnce) {
   test(`Claude Code: a prompt ${what} comes back whole from the terminal, stopped before its answer`, async () => {
