@@ -1074,7 +1074,7 @@ function spaced(text) {
  */
 
 /**
- * The action display mode is set by the header toggles (app.js) through the data-activity and data-edits attributes on <html>
+ * The action display mode is set by the header toggles (settings.js) through the data-activity and data-edits attributes on <html>
  * and the activityModeEvent event; this way it also applies to nested subagent feeds.
  * @returns {'compact' | 'detailed'}
  */

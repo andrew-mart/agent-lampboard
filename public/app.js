@@ -1,12 +1,11 @@
 // @ts-check
 // Viewer page: session list on the left, the selected session on the right. Session address is #/<id>.
 import { parseSkills } from './model/command-suggest.js';
-import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
 import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
 import { createPromptBoxes } from './view/prompt-box.js';
-import { foldUsageMeters } from './view/usage-folds.js';
+import { createUsageRows } from './view/usage-rows.js';
 import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
 import { listenForCopies } from './view/markdown-copy.js';
 import { commandOf } from './view/command-mentions.js';
@@ -24,7 +23,6 @@ import { sideLinks, openedAt, placeOf } from './model/herdr.js';
 import { folderOf } from './model/opened.js';
 import { createFolders } from './view/folder-offers.js';
 import { whereItRan } from './model/history.js';
-import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
 import { paneFacts } from './view/herdr-sidebar.js';
 import { createSidebar } from './view/sidebar.js';
@@ -87,13 +85,6 @@ const usageEveryMs = 60_000;
 const layout = byId('layout', HTMLElement);
 const main = byId('main', HTMLElement);
 const emptyState = byId('empty-state', HTMLElement);
-const usageBadge = byId('usage', HTMLElement);
-const codexUsageBadge = byId('usage-codex', HTMLElement);
-const agyUsageBadge = byId('usage-agy', HTMLElement);
-/** The usage windows whose lines are folded to their percent, as this browser keeps them. */
-const usageFoldsKey = 'viewer.usageFolds';
-// a window's lines folded to their percent by a click on one of its meters, and back by another (view/usage-folds.js)
-foldUsageMeters(byId('usage-rows', HTMLElement), { read: () => readStorage(usageFoldsKey), write: (value) => writeStorage(usageFoldsKey, value) });
 /** What is open over the page, and in what order: Escape closes the one opened last (view/overlays.js). */
 const overlays = createOverlays();
 const updateNotice = createUpdateNotice();
@@ -361,7 +352,7 @@ feedHub.onChanged((topics) => {
   if (herdrChanged && document.visibilityState === 'hidden' && settings.get('sound') === 'on') void herdr.look();
   herdr.changed(topics);
 });
-pollWhileShown(window, { ask: refreshUsage, everyMs: usageEveryMs, first: 'now' });
+pollWhileShown(window, { ask: createUsageRows().refresh, everyMs: usageEveryMs, first: 'now' });
 pollWhileShown(window, {
   // a phone's screen has no room for them there: it shows them in a session's details, asked for while those are open
   ask: async (patience) => (isNarrow() ? undefined : computer.load.read(patience)),
@@ -823,87 +814,11 @@ async function keepPageForOffline() {
 }
 
 /**
- * The account's usage beside the viewer's name: the 5-hour window and the week, when each resets on hover — Claude's,
- * Codex's under it while Codex is in use, and Antigravity CLI's while its status line drops it, each row marked with its
- * agent's mark then. Hidden until read; kept as it is while the viewer is out of reach.
- * @param {Patience} patience
- */
-async function refreshUsage(patience) {
-  const [claude, codex, agy] = await Promise.all(['/api/usage', '/api/usage/codex', '/api/usage/agy'].map((path) => readUsageAt(path, patience)));
-  // Claude's row is marked as its own once another shows beside it
-  const others = [codex, agy].some((usage) => usage !== 'unreachable' && usage !== undefined);
-  if (claude !== 'unreachable') showUsage(usageBadge, claude, others ? 'claude' : undefined);
-  if (codex !== 'unreachable') showUsage(codexUsageBadge, codex, 'codex');
-  if (agy !== 'unreachable') showUsage(agyUsageBadge, agy, 'agy');
-}
-
-/** Each agent's name, in the title of its row of usage. */
-const usageAgents = /** @type {const} */ ({ claude: 'Claude', codex: 'ChatGPT / Codex', agy: 'Antigravity CLI' });
-
-/**
  * The phrases sent most, as the viewer counts them, the most first; none while it is out of reach.
  * @returns {Promise<{ text: string, count: number }[]>}
  */
 async function readPhrases() {
   return parsePhrases(await askViewer('/api/phrases'));
-}
-
-/**
- * @param {string} path
- * @param {Patience} patience
- * @returns {Promise<import('./model/usage.js').Usage | undefined | 'unreachable'>}
- */
-async function readUsageAt(path, patience) {
-  const answer = await askViewer(path, {}, patience);
-  return answer === undefined ? 'unreachable' : parseUsage(answer);
-}
-
-/**
- * A row of meters: a window its agent does not have — Codex's plans may count the week alone — is left out.
- * @param {HTMLElement} badge
- * @param {import('./model/usage.js').Usage | undefined} usage
- * @param {keyof typeof usageAgents | undefined} agent — whose, when more than one row shows
- */
-function showUsage(badge, usage, agent) {
-  badge.hidden = usage === undefined;
-  if (usage === undefined) return;
-  const shown = usageView(usage, Date.now());
-  const counted = (/** @type {string} */ window) => window !== '5h' || usage.fiveHour !== undefined;
-  const title = shown.title.split('\n').filter((line) => counted(line.startsWith('5-hour window') ? '5h' : '')).join('\n');
-  const named = agent === undefined ? undefined : usageAgents[agent];
-  // a window not counted keeps its place, unseen: the rows' windows stand one above the other
-  const meters = shown.meters.map((meter) => {
-    const element = usageMeter(meter);
-    element.classList.toggle('usage-absent', !counted(meter.name));
-    return element;
-  });
-  badge.replaceChildren(...(agent === undefined ? [] : [h('span', { className: 'usage-agent' }, [agentMark(agent)])]), ...meters);
-  const hint = 'A click on a meter draws its lines flat, on every row; another folds them to the percent; a third brings them back';
-  badge.title = `${named === undefined ? title : `${named}\n${title}`}\n${hint}`;
-}
-
-/**
- * A window's meter: its name, one line and the share used. Blue runs to the nearer of how much is
- * used and how much of the window has gone by; from there to the farther the stretch is green while the use lags behind
- * the time, red once it runs ahead (style.css).
- * @param {import('./model/usage.js').UsageMeter} meter
- */
-function usageMeter(meter) {
-  const said = meter.percent === undefined ? '—' : `${Math.round(meter.percent)}%`;
-  const element = h('span', { className: 'usage-meter', attrs: { 'data-gap': meter.gap?.kind ?? 'none', 'data-window': meter.name, role: 'button', tabindex: '0' } }, [
-    h('span', { className: 'usage-name', text: meter.name }),
-    // the line's glow: its own copy, blurred, under it
-    h('span', { className: 'usage-line' }, [h('span', { className: 'usage-glow', attrs: { 'aria-hidden': 'true' } })]),
-    h('span', { className: 'usage-percent', text: said }),
-  ]);
-  if (meter.percent !== undefined) {
-    const used = Math.min(100, meter.percent);
-    element.style.setProperty('--fill', String(meter.gap?.from ?? used));
-    element.style.setProperty('--gap-to', String(meter.gap?.to ?? used));
-  }
-  // how far the use lags behind the time — below 0, how far it runs ahead: the gap's colour follows it
-  if (meter.gap !== undefined) element.style.setProperty('--pace', String(meter.gap.kind === 'spare' ? meter.gap.to - meter.gap.from : meter.gap.from - meter.gap.to));
-  return element;
 }
 
 /** A strip at the top of the page while the viewer is out of reach. */
