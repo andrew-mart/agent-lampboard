@@ -34,11 +34,11 @@ const rowsOnTouch = 150;
  * @param {import('./page-state.js').PageState} parts.state
  * @param {Pick<import('./herdr-catch-up.js').HerdrCatchUp, 'carryOut' | 'toggleKept'>} parts.herdr
  * @param {import('./folder-offers.js').Folders} parts.folders
- * @param {(address: string) => void} parts.go — the page goes there
+ * @param {Pick<import('./page-address.js').PageAddress, 'go' | 'willLead'>} parts.address — the page's
  * @param {HTMLElement} parts.pathButton — opens a file by its path: it stands among the buttons both lists have
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createSidebar({ layout, state, herdr, folders, go, pathButton }, overlays) {
+export function createSidebar({ layout, state, herdr, folders, address, pathButton }, overlays) {
   mountDivider(byId('sidebar', HTMLElement), layout);
   const list = byId('session-list', HTMLElement);
   const herdrPanel = byId('herdr-panel', HTMLElement);
@@ -92,7 +92,7 @@ export function createSidebar({ layout, state, herdr, folders, go, pathButton },
   list.before(groupFilter.now, folderFilter.now);
   const herdrList = createHerdrSidebar(herdrPanel, {
     carryOut: herdr.carryOut,
-    open: go,
+    address,
     folders,
     toggleKept: herdr.toggleKept,
     lists: {
@@ -112,7 +112,7 @@ export function createSidebar({ layout, state, herdr, folders, go, pathButton },
     readMemory: async () => parseMemory(await askViewer('/api/tabs/memory')),
     now: () => Date.now(),
     rowOf: herdrList.rowOf,
-    open: go,
+    open: address.go,
   }, overlays);
   document.body.append(openTabs.element);
   const head = createSidebarHead({

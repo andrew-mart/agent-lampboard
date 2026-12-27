@@ -4,6 +4,7 @@
 // few seconds, a thousand rows long: a row that shows what it showed is left as it is (kept-rows.js).
 import { formatAgo } from '../model/format.js';
 import { placeOf } from '../model/herdr.js';
+import { sessionAddress } from '../model/page-address.js';
 import { storyAt, storyOf } from '../model/stories.js';
 import { splitTabIcon } from '../model/tab-icon.js';
 import { h } from './dom.js';
@@ -42,7 +43,7 @@ export function createSessionList(element, { more }) {
     if (workspace !== undefined) where.prepend(h('span', { className: 'session-workspace', text: splitTabIcon(workspace).name }));
     // Codex's sessions and agy's conversations among Claude Code's
     if (agent !== 'claude') where.prepend(h('span', { className: 'session-agent', text: agent }));
-    const link = h('a', { className: 'session-item', attrs: { href: `#/${id}` } }, [
+    const link = h('a', { className: 'session-item', attrs: { href: sessionAddress(id) } }, [
       h('span', { className: 'session-title' }, [...workspaceIconOf(icon), title]),
       h('span', { className: 'session-sub' }, [where, h('span', { text: isClosed ? `closed · ${ago}` : ago })]),
     ]);

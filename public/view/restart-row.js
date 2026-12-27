@@ -6,6 +6,7 @@ import { compactAtOf } from '../model/agy-compact.js';
 import { askerNames } from '../model/composer.js';
 import { placeOf } from '../model/herdr.js';
 import { isRecord } from '../model/narrow.js';
+import { paneAddress } from '../model/page-address.js';
 import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -23,10 +24,9 @@ const askingMs = 5000;
  * @param {string} sessionId
  * @param {object} actions
  * @param {import('../model/herdr-commands.js').CarryOut} actions.carryOut
- * @param {(paneId: string) => void} actions.onExited — the agent quit: its pane, as herdr told it when Exit was pressed.
- *   Herdr looked at again once it quit has the session in no pane
+ * @param {import('./page-address.js').PageAddress['willLead']} actions.willLead — to the shell of an agent that quits
  */
-export function createRestartRow(sessionId, { carryOut, onExited }) {
+export function createRestartRow(sessionId, { carryOut, willLead }) {
   const compact = compactAtBox(sessionId, readAgyCompact(sessionId));
   /** @param {RestartLauncher} launcher @param {'none' | 'given'} variables @returns {Promise<Done>} */
   const restart = async (launcher, variables) => {
@@ -40,7 +40,7 @@ export function createRestartRow(sessionId, { carryOut, onExited }) {
     restartButton(sessionId, { variables: 'given', launcher: 'as-it-ran', restart }),
     restartButton(sessionId, { variables: 'none', launcher: 'other', restart }),
   ];
-  const exit = exitButton(sessionId, { exit: () => carryOut('exitSession', { session: sessionId }), onExited });
+  const exit = exitButton(sessionId, { exit: () => carryOut('exitSession', { session: sessionId }), willLead });
   const name = h('dt', { text: 'Restart' });
   const row = h('div', { className: 'head-detail' }, [name, h('dd', { className: 'head-restarts' }, [compact.element, ...restarts.map(({ button }) => button), exit.button])]);
   return {
@@ -194,9 +194,9 @@ function restartButton(sessionId, { variables: set, launcher, restart }) {
  * herdr tab. Once the agent quit it says so, until herdr no longer tells the agent in the tab — herdr takes a few
  * seconds to see it gone, and a press meanwhile finds nothing to quit — and the page goes on to the tab's terminal.
  * @param {string} sessionId
- * @param {{ exit: () => Promise<Done>, onExited: (paneId: string) => void }} how
+ * @param {{ exit: () => Promise<Done>, willLead: import('./page-address.js').PageAddress['willLead'] }} how
  */
-function exitButton(sessionId, { exit, onExited }) {
+function exitButton(sessionId, { exit, willLead }) {
   const button = h('button', { className: 'head-restart head-exit', attrs: { type: 'button' } });
   /** The agent in the session's tab, as herdr told it last. */
   let agent = 'Claude Code';
@@ -237,12 +237,14 @@ function exitButton(sessionId, { exit, onExited }) {
     settle();
     draw('ready');
     button.disabled = true;
+    // herdr looked at again once the agent quit has the session in no pane
     const from = paneId;
+    const lead = willLead();
     void exit().then((outcome) => {
       button.disabled = false;
       exited = outcome.ok;
       draw(outcome.ok ? 'exited' : 'failed');
-      if (outcome.ok && from !== undefined) onExited(from);
+      if (outcome.ok && from !== undefined) lead(paneAddress(from));
     });
   });
   return {

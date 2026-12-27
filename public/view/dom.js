@@ -45,6 +45,11 @@ export function byId(id, type) {
   return element;
 }
 
+/** Whether it is a field that the page's reader writes in, or a part of one: of a note's editor, say. @param {Element} element */
+export function isField(element) {
+  return element.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+}
+
 /** Whether the page is as narrow as a phone: what stands beside the feed on a wider one slides over it there (style.css). */
 export function isNarrow() {
   return matchMedia('(max-width: 820px)').matches;
@@ -53,6 +58,16 @@ export function isNarrow() {
 /** Whether the page is used by a finger rather than a mouse: on a phone, on a tablet, however wide. */
 export function isByTouch() {
   return matchMedia('(pointer: coarse)').matches;
+}
+
+/**
+ * Whether a key pressed in a field is an Enter that is meant: an input method takes one to end the word being composed, and the page
+ * hears of it, too. Such a key has the code 229; in Safari nothing else tells, the word over by then. A phone's keyboard has every
+ * word composed: its Enter comes with the last one open still, as itself — 13.
+ * @param {Pick<KeyboardEvent, 'key' | 'keyCode' | 'isComposing'>} event
+ */
+export function isEnterMeant({ key, keyCode, isComposing }) {
+  return key === 'Enter' && (isComposing ? keyCode === 13 : keyCode !== 229);
 }
 
 /** Whether the page shows its dark theme: the one chosen, or else the system's. */

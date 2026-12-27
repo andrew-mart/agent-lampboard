@@ -4,6 +4,7 @@
 import { commandNames, commandsAddress, readCommand } from '../public/model/herdr-commands.js';
 import { onOneLine } from '../public/model/herdr.js';
 import { statusOfTabs } from '../public/model/lamps.js';
+import { paneAddress, sessionAddress } from '../public/model/page-address.js';
 import { withIconUsed } from '../public/model/recent-icons.js';
 import { splitTabIcon } from '../public/model/tab-icon.js';
 import { ofSession } from './memory-line.js';
@@ -188,7 +189,7 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
    */
   const openedBeside = ({ tabs }, tab, opened) => {
     tabs.splice(tabs.indexOf(tab) + 1, 0, opened);
-    return { ...done, target: `#/pane/${opened.pane}` };
+    return { ...done, target: paneAddress(opened.pane) };
   };
 
   /** What does each command: at once, where a viewer waits for herdr. @type {{ [Name in CommandName]: (parts: PartsOf<Name>) => ReplyOf<Name> }} */
@@ -237,7 +238,7 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
       const workspace = openWorkspace(name);
       const tab = newTab(workspace, undefined, { ...startedWith(start), folder });
       workspace.tabs.push(tab);
-      return { ...done, target: `#/pane/${tab.pane}` };
+      return { ...done, target: paneAddress(tab.pane) };
     },
     renameWorkspace: onWorkspace((workspace, { label }) => labelled(workspace, label)),
     setWorkspaceIcon: onWorkspace((workspace, { icon }) => {
@@ -300,7 +301,7 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
       const workspace = workspaces.find(({ label }) => label === last?.place.workspace);
       if (last === undefined || workspace === undefined) return failed;
       workspace.tabs.push(newTab(workspace, last.place.tab, { session: last.session }));
-      return { ...done, target: `#/${session}` };
+      return { ...done, target: sessionAddress(session) };
     },
   };
   /** @type {<Name extends CommandName>(name: Name, parts: PartsOf<Name>) => ReplyOf<Name>} */

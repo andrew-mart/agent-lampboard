@@ -41,7 +41,7 @@ test('A new workspace is asked its folder first', () => {
 // "+" opens a workspace: its name, its folder, a terminal or Claude Code in it — and the page goes there.
 // A folder that is not there is said so and the form stays to be put right; a fresh look at herdr leaves it as it is
 test('A new workspace opens by its name in its folder, and the page goes there; one refused is put right in the form', async () => {
-  const element = window.document.createElement('div');
+  const element = window.document.body.appendChild(window.document.createElement('div'));
   /** @param {{ folder: string }} parts */
   const createWorkspace = ({ folder }) => (folder === 'D:/nowhere' ? { ok: false, error: 'no-folder' } : { ok: true, target: '#/pane/w5:p1' });
   const { asked, ...parts } = partsOfViews({ replies: { createWorkspace } });
@@ -102,7 +102,7 @@ test('A new workspace opens by its name in its folder, and the page goes there; 
 // A folder that is not there is offered to be made: the press makes it and opens the workspace there as first asked —
 // its name, what starts in it; one that cannot be made is said so; a folder typed anew takes the offer away
 test('A folder that is not there is offered to be made, and the workspace opened in it as first asked', async () => {
-  const element = window.document.createElement('div');
+  const element = window.document.body.appendChild(window.document.createElement('div'));
   /** @param {{ folder: string, create: boolean }} parts */
   const createWorkspace = ({ folder, create }) => {
     if (!create) return { ok: false, error: 'no-folder' };

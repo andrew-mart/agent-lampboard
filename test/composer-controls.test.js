@@ -252,13 +252,16 @@ test('Pictures pasted anywhere on the page, or dropped on the box, are attached;
   view.drawnAs({});
   const seen = [];
   const search = view.find('#search');
-  // what a browser tells of an element that is written in, and jsdom does not
-  const editor = Object.defineProperty(document.body.appendChild(document.createElement('div')), 'isContentEditable', { value: true });
+  // a note's editor has its words in lines, each an element of its own
+  const line = document.createElement('p');
+  const editor = document.body.appendChild(document.createElement('div'));
+  editor.setAttribute('contenteditable', 'true');
+  editor.append(line);
   t.after(() => editor.remove());
 
   seen.push([filesCome('paste', [shot, notes]), document.activeElement === view.input, view.asked()]);
   seen.push([filesCome('paste', [shot], view.input), filesCome('drop', [shot], view.find('.composer-box')), view.asked().length]);
-  seen.push([filesCome('paste', [notes]), filesCome('paste', []), filesCome('paste', [shot], search), filesCome('paste', [shot], editor), view.asked()]);
+  seen.push([filesCome('paste', [notes]), filesCome('paste', []), filesCome('paste', [shot], search), filesCome('paste', [shot], line), view.asked()]);
   view.drawnAs({}, ended);
   seen.push([filesCome('paste', [shot]), view.asked()]);
   // dropped, the browser would open it in place of the page

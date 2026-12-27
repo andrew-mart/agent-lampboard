@@ -163,6 +163,8 @@ export function watchPullDown(top, { follow, pulled }) {
   top.addEventListener(
     'touchstart',
     (event) => {
+      // one more beside the finger that pulls it
+      if (event.touches.length > 1) return;
       const touch = event.touches[0];
       start = touch === undefined ? undefined : { x: touch.clientX, y: touch.clientY };
       down = 0;
@@ -329,17 +331,19 @@ const swipeRestMs = 300;
  */
 export function watchFeedSwipe(view, area, { holds, follow, settle }) {
   /**
-   * Where the finger came down, how far it went sideways and how fast lately, and what under it scrolls sideways; none
-   * once it scrolls.
-   * @type {{ x: number, y: number, across: number, at: number, speed: number, taken: boolean, scrollers: readonly Element[] } | undefined}
+   * Which finger it is, by the browser's number for it, where it came down, how far it went sideways and how fast lately,
+   * and what under it scrolls sideways; none once it scrolls.
+   * @type {{ finger: number, x: number, y: number, across: number, at: number, speed: number, taken: boolean, scrollers: readonly Element[] } | undefined}
    */
   let start;
+  /** Where that finger is now, none once it is lifted. @param {TouchEvent} event */
+  const fingerIn = ({ touches }) => Array.from(touches).find(({ identifier }) => identifier === start?.finger);
   /** What the touch began on, its moves and lift listened to there; none between touches. */
   /** @type {GlobalEventHandlers | undefined} */
   let began;
   // not passive: once the feed follows the finger, the page is not to scroll under it
   const move = (/** @type {TouchEvent} */ event) => {
-    const touch = event.touches[0];
+    const touch = fingerIn(event);
     if (start === undefined || touch === undefined) return;
     const across = touch.clientX - start.x;
     const along = Math.abs(touch.clientY - start.y);
@@ -366,6 +370,8 @@ export function watchFeedSwipe(view, area, { holds, follow, settle }) {
     follow(across);
   };
   const letGo = (/** @type {TouchEvent} */ event) => {
+    // another was lifted beside it
+    if (fingerIn(event) !== undefined) return;
     forget();
     const went = start;
     start = undefined;
@@ -384,12 +390,16 @@ export function watchFeedSwipe(view, area, { holds, follow, settle }) {
   area.addEventListener(
     'touchstart',
     (event) => {
+      // one more beside the finger on the screen: the swipe is that one's
+      if (event.touches.length > 1) return;
+      // nobody told that the one before was lifted
+      if (start?.taken) settle(undefined);
       forget();
       const touch = event.touches[0];
       const away = touch !== undefined && touch.clientX > edgeWidth && touch.clientX < view.innerWidth - edgeWidth;
       // text selected: the finger is on its handles, drawing the selection, not the feed
       const selecting = view.getSelection()?.isCollapsed === false;
-      start = touch === undefined || !away || selecting || !holds(event.target) ? undefined : { x: touch.clientX, y: touch.clientY, across: 0, at: event.timeStamp, speed: 0, taken: false, scrollers: sidewaysScrollers(view, event.target) };
+      start = touch === undefined || !away || selecting || !holds(event.target) ? undefined : { finger: touch.identifier, x: touch.clientX, y: touch.clientY, across: 0, at: event.timeStamp, speed: 0, taken: false, scrollers: sidewaysScrollers(view, event.target) };
       const target = touchedElement(event.target);
       if (start === undefined || target === undefined) return;
       // a touch's moves and lift go to what it began on, on the page or no longer: a feed still loading draws itself

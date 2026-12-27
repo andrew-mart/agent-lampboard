@@ -30,9 +30,21 @@ registerHooks({
     const build = buildIn.exec(url)?.[1];
     if (url.includes('/@xterm/xterm/') && build !== undefined && reach.get(build)?.() === false) missing.add(url);
     if (missing.has(url)) throw new TypeError(`Failed to fetch dynamically imported module: ${url}`);
-    return nextLoad(url, context);
+    const loaded = nextLoad(url, context);
+    return url.includes('/@xterm/xterm/') ? { ...loaded, source: asInBrowser(String(loaded.source)) } : loaded;
   },
 });
+
+/**
+ * xterm.js takes itself for one in Node by the process there is, and asks no more what computer its browser is on: a Mac has
+ * keys of its own.
+ * @param {string} xterm — its source
+ */
+function asInBrowser(xterm) {
+  const isInNode = '"title"in process';
+  if (!xterm.includes(isInNode)) throw new Error('xterm.js tells in some other way now that it runs in Node');
+  return xterm.replace(isInNode, 'false');
+}
 
 /** What a window has from what it is made of, and a browser's scripts call without naming it. */
 const inheritedNames = /** @type {const} */ (['addEventListener', 'removeEventListener', 'dispatchEvent']);

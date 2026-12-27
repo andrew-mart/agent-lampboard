@@ -69,6 +69,24 @@ test('What cannot be read now stays as it was read last; what is read as none go
   assert.deepEqual(['usage', 'usage-codex'].map((id) => rowOf(id).hidden), [false, true]);
 });
 
+test('Two rows shown say whose they are, whichever of them cannot be read now', async () => {
+  const { refresh, rowOf } = rowsOfPage();
+  /** Whether each of the two shows, and has the mark of its agent. */
+  const rows = async (/** @type {Record<string, unknown>} */ answers) => {
+    told = answers;
+    await refresh();
+    return ['usage', 'usage-codex'].map((id) => [!rowOf(id).hidden, rowOf(id).querySelector('.usage-agent') !== null]);
+  };
+
+  const claudeRead = await rows({ '/api/usage': claude() });
+  const codexRead = await rows({ '/api/usage/codex': codex() });
+  const claudeReadAgain = await rows({ '/api/usage': claude() });
+  const codexHasNone = await rows({ '/api/usage/codex': {} });
+
+  assert.deepEqual([claudeRead, codexRead, claudeReadAgain], [[[true, false], [false, false]], [[true, true], [true, true]], [[true, true], [true, true]]]);
+  assert.deepEqual(codexHasNone[0], [true, false], 'the one row left needs no mark');
+});
+
 // The line runs blue to the nearer of how much is used and how much of the window has gone by, and from there to the farther
 // in a colour that says whether the use lags behind the time or runs ahead of it (style.css)
 test('The line of a meter tells how the use stands against the time', async () => {

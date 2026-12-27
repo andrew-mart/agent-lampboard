@@ -88,8 +88,8 @@ test('historyView_Should_ListConversationsOfShownSessionsTab_AndOpenOneClicked',
 });
 
 // The tabs closed, the latest first, each with its conversations, under a head of their own: Restore — an icon in the
-// row of the tab's latest conversation — opens the tab again in herdr, that conversation resumed, and shows it; herdr not
-// opening it is told on the tab. A row has its workspace's icon, the workspace named without it
+// row of the tab's latest conversation — opens the tab again in herdr, that conversation resumed; herdr not opening it is told
+// on the tab. A row has its workspace's icon, the workspace named without it
 test('historyView_Should_ListClosedTabs_AndRestoreOneWithItsLatestConversation', async () => {
   const history = {
     current: ranIn('term_x', 'open'),
@@ -117,7 +117,6 @@ test('historyView_Should_ListClosedTabs_AndRestoreOneWithItsLatestConversation',
         return [restores?.textContent === '' && restores.querySelector('svg') !== null ? restores.getAttribute('title') : 'no icon', ...rowsOf(tab)];
       }),
       reopened: [restoring.reopened, failing.reopened],
-      opened: [restoring.opened, failing.opened],
       told: failing.view.element.querySelector('.history-closed-tab .history-error')?.textContent,
     },
     {
@@ -127,7 +126,6 @@ test('historyView_Should_ListClosedTabs_AndRestoreOneWithItsLatestConversation',
         ['Restore: open the tab again in herdr, its latest conversation resumed — the others along', 'API reference — web · docs tinted', 'API outline — web · docs tinted'],
       ],
       reopened: [['docs'], ['deploy']],
-      opened: [['docs'], []],
       told: 'herdr did not open the tab.',
     },
   );
@@ -181,6 +179,14 @@ test('historyView_Should_ShowTabsSearchFinds_OpenAndClosed_InPlaceOfShownTab', a
       emptied: ['This tab', 'Coupon codes — web · checkout tinted running selected', 'Closed tabs', '🚀 Blue-green — infra · deploy tinted', 'Restore', 'API reference — web · docs tinted', 'Restore'],
     },
   );
+});
+
+// Pressed with Ctrl it opens in a tab of the browser's own, as any link
+test('A row of the history is a link to its conversation', () => {
+  const history = { first: ranIn('term_x', ago(300)), current: ranIn('term_x', 'open') };
+  const { view } = viewOf({ shown: 'current', history, titles: { first: 'Add the cart', current: 'Coupon codes' } });
+
+  assert.deepEqual([...view.element.querySelectorAll('.history-conversation')].map((row) => row.getAttribute('href')), ['#/current', '#/first']);
 });
 
 // Nothing seen in herdr yet — no herdr, or no tab with a conversation the viewer can show: the panel says so

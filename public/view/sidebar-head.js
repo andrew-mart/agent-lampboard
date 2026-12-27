@@ -3,6 +3,7 @@
 // the search, opened in place of the row; the other list, herdr's or every session's; what both lists have; and at the
 // row's end the list's own button: ⚙, the sessions list's options over it, or herdr's ＋ for a new workspace.
 import { h } from './dom.js';
+import { iconButton } from './icon-button.js';
 import { icon } from './icons.js';
 
 /** @typedef {'herdr' | 'sessions'} SidebarMode */
@@ -21,15 +22,13 @@ const otherList = /** @type {const} */ ({
  * @param {import('./overlays.js').Overlays} overlays
  */
 export function createSidebarHead({ row, searchRow, search, options, newWorkspace, tools, onMode }, overlays) {
-  /** @param {string} className @param {Parameters<typeof icon>[0]} iconName @param {string} name */
-  const button = (className, iconName, name) => h('button', { className: `icon-button ${className}`, title: name, attrs: { type: 'button', 'aria-label': name } }, [icon(iconName)]);
-  const opening = button('sidebar-options', 'sliders', 'Options of the list');
+  const opening = iconButton('sidebar-options', 'sliders', 'Options of the list');
   opening.setAttribute('aria-expanded', 'false');
-  const find = button('sidebar-find', 'search', "Search the sessions by title, folder or the start of a session's id");
-  const switching = button('sidebar-switch', otherList.sessions.icon, otherList.sessions.title);
+  const find = iconButton('sidebar-find', 'search', "Search the sessions by title, folder or the start of a session's id");
+  const switching = iconButton('sidebar-switch', otherList.sessions.icon, otherList.sessions.title);
   const buttons = h('div', { className: 'sidebar-tools' }, [find, switching, ...tools, h('span', { className: 'sidebar-own' }, [opening, newWorkspace]), options]);
   row.after(buttons);
-  const closing = button('search-close', 'cross', 'Close the search');
+  const closing = iconButton('search-close', 'cross', 'Close the search');
   searchRow.append(closing);
   /** The list shown now, and whether herdr is there to switch to. */
   /** @type {{ mode: SidebarMode, herdr: boolean }} */

@@ -21,6 +21,31 @@ async function openedThere(t) {
   return { page, told };
 }
 
+/** @typedef {Awaited<ReturnType<typeof openPage>>} Page */
+/** How the page comes to hear of the computer only later, and what has it hear then. @type {readonly { how: string, isGone: (page: Page) => Promise<void>, isBack: (page: Page) => Promise<void> }[]} */
+const heardLater = [
+  { how: 'Opened out of reach of the viewer', isGone: (page) => page.viewer.leaves(), isBack: (page) => page.viewer.comesBack() },
+  { how: 'Its first request for that lost under way', isGone: async (page) => page.viewer.hold('GET /api/machine', { times: 1 }), isBack: (page) => page.passes(25_000) },
+];
+for (const { how, isGone, isBack } of heardLater) {
+  test(`${how}, the page still learns what it can do on the computer, and how that parts a path`, async (t) => {
+    const page = await openPage(t, { sessions: [limits], files, herdr: { shop: { limits: { session: limits } } } }, { at: `#/${limits.id}` });
+    page.viewer.answers('GET /api/machine', { ...machine, separator: '\\', browse: ['D:\\dev'], sleep: 'Desk' });
+    /** Those of the buttons for that which the page shows. */
+    const offered = () => ["Open the session's folder in VS Code", "Open the session's folder in the computer's file manager", 'Put Desk to sleep…', 'Open a file or folder by its path'].filter((title) => page.texts(`[title="${title}"]`).length > 0);
+    await isGone(page);
+    await page.reload();
+    const before = offered();
+
+    await isBack(page);
+    const after = offered();
+    await page.press('New workspace');
+
+    assert.deepEqual([before.length, after.length], [0, 4]);
+    assert.equal(page.texts('[placeholder^="Folder: D:"]').length, 1);
+  });
+}
+
 test('A file in the side panel opens in the editor of the computer at its line; one the editor does not open says why', async (t) => {
   const { page, told } = await openedThere(t);
   await page.press(`${path}:2`);

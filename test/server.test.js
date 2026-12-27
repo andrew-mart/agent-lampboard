@@ -180,6 +180,14 @@ const webWorkspace = {
 const withPane = (tab, pane) => ({ ...webWorkspace, tabs: webWorkspace.tabs.map((one) => ({ ...one, ...tab, panes: one.panes.map((shown) => ({ ...shown, ...pane })) })) });
 
 /**
+ * A workspace with a second pane beside the one in its tab.
+ * @param {import('../public/model/herdr.js').HerdrWorkspace} workspace
+ * @param {Partial<import('../public/model/herdr.js').HerdrPane>} beside - what is other about it
+ * @returns {import('../public/model/herdr.js').HerdrWorkspace}
+ */
+const splitInTwo = (workspace, beside) => ({ ...workspace, tabs: workspace.tabs.map((tab) => ({ ...tab, panes: tab.panes.flatMap((pane) => [pane, { ...pane, ...beside }]) })) });
+
+/**
  * What a viewer under test is started with, and what goes on around it.
  * @typedef {object} ServerOptions
  * @property {string} [takenBack] See fakeComposer.
@@ -209,6 +217,7 @@ const withPane = (tab, pane) => ({ ...webWorkspace, tabs: webWorkspace.tabs.map(
  * @property {import('../server/api/computer.js').Power} [power]
  * @property {() => WebSocket} [connectVoice]
  * @property {string | undefined} [paneFolder] The folder of w1:p1's tab in herdr.
+ * @property {string} [besideFolder] The folder of w1:p2, in that tab beside it.
  * @property {string | undefined} [resting] The session in w1:p1, whose agent is at rest there.
  * @property {readonly import('../server/sessions.js').StartedSession[]} [started] The sessions that are open, whether their
  *   transcripts are written yet or not.
@@ -245,6 +254,7 @@ async function withServer(
     sessionStatus = undefined,
     statusRead = Promise.resolve(),
     paneFolder = undefined,
+    besideFolder,
     resting = undefined,
     started = [],
   } = {},
@@ -278,6 +288,7 @@ async function withServer(
   /** @type {[name: string, parts: object][]} */
   const carriedOut = [];
   const workspaceShown = () => {
+    if (besideFolder !== undefined) return splitInTwo(withPane({ folder: paneFolder ?? root }, {}), { id: 'w1:p2', folder: besideFolder, session: undefined });
     if (paneFolder !== undefined) return withPane({ folder: paneFolder }, { agent: 'codex', session: emptyThread });
     return resting === undefined ? webWorkspace : withPane({}, { status: 'done', session: resting });
   };
@@ -647,37 +658,6 @@ test('dialog_Should_PassAnswerFromViewerPage_And_RefuseKeys', async (t) => {
     { answered: [200, { ok: true }], refused: [400, 400, 400, 400, 400], calls: [['answer', sessionId, JSON.stringify(own)], ['answer', sessionId, JSON.stringify(onward)]] },
   );
 });
-
-// Of a long command the terminal may show a part alone, and the next one be alike in that. The agent writes nothing down while it waits
-// for an answer: what it wrote last tells the two apart. One shown whole tells itself: an agent may ask it while it works on
-for (const { shown, isPart, late } of [
-  { shown: 'in part', isPart: true, late: { ok: false, error: 'no-dialog' } },
-  { shown: 'whole', isPart: undefined, late: { ok: true } },
-]) {
-  test(`An answer to a question shown ${shown} is ${late.ok ? 'taken' : 'refused'} once the transcript went on`, async (t) => {
-    /** @type {string[]} */
-    const given = [];
-    const asked = { id: 'of-what-is-asked', lines: ['$ python3 -'], options: [{ label: 'Yes', current: true, takesWords: false }], effort: undefined, ways: [], sessionOnly: false, isPart };
-    const { file, base, port } = await withServer(t, {
-      terminal: {
-        liveState: async () => ({ state: 'live', status: 'busy', pane: 'w1:p1', dialog: asked, queued: [] }),
-        answer: async (_session, { dialog }) => {
-          given.push(dialog);
-          return { ok: true };
-        },
-      },
-    });
-    const idNow = async () => (await (await fetch(`${base}/api/live?session=${sessionId}`)).json()).dialog.id;
-    const answer = async (/** @type {string} */ dialog) => JSON.parse((await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, dialog, pressed: { option: 0 }, words: '' }))).body);
-
-    const [first, again] = [await idNow(), await idNow()];
-    await appendFile(file, promptLine('u2', 'The first command ran'));
-    await utimes(file, new Date(), new Date(Date.now() + 1000));
-    const outcomes = [await answer(first), await answer(await idNow())];
-
-    assert.deepEqual({ isSame: first === again, outcomes, given }, { isSame: true, outcomes: [late, { ok: true }], given: outcomes.filter(({ ok }) => ok).map(() => 'of-what-is-asked') });
-  });
-}
 
 // The page learns where sessions ran in herdr, closed ones included, to find them and open them again
 test('history_Should_TellWhereSessionsRanInHerdr', async (t) => {
@@ -2900,6 +2880,16 @@ test('branchAndChanges_Should_ReadPanesFolder_WhenAskedByPaneId', async (t) => {
   );
 });
 
+test('Over a terminal in a split tab the branch is that of its own pane, not of the first one', async (t) => {
+  const repo = await gitRepo();
+  await repo.commit({ 'cart.js': 'one\n' }, 'Add the cart');
+  const { base } = await withServer(t, { besideFolder: repo.dir });
+
+  const branches = await Promise.all(['w1:p1', 'w1:p2'].map(async (pane) => (await fetch(`${base}/api/branch?pane=${pane}`)).json()));
+
+  assert.deepEqual(branches, [{}, { branch: 'main' }]);
+});
+
 test('sessions_Should_SendOnlySessionsChangedSinceVersionPageHas', async (t) => {
   const { file, base } = await withServer(t);
   /** @param {string} since */
@@ -4185,6 +4175,18 @@ async function voiceViewer(t, {meeting = false, trigger = 'manual', frames = fal
   const loseDaemon = () => { for (const client of daemon.clients) client.terminate(); };
   return { call, stopped, methods, base, images, loseDaemon, watchUrl: base.replace('http:', 'ws:') + '/api/voice?session=' + emptyThread + '&watch=1' };
 }
+
+test('Voice is not joined with a session of another agent, though it runs in a pane', { timeout: 5000 }, async (t) => {
+  const { base } = await withServer(t);
+  const socket = new WebSocket(`${base.replace('http:', 'ws:')}/api/voice?session=${sessionId}`, { origin: base });
+
+  const status = await new Promise((done) => {
+    socket.on('unexpected-response', (_, reply) => done(reply.resume().statusCode));
+    socket.on('open', () => done('joined'));
+  });
+
+  assert.equal(status, 404);
+});
 
 // There is no call to follow, so it is closed at once; what it had sent by then is more than the line takes
 test('A reader of a voice call that is turned away ends nothing but itself', { timeout: 5000 }, async (t) => {

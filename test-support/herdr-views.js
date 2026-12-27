@@ -78,6 +78,8 @@ export const drawnFrom = (lit, told) => ({ lit, groups: { kind: 'all' }, opened:
 export function partsOfViews({ replies = {}, folders = {}, lists = {} } = {}) {
   /** @type {Asked[]} */
   const asked = [];
+  /** @param {string} target */
+  const open = (target) => void asked.push(['open', target]);
   /** @type {import('../public/model/herdr-commands.js').CarryOut} */
   const carryOut = async (name, parts) => {
     const sent = JSON.parse(JSON.stringify(parts));
@@ -88,7 +90,8 @@ export function partsOfViews({ replies = {}, folders = {}, lists = {} } = {}) {
   return {
     asked,
     carryOut,
-    open: (/** @type {string} */ target) => void asked.push(['open', target]),
+    // whoever asks for something waits for it here, and goes on to nothing else
+    address: { go: open, willLead: () => (/** @type {string} */ target) => (open(target), true) },
     /** @type {import('../public/view/folder-offers.js').Folders} */
     folders: {
       workedIn: () => [],

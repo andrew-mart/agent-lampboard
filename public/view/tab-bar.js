@@ -20,7 +20,7 @@ import { workspaceIconOf } from './workspace-icon.js';
 /**
  * @typedef {object} TabBarParts
  * @property {import('../model/herdr-commands.js').CarryOut} carryOut — resolves once the page shows the change
- * @property {(target: string) => void} open — goes to a page address
+ * @property {Pick<import('./page-address.js').PageAddress, 'go' | 'willLead'>} address — the page's
  * @property {import('./folder-offers.js').Folders} folders
  * @property {(pane: import('../model/herdr.js').HerdrPane) => void} toggleKept — its agent's lamp is kept lit to come back to, or
  *   let go out
@@ -53,7 +53,7 @@ function tabContent(tab) {
  * @param {TabBarParts} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createTabBar({ carryOut, open, folders, toggleKept, corner }, overlays) {
+export function createTabBar({ carryOut, address, folders, toggleKept, corner }, overlays) {
   /** How long each tab has been at work: its robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   const element = h('nav', { className: 'herdr-tab-bar', attrs: { 'aria-label': 'herdr tabs', hidden: '' } });
@@ -147,7 +147,7 @@ export function createTabBar({ carryOut, open, folders, toggleKept, corner }, ov
     },
     onDrop: (tab, place) => void carryOut('moveTab', { tab, place: placeAmongAll(tabsDrawn.shown, tabsDrawn.all, place) }).then(finish),
     onCancel: finish,
-    onto: ontoOtherWorkspace({ carryOut, open, given: () => given, done: finish }),
+    onto: ontoOtherWorkspace({ carryOut, open: address.go, given: () => given, done: finish }),
   });
 
   /**
@@ -252,12 +252,14 @@ export function createTabBar({ carryOut, open, folders, toggleKept, corner }, ov
       within: asking,
       yes,
       no,
-      close: () => carryOut('closeTab', { tab: tab.id }),
-      onClosed: () => {
+      close: async () => {
         const target = neighbour === undefined ? undefined : tabTarget(neighbour);
-        finish();
-        if (target !== undefined) open(target);
+        const lead = address.willLead();
+        const outcome = await carryOut('closeTab', { tab: tab.id });
+        if (outcome.ok && target !== undefined) lead(target);
+        return outcome;
       },
+      onClosed: finish,
       onRefused: () => {
         question.classList.add('failed');
         question.textContent = 'herdr did not close the tab.';
@@ -278,10 +280,11 @@ export function createTabBar({ carryOut, open, folders, toggleKept, corner }, ov
     if (busy) return;
     busy = true;
     button.disabled = true;
+    const lead = address.willLead();
     void overlays.keepOpen(popup, carryOut('duplicateTab', { tab: tab.id })).then((outcome) => {
       if (outcome.ok) {
+        lead(outcome.target);
         finish();
-        open(outcome.target);
         return;
       }
       busy = false;
@@ -325,7 +328,7 @@ export function createTabBar({ carryOut, open, folders, toggleKept, corner }, ov
   const startAdding = (beside) => {
     if (busy || openTab === undefined) return;
     busy = true;
-    const form = createNewTabForm({ within: popup, beside, installed: given?.lit ?? {}, carryOut, folders, recentIcons: recentIcons(), open }, overlays);
+    const form = createNewTabForm({ within: popup, beside, installed: given?.lit ?? {}, carryOut, folders, recentIcons: recentIcons(), willLead: address.willLead }, overlays);
     popup.replaceChildren(form.element);
     openPopup({ closesOn: 'click', onClose: redraw });
     form.focus();

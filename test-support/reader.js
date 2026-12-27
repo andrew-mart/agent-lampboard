@@ -26,7 +26,7 @@ export function createReader({ window: windowNow, device, settled, passes }) {
   const texts = (selector) => shown(selector).map(textOf);
   const root = () => windowNow().document.documentElement;
 
-  const pointerType = device === 'computer' ? 'mouse' : 'touch';
+  const pointerType = device === 'computer' || device === 'Mac' ? 'mouse' : 'touch';
   /**
    * A mouse — on a phone a finger — put down, moved or lifted.
    * @param {string} type @param {EventTarget} target @param {number} [at] - so far across the screen, and as far down
@@ -54,6 +54,20 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     await settled();
   };
   /**
+   * What is named so and can be pressed: a button, a link, a field — by the words on it, or its name on hover. In a row with
+   * buttons of its own a button's name is the button's.
+   * @param {string} name @param {{ in?: string, of?: string }} [where] - as for press
+   */
+  const pressableNamed = (name, { in: holder = 'body', of: message } = {}) => {
+    /** @param {Element} element */
+    const isOfMessage = (element) => message === undefined || messageOf(element) === message;
+    const found = shown(pressable).filter((element) => namesOf(element).includes(name) && element.closest(holder) !== null && isOfMessage(element));
+    const innermost = found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
+    const [only] = innermost;
+    if (only === undefined || innermost.length > 1) throw new Error(`${innermost.length} things to press are named "${name}"`);
+    return only;
+  };
+  /**
    * One of things in a row or a column dragged by the mouse and let go: past another of them, or on what takes it
    * elsewhere. jsdom lays nothing out: they stand a hundred pixels apart, both across and down.
    * @param {readonly Element[]} things @param {string} name — the one dragged @param {Element | undefined} target
@@ -78,35 +92,33 @@ export function createReader({ window: windowNow, device, settled, passes }) {
    */
   const stroke = async (target, from, to, meanwhile) => {
     const { Event } = windowNow();
-    /** @param {string} type @param {readonly [x: number, y: number]} at */
-    const touch = (type, [clientX, clientY]) => {
+    /** @param {string} type @param {readonly [x: number, y: number]} [at] - none: lifted, the finger is on the screen no more */
+    const touch = (type, at) => {
       const event = new Event(type, { bubbles: true, cancelable: true });
-      Object.defineProperty(event, 'touches', { value: [{ clientX, clientY }] });
+      Object.defineProperty(event, 'touches', { value: at === undefined ? [] : [{ identifier: 0, clientX: at[0], clientY: at[1] }] });
       target.dispatchEvent(event);
     };
     touch('touchstart', from);
     touch('touchmove', to);
     await settled();
     await meanwhile?.();
-    touch('touchend', to);
+    touch('touchend');
     await passes(300);
   };
 
   return {
     /**
-     * What is named so pressed: a button, a link, a field — by the words on it, or its name on hover. In a row with
-     * buttons of its own a button's name is the button's.
+     * What is named so pressed.
      * @param {string} name @param {{ in?: string, of?: string }} [where] - for a name many have; in: the selector of what
      *   holds it; of: the message of the feed it belongs to
      */
-    async press(name, { in: holder = 'body', of: message } = {}) {
-      /** @param {Element} element */
-      const isOfMessage = (element) => message === undefined || messageOf(element) === message;
-      const found = shown(pressable).filter((element) => namesOf(element).includes(name) && element.closest(holder) !== null && isOfMessage(element));
-      const innermost = found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
-      const [only] = innermost;
-      if (only === undefined || innermost.length > 1) throw new Error(`${innermost.length} things to press are named "${name}"`);
-      await press(only);
+    async press(name, where) {
+      await press(pressableNamed(name, where));
+    },
+    /** The cursor taken to a button by the Tab key. @param {string} name */
+    tabTo(name) {
+      const button = pressableNamed(name);
+      if (button instanceof windowNow().HTMLElement) takeCursor(button);
     },
     /** A link in what is written on, a note say, opened: pressed with Ctrl held. @param {string} words @param {{ in: string }} where */
     async follow(words, { in: holder }) {
@@ -206,7 +218,16 @@ export function createReader({ window: windowNow, device, settled, passes }) {
       // a key the page leaves to the browser: Escape closes a dialog there, unless the page would not have it
       const dialog = shown('dialog').at(-1);
       if (name === 'Escape' && isLeft && dialog instanceof HTMLDialogElement && dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
-      for (const key of [pressed.key, ...held]) cursor.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
+      // let go of where the cursor is by then
+      const now = document.activeElement ?? document.body;
+      for (const key of [pressed.key, ...held]) now.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
+      await settled();
+    },
+    /** Enter as an input method takes it, to end the word being composed: the page hears of the key, too. */
+    async endWord() {
+      const { document, KeyboardEvent } = windowNow();
+      const cursor = document.activeElement ?? document.body;
+      cursor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true }));
       await settled();
     },
     /**

@@ -34,8 +34,17 @@ const catalogs = {
   claude: [],
 };
 
-/** @param {'claude' | 'codex' | 'agy'} agent @returns {import('../public/model/herdr.js').HerdrLayout} */
-const runningIn = (agent) => ({
+/** @typedef {'claude' | 'codex' | 'agy'} Agent */
+
+/** A pane at rest. @param {string} id @param {Agent} agent @returns {import('../public/model/herdr.js').HerdrPane} */
+const paneOf = (id, agent) => ({ id, agent, status: 'idle', title: undefined, session: undefined, size: undefined, activity: undefined });
+/**
+ * The session in a pane, by its agent.
+ * @param {Agent} agent
+ * @param {Agent} [beside] - another one's pane, before it in the tab
+ * @returns {import('../public/model/herdr.js').HerdrLayout}
+ */
+const runningIn = (agent, beside) => ({
   herdr: true,
   workspaces: [
     {
@@ -44,7 +53,15 @@ const runningIn = (agent) => ({
       label: 'web',
       status: 'idle',
       activeTab: 'w2:t1',
-      tabs: [{ id: 'w2:t1', number: 1, label: 'shop', status: 'idle', panes: [{ id: 'w2:p1', agent, status: 'idle', title: undefined, session, size: undefined, activity: undefined }] }],
+      tabs: [
+        {
+          id: 'w2:t1',
+          number: 1,
+          label: 'shop',
+          status: 'idle',
+          panes: [...(beside === undefined ? [] : [paneOf('w2:p2', beside)]), { ...paneOf('w2:p1', agent), session }],
+        },
+      ],
     },
   ],
 });
@@ -54,7 +71,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 /**
  * The picker in the head over a session of an agent, which runs in herdr.
  * @param {import('node:test').TestContext} t
- * @param {'claude' | 'codex' | 'agy'} agent
+ * @param {Agent} agent
  * @param {{ takes?: (command: string) => Promise<boolean> }} [terminal] - whether it takes a command typed into it: it does,
  *   unless told
  */
@@ -127,6 +144,22 @@ test('The picker is there while the agent of the session runs in herdr, and the 
   assert.deepEqual([inAgy, before, over.loaded, over.picker.trigger.hidden], [true, [], ['/api/agy/models'], true]);
   assert.deepEqual(over.told, ['active changed', 'opened', 'opened', 'active changed']);
 });
+
+/** @type {readonly (readonly [Agent, Agent])[]} */
+const andAnother = [['claude', 'codex'], ['codex', 'claude'], ['agy', 'claude']];
+for (const [agent, another] of andAnother) {
+  test(`The picker of a session of ${agent} goes by the agent in its own pane, not by the one beside it`, (t) => {
+    const { picker } = pickerOver(t, agent);
+    const isThere = [];
+
+    for (const layout of [runningIn(agent, another), runningIn(another, agent)]) {
+      picker.show(layout);
+      isThere.push(!picker.trigger.hidden);
+    }
+
+    assert.deepEqual(isThere, [true, false]);
+  });
+}
 
 test('A model or an effort chosen shows at once, by /model typed into the terminal: the effort goes along as near as the model has it', async (t) => {
   const over = pickerOver(t, 'agy');

@@ -14,8 +14,8 @@ import { h } from './dom.js';
  */
 
 /**
- * @param {Promise<import('../model/machine.js').Machine | undefined>} own — what the viewer that served the page says of
- *   itself
+ * @param {Promise<import('../model/machine.js').Machine>} own — what the viewer that served the page says of itself, once it
+ *   has
  * @param {() => Promise<readonly import('../model/computers.js').ComputerNow[]>} askNow — which of them answer; none told
  *   when the viewer itself is out of reach
  * @returns {OtherComputers}
@@ -24,7 +24,7 @@ export function createOtherComputers(own, askNow) {
   /** @type {readonly import('../model/computers.js').OtherComputer[]} */
   let computers = [];
   const known = own.then((machine) => {
-    computers = machine?.computers ?? [];
+    computers = machine.computers;
   });
   return {
     nameOf: (path) => computerHolding(computers, path)?.name,
