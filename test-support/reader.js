@@ -106,6 +106,14 @@ export function createReader({ window: windowNow, device, settled, passes }) {
       if (only === undefined || innermost.length > 1) throw new Error(`${innermost.length} things to press are named "${name}"`);
       await press(only);
     },
+    /** A link in what is written on, a note say, opened: pressed with Ctrl held. @param {string} words @param {{ in: string }} where */
+    async follow(words, { in: holder }) {
+      const { MouseEvent } = windowNow();
+      const link = shown(`${holder} :is([data-href], [data-path])`).find((one) => textOf(one) === words);
+      if (link === undefined) throw new Error(`No link "${words}" to follow`);
+      link.dispatchEvent(new MouseEvent('mousedown', { ctrlKey: true, bubbles: true, cancelable: true }));
+      await settled();
+    },
     /** The first picture in the feed pressed. */
     async pressPicture() {
       const [picture] = shown('.scroller img');

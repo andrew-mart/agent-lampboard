@@ -7,7 +7,6 @@ import { currentIndex, stepTarget } from './model/outline.js';
 import { leftOut } from './model/folder-filter.js';
 import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
 import { parseWorkspaces } from './model/session-list.js';
-import { actionLabel, nextChoice } from './model/view-settings.js';
 import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
 import { createVoiceDock } from './view/voice.js';
@@ -46,7 +45,6 @@ import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js'
 import { afterLook, agentTold } from './model/after-look.js';
 import { answersSeen, keepToggled } from './model/lamps.js';
 import { createChime } from './view/chime.js';
-import { noteFilePath, parseFileCreated } from './model/notes.js';
 import { createKeptLamps, createSeenAnswers } from './view/lamp-marks.js';
 import { mountTerminal } from './view/terminal-view.js';
 import { openOfflineStore } from './view/offline-store.js';
@@ -57,31 +55,21 @@ import { createDocDock } from './view/doc-dock.js';
 import { rewindMessage } from './model/rewind.js';
 import { createOutline } from './view/outline-view.js';
 import { createOverlays } from './view/overlays.js';
-import { createNotesStore } from './view/notes-store.js';
-import { createPinsStore } from './view/pins-store.js';
-import { createViewerStore } from './view/viewer-store.js';
 import { createUnsavedNotice } from './view/unsaved-notice.js';
-import { createPinsView } from './view/pins-view.js';
 import { showPicturesPressed } from './view/picture.js';
-import { scopesOf } from './model/pins.js';
-import { createNotesView } from './view/notes-view.js';
-import { createDeskView } from './view/desk-view.js';
 import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
-import { deskRefusalOf, parseDeskState } from './model/desks.js';
 import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
-import { createNotePanel } from './view/note-panel.js';
-import { createNoteEditor } from './view/note-editor.js';
-import { fileRefFromHref, findFileRefs } from './model/file-ref.js';
+import { createNotesEditing } from './view/note-editor.js';
+import { createDesks } from './view/session-desk.js';
 import { fileLinkTarget } from './view/file-links.js';
-import { createNotesHistoryPanel } from './view/notes-history-view.js';
 import { h } from './view/dom.js';
 import { createFilePanel } from './view/file-panel.js';
 import { parseBranchChanges, parseFileDiff } from './model/branch-changes.js';
 import { projectOfFile } from './model/project.js';
-import { browsed, browsedProjectAt, pathsOnDisk, projectAt } from './view/viewer-files.js';
+import { browsed, browsedProjectAt, projectAt } from './view/viewer-files.js';
 import { createFileIcons } from './view/file-icons.js';
 import { parseMachine } from './model/machine.js';
 import { parseComputersNow } from './model/computers.js';
@@ -244,9 +232,6 @@ const diagnostics = createDiagnostics({
 });
 diagnostics.turn(settings.get('diagnostics') === 'on');
 settings.onChange('diagnostics', () => diagnostics.turn(settings.get('diagnostics') === 'on'));
-/** The notes' editor — a live preview or blocks — switched, for the notes and the markdown files alike. */
-/** @type {import('./view/file-editor.js').NotesEngine} */
-const notesEngine = { title: () => actionLabel('notes', settings.get('notes')), switch: () => settings.set('notes', nextChoice('notes', settings.get('notes'))) };
 /** The sessions and terminals opened lately, the latest first, as the browser keeps them for Ctrl+Tab. */
 const recentTabsKey = 'viewer.recentTabs';
 const recentTabsKept = 40;
@@ -306,6 +291,8 @@ state.watch(['layout', 'opened', 'isInSight', 'seen'], ({ layout, opened, isInSi
  * parts a path — asked before the page is made, which waits for it.
  */
 const machine = askViewer('/api/machine').then(parseMachine);
+/** The folders of its computer to open a new workspace or a new tab in. */
+const folders = createFolders(machine, () => state.now().history);
 /** The other computers whose files open here. */
 const otherComputers = createOtherComputers(machine, async () => parseComputersNow(await askViewer('/api/computers')));
 /** How long after a session is shown on a phone the feeds of the tabs beside it are put together, for a swipe. */
@@ -329,26 +316,44 @@ const iconOf = createFileIcons({ light: () => document.documentElement.dataset.t
 const places = createPlaceFinder(machine);
 // VS Code: the computer's own from a browser on it, else VS Code in the browser
 const vscodeOpener = createVsCodeOpener({ places, desktop: openDesktopVsCode, web: openWebVsCode });
-/**
- * The notes' editor, as the viewer's setting has it: a live preview, as Obsidian has it — CodeMirror — or blocks, as
- * Notion has them — Milkdown; a note's source in CodeMirror either way. Notes are edited in it, and markdown files in
- * the side panel.
- * @type {import('./view/note-editor.js').MountEditor}
- */
-const mountNotesEditor = async (host, options) =>
-  options.shown === 'preview' && settings.get('notes') === 'blocks'
-    ? (await import('./view/note-editor-blocks.js')).mountBlocksEditor(host, options)
-    : (await import('./view/note-editor-cm.js')).mountNoteEditor(host, options);
 /** The documents the side panel showed, put away under the feed as cards to open again, in any session (doc-dock.js). */
 const dock = createDocDock({ docs: () => filePanel.docs(), open: (key) => filePanel.showDoc(key), close: (key) => filePanel.forgetDoc(key), iconOf: (name) => iconOf(name, 'file', false) });
-const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, computers: otherComputers, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectAt(projectOfFile(path, page.folder())), folder: projectAt, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) }, folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) } }, overlays);
+/** What the notes are written in, and the markdown files in the side panel. */
+const notesEditing = createNotesEditing(settings, { open: (file) => filePanel.open(file), follow: (file) => filePanel.follow(file) });
+/** The desks beside the sessions: their notes, the files pinned. */
+const desks = createDesks({
+  panel: () => filePanel,
+  closeDrawer: drawers.close,
+  editing: notesEditing,
+  iconOf,
+  separator: folders.separator,
+  goTo: (sessionId) => address.go(`#/${sessionId}`),
+}, overlays);
+const filePanel = createFilePanel({
+  panel: byId('file-panel', HTMLElement),
+  layout,
+  onDocs: () => docsChanged(),
+  keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) },
+  openKeptNote: desks.openNote,
+  project: (path) => projectAt(projectOfFile(path, page.folder())),
+  folder: projectAt,
+  folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) },
+  markdownEditor: notesEditing.markdownFile,
+  notesEngine: notesEditing.engine,
+  editor: createEditorOpener(machine, places),
+  vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)),
+  fileManager: { places, show: (path) => void openFileManager({ path }) },
+  computers: otherComputers,
+  pins: desks.pins,
+  iconOf,
+}, overlays);
 // the documents put away before a reload, kept by this browser: in the dock as the page opens
 docsChanged();
 // the notes' editor switched — behind ⋯, over a note, over a markdown file: what the side panel has goes over to it, the
 // file being edited and its notes
 settings.onChange('notes', () => {
   filePanel.notesEditorChanged();
-  for (const note of filePanel.notes()) note.remakeEditor();
+  desks.remakeEditors();
 });
 // On a phone the side panel is a sheet over the session: pulled down by its top it follows the finger, and drawn far
 // enough it is put away — its document docked under the feed, to come back from there
@@ -521,19 +526,6 @@ function storageOrNone() {
 }
 
 function createPage() {
-  /** A note kept in the dock from before a reload, its card pressed: to open once the notes it is among are read. */
-  /** @type {{ noteId: string, sessionId: string } | undefined} */
-  let noteToOpen;
-  /** The history of the notes opened in the side panel last, and the session it was opened from. */
-  /** @type {{ session: string, list: import('./view/file-panel.js').ShownList } | undefined} */
-  let notesHistory;
-  /** The sessions whose notes the side panel is told of. @type {Set<string>} */
-  const notesTold = new Set();
-  /** What the side panel has of a session's notes drawn as they are now: it has it still once the session is left. @param {string} session */
-  const tellNotes = (session) => {
-    for (const note of filePanel.notes()) if (note.session === session) void filePanel.listChanged(note);
-    if (notesHistory?.session === session) void filePanel.listChanged(notesHistory.list);
-  };
   /** The session open, none while a terminal is, or nothing yet. @type {OpenSession | undefined} */
   let current;
   /** The session the feed was swiped to, until it is shown. */
@@ -630,8 +622,6 @@ function createPage() {
     lucideWords ??= askViewer(new URL('vendor/lucide/tags.json', document.baseURI).href).then(parseLucideTags);
     return lucideWords;
   };
-  /** The folders to open a new workspace or a new tab in. */
-  const folders = createFolders(machine, () => state.now().history);
   const herdrSidebar = createHerdrSidebar(herdrPanel, {
     carryOut,
     open: address.go,
@@ -1095,8 +1085,6 @@ function createPage() {
   /**
    * @typedef {object} OpenSession
    * @property {string} id
-   * @property {ReturnType<typeof createPinsStore>} pins
-   * @property {() => void} openKeptNote — the note that waits to be opened, if it is on its desk
    * @property {(point: string) => void} answerPoint
    * @property {(command: string) => void} putCommand
    * @property {() => void} dispose
@@ -1166,166 +1154,9 @@ function createPage() {
     });
     outline.setBookmarks(bookmarks.list());
     const unsubscribe = bookmarks.onChange(() => outline.setBookmarks(bookmarks.list()));
-    // the notes of the session's project folder, first in the outline, each its own way: in full, or set apart — listed
-    // by its name, the name opening it in the side panel, written there from the start; each in its editor, always there
-    // to be typed in; their history in the panel too, any change undone
-    /** The editors of the notes in full: made anew when another editor is chosen in the settings. */
-    /** @type {Set<import('./view/note-editor.js').NoteEditor>} */
-    const noteEditors = new Set();
-    const remakeNoteEditors = () => noteEditors.forEach((editor) => editor.remake());
-    const stopRemaking = settings.onChange('notes', remakeNoteEditors);
-    /**
-     * A note's editor, as it reads — the one chosen in the settings: CodeMirror's live preview, its marks giving way
-     * where the cursor is, or Milkdown's blocks; its source CodeMirror's always.
-     * @param {'panel' | 'outside'} origin — whether the editor is inside the side panel (links keep a way back) or outside
-     * @returns {import('./view/notes-view.js').EditorOf}
-     */
-    const noteEditorOf = (origin) => ({ text, save }) =>
-      createNoteEditor({
-        text,
-        shown: 'preview',
-        placeholder: 'Markdown: # a heading, - a list, ``` code',
-        save,
-        onOpen: (target) => openFromNote(target, origin),
-        mount: mountNotesEditor,
-      });
-    /** @type {import('./view/notes-view.js').EditorOf} */
-    const editorInFull = (note) => {
-      const editor = noteEditorOf('outside')(note);
-      noteEditors.add(editor);
-      return {
-        ...editor,
-        dispose: () => {
-          noteEditors.delete(editor);
-          editor.dispose();
-        },
-      };
-    };
-    /** A note set apart opened in the side panel. @param {string} noteId */
-    const openNote = (noteId) => {
-      const noteNow = () => notes.now().find((one) => one.id === noteId);
-      const panel = createNotePanel({
-        toFile: {
-          path: () => {
-            const shown = noteNow();
-            const where = folder();
-            return shown === undefined || where === undefined ? '' : noteFilePath(where, shown);
-          },
-          create: async (path, content, replace) => parseFileCreated(await tellViewer('/api/file/create', { path, content, replace })),
-        },
-        engine: notesEngine,
-        note: noteNow,
-        edit: (shownId, written) => notes.edit(shownId, written),
-        rename: (shownId, name) => notes.rename(shownId, name),
-        remove: (shownId) => notes.remove(shownId),
-        // a note removed — here or elsewhere — is left at once: the side panel put away, if it shows it
-        leave: () => filePanel.forgetDoc(`note:${noteId}`),
-        // the note put on another desk around: gone from this one, the panel leaves it as the notes are read anew
-        toDesk: {
-          others: () => desk.now().offered.filter(({ path }) => path !== desk.now().current?.path),
-          move: (path) => notes.toDesk(noteId, path),
-        },
-        editorOf: noteEditorOf('panel'),
-      }, overlays);
-      drawers.close();
-      filePanel.showNote({ ...panel, id: noteId, session: id });
-      return panel;
-    };
-    // The session's desk, named over its notes (desks.js): another taken up, one made, the desk moved — its notes and
-    // the files pinned on it read anew. Read as the session opens, as the window is come back to, and while there is
-    // none, as a note or a file pinned makes one.
-    const desk = createViewerStore({
-      address: '/api/desk',
-      session: id,
-      parse: parseDeskState,
-      /** @param {import('./model/desks.js').DeskChange} what */
-      body: (what) => what,
-    });
-    const deskView = createDeskView({
-      change: async (what) => {
-        // what was changed at this desk is told first: the viewer takes a change to the one the session is at by then
-        for (const editor of noteEditors) editor.save();
-        for (const note of filePanel.notes()) if (note.session === id) note.save();
-        const [hasNotes, hasPins] = await Promise.all([notes.flush(), pins.flush()]);
-        if (!hasNotes || !hasPins) return 'unsaved';
-        const outcome = await desk.change(what);
-        // whatever came of it: one the viewer did not answer may have been made all the same
-        notes.reload();
-        pins.reload();
-        return outcome.ok ? undefined : deskRefusalOf(outcome.error);
-      },
-      foldersOnDisk: pathsOnDisk,
-    }, overlays);
-    desk.onChange(deskView.show);
-    const afterDeskWrite = () => {
-      if (desk.now().current === undefined) desk.reload();
-    };
-    const notesView = createNotesView({
-      desk: { label: deskView.label, panel: deskView.panel },
-      // a note written set apart, in the side panel, the cursor in it: unfolded, it shows in full here
-      add: () => openNote(notes.add('', 'panel', '')).focus(),
-      edit: (noteId, written) => notes.edit(noteId, written),
-      remove: (noteId) => notes.remove(noteId),
-      open: openNote,
-      setShown: (noteId, shown) => notes.setShown(noteId, shown),
-      move: (noteId, before) => notes.move(noteId, before),
-      editorOf: editorInFull,
-      showHistory: () => {
-        const list = createNotesHistoryPanel({ steps: () => notes.history(), undo: (step) => notes.undo(step) });
-        notesHistory = { session: id, list };
-        drawers.close();
-        filePanel.showNotesHistory(list);
-      },
-    }, overlays);
-    let isRead = false;
-    const notes = createNotesStore(id, (list) => {
-      isRead = true;
-      openKeptNote();
-      notesView.show(list);
-    }, afterDeskWrite);
-    /** The note whose card was pressed, if it is here. Gone from the desk it was on, it has no card any more. */
-    const openKeptNote = () => {
-      if (noteToOpen === undefined) return;
-      const { noteId, sessionId } = noteToOpen;
-      const isHere = notes.now().some((one) => one.id === noteId);
-      if (!isHere && (sessionId !== id || !isRead)) return;
-      noteToOpen = undefined;
-      if (isHere) openNote(noteId);
-      else filePanel.forgetDoc(`note:${noteId}`);
-    };
-    if (!notesTold.has(id)) {
-      notesTold.add(id);
-      notes.hearForGood(() => tellNotes(id));
-    }
-    outlineElement.prepend(notesView.element);
-    // the files pinned beside the session, under its notes: its own and its desk's, opened in the side panel
-    const pinsView = createPinsView({
-      pathsOnDisk,
-      open: (path) => {
-        drawers.close();
-        filePanel.open({ path, line: undefined, endLine: undefined });
-      },
-      openFolder: (path) => {
-        drawers.close();
-        filePanel.showFolder(path);
-      },
-      unpin: (path) => pins.unpin(path),
-      pinPath: (scope, path) => pins.pin(scope, path),
-      rename: (path, name) => pins.rename(path, name),
-      move: (path, place) => pins.move(path, place),
-      iconOf: (name) => iconOf(name, 'file', false),
-      // the path to pin starts at the desk's folder — before there is a desk, the session's — as the viewer's computer
-      // writes paths
-      startPath: () => {
-        const where = desk.now().current?.folder ?? folder();
-        return where === undefined ? undefined : `${where.replace(/[\\/]+$/, '')}${folders.separator()}`;
-      },
-    }, overlays);
-    const pins = createPinsStore(id, (now) => {
-      pinsView.show(now);
-      filePanel.pinsChanged();
-    }, afterDeskWrite);
-    notesView.element.after(pinsView.element);
+    // the notes and the files pinned stand over the flags and the prompts
+    const desk = desks.beside(id, folder);
+    outlineElement.prepend(...desk.elements);
     const spy = createScrollSpy(scroller, () => view.promptElements(), outline.setCurrent);
     // While the history loads, finding the prompt on screen would lay out the growing feed on every frame:
     // the outline learns it once the feed is loaded.
@@ -1464,16 +1295,11 @@ function createPage() {
       composer.dispose();
       tasks.dispose();
       unsubscribe();
-      notes.dispose();
       desk.dispose();
-      stopRemaking();
-      pins.dispose();
       spy.dispose();
     };
     current = {
       id,
-      pins,
-      openKeptNote,
       place: () => view.place(),
       keepPlace: (change) => view.keepPlace(change),
       step: (direction) => {
@@ -1557,8 +1383,6 @@ function createPage() {
   });
 
   return {
-    /** The files pinned beside the open session, none while no session is open. */
-    pins: () => current?.pins,
     /** The open session's id, none while no session is open. */
     openId: () => current?.id,
     /** The open session's folder, none while no session is open or its folder is not known. */
@@ -1625,17 +1449,6 @@ function createPage() {
       const { recentTabs } = state.now();
       state.change({ opened, ...(opened && { recentTabs: noteOpened(recentTabs, opened, recentTabsKept) }) });
       if (opened !== undefined) writeStorage(recentTabsKey, JSON.stringify(state.now().recentTabs));
-    },
-    /**
-     * A note kept in the dock from before a reload, opened again: in the session open now if its desk holds it, else in
-     * the session it was opened from, once that one's notes are read.
-     * @param {string} noteId
-     * @param {string} sessionId
-     */
-    openNote(noteId, sessionId) {
-      noteToOpen = { noteId, sessionId };
-      current?.openKeptNote();
-      if (noteToOpen !== undefined && current?.id !== sessionId) address.go(`#/${sessionId}`);
     },
   };
 }
@@ -2235,25 +2048,6 @@ function labelled(button) {
 function parseLucideTags(json) {
   if (!isRecord(json)) return {};
   return Object.fromEntries(Object.entries(json).flatMap(([name, words]) => (Array.isArray(words) ? [[name, words.filter((word) => typeof word === 'string')]] : [])));
-}
-
-/**
- * What a link Ctrl+clicked in a note names: a file — its path in the text, a file: link, a path as a link's address —
- * opens in the side panel at its line; a page on the web in a tab of its own; any other address nowhere.
- * @param {import('./view/note-editor.js').OpenTarget} target
- * @param {'panel' | 'outside'} origin
- */
-function openFromNote(target, origin) {
-  /** @param {import('./view/file-links.js').FileTarget} file */
-  const openFile = (file) => (origin === 'panel' ? filePanel.follow(file) : filePanel.open(file));
-  if ('path' in target) {
-    openFile({ path: target.path, line: target.line, endLine: undefined });
-    return;
-  }
-  const [whole] = findFileRefs(target.href);
-  const file = fileRefFromHref(target.href) ?? (whole !== undefined && whole.index === 0 && whole.text === target.href ? whole : undefined);
-  if (file !== undefined) openFile({ path: file.path, line: file.line, endLine: undefined });
-  else if (/^(?:https?:|mailto:)/i.test(target.href)) window.open(target.href, '_blank', 'noopener,noreferrer');
 }
 
 /**
