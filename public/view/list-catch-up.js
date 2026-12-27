@@ -99,9 +99,9 @@ export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
     if (isChanged || isAnotherMinute) caughtUp();
   };
 
-  /** Only what changed is written over a copy that can go on. @param {Answer} answer */
+  /** Only what changed is written over a copy that can go on; the whole list takes its place. @param {Answer} answer */
   const save = (answer) => {
-    const delta = savedVersion === undefined ? undefined : { since: savedVersion, changed: answer.sessions };
+    const delta = answer.isWhole || savedVersion === undefined ? undefined : { since: savedVersion, changed: answer.sessions };
     void saved.saveList(sessions, answer.version, delta);
     savedVersion = answer.version;
   };
@@ -110,11 +110,13 @@ export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
 
   return {
     /**
-     * The browser's copy shown, if it says which version it is of: the viewer is asked for what changed since then.
-     * @returns {Promise<boolean>} — whether there is one
+     * The browser's copy shown, if it says which version it is of: the viewer is asked for what changed since then. A list the
+     * viewer has told meanwhile stands: it is newer.
+     * @returns {Promise<boolean>} — whether there is a list to open a session from
      */
     async restore() {
       const copy = await saved.readList();
+      if (version !== undefined) return true;
       if (copy?.version === undefined) return false;
       version = copy.version;
       savedVersion = copy.version;

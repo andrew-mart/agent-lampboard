@@ -21,8 +21,9 @@ const stillPage = {
  * The list of a page, its viewer played by the test, and a browser with this copy of the list.
  * @param {import('node:test').TestContext} t
  * @param {SavedList} [copy]
+ * @param {{ isRead?: Promise<void> }} [how] - isRead: once the browser has read it
  */
-function listOf(t, copy) {
+function listOf(t, copy, { isRead } = {}) {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   const viewer = createViewerByHand();
   const state = createPageState();
@@ -33,7 +34,10 @@ function listOf(t, copy) {
     page: stillPage,
     everyMs: 60_000,
     saved: {
-      readList: async () => copy,
+      async readList() {
+        await isRead;
+        return copy;
+      },
       saveList: async (sessions, version, delta) => void saves.push({ sessions: (delta?.changed ?? sessions).map(({ id }) => id), version, since: delta?.since }),
     },
     tell: state.change,
@@ -82,6 +86,33 @@ test('The copy the browser has shows at once; the viewer is asked for what chang
   assert.deepEqual([isRestored, restored], [true, ['api', 'docs']]);
   assert.deepEqual([asked, shown()], [{ since: '5' }, ['api', 'docs', 'web']]);
   assert.deepEqual(saves, [{ sessions: ['web'], version: 6, since: 5 }]);
+});
+
+// A phone may be seconds at reading it, and a page come into sight meanwhile asks the viewer at once
+test('A copy read only once the viewer has told its list does not take the place of that', async (t) => {
+  /** @type {() => void} */
+  let read = () => undefined;
+  const isRead = /** @type {Promise<void>} */ (new Promise((resolve) => (read = resolve)));
+  const { list, shown, answers } = listOf(t, { sessions: [web], version: 5, savedAt: 1 }, { isRead });
+
+  const restored = list.restore();
+  void list.look();
+  await answers({ version: 10, total: 2, sessions: [api, docs] });
+  read();
+
+  assert.deepEqual([await restored, shown()], [true, ['api', 'docs']]);
+  void list.look();
+  assert.deepEqual(await answers({ version: 11, total: 2, sessions: [] }), { since: '10' });
+});
+
+test('The whole list, asked for before the copy was read, takes the place of the copy as well: a session gone is not in it', async (t) => {
+  const { list, shown, saves, answers } = listOf(t, { sessions: [web], version: 5, savedAt: 1 });
+
+  void list.look();
+  await list.restore();
+  await answers({ version: 10, total: 2, sessions: [api, docs] });
+
+  assert.deepEqual([shown(), saves], [['api', 'docs'], [{ sessions: ['api', 'docs'], version: 10, since: undefined }]]);
 });
 
 test('A copy that does not say which version it is of shows only once the viewer does not answer, and the whole list is asked for', async (t) => {
