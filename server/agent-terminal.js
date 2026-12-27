@@ -25,9 +25,9 @@ import { succeeded } from './herdr.js';
  * @property {(screen: string) => string | undefined} [ownWordsIn] - what is typed on the line for one's own words, as much of it as is
  *   in view, where long ones push the question over them off a small screen
  *
- * @typedef {Terminal & { pane: string, box: PromptBox, status: () => Promise<string | undefined> }} AgentTerminal — with the
- *   agent's prompt box, to type into; status: what the agent does there now, as it tells itself (busy, idle); none: it has the
- *   pane's keys no more
+ * @typedef {Terminal & { pane: string, box: PromptBox, status: () => Promise<string | undefined>, typedAs?: (text: string) => string }} AgentTerminal —
+ *   with the agent's prompt box, to type into; status: what the agent does there now, as it tells itself (busy, idle); none: it has
+ *   the pane's keys no more; typedAs: the words that a text goes there as, where those are others
  */
 
 /**

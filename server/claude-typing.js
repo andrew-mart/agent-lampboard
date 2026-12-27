@@ -44,8 +44,8 @@ export function backspacesFor(text) {
   return [...new Intl.Segmenter().segment(wordsOf(text).replace(markLike, '\u25aa'))].length;
 }
 
-/** The words that stand in the box for a text. @param {string} text */
-function wordsOf(text) {
+/** The words that a text is typed as, and that stand there for it. @param {string} text */
+export function wordsOf(text) {
   return text.replaceAll('\t', '    ').replace(/\\$/, '\\ ');
 }
 

@@ -5,7 +5,7 @@ import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from '
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox, textInBox } from './claude-screen.js';
-import { asTyped, backspacesFor } from './claude-typing.js';
+import { asTyped, backspacesFor, wordsOf } from './claude-typing.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { byLetters, clearDraft, emptyBox, erase, erasedLooks, isAtItsEnd, isEmpty, isInBox, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
@@ -35,6 +35,7 @@ function claudeTerminal(pane, waitingSince) {
     },
     /** @param {string} text */
     text: (text) => pane.type(asTyped(text)),
+    typedAs: wordsOf,
     box: {
       ...claudeBox,
       /** @param {string} screen */

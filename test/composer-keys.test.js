@@ -1274,11 +1274,11 @@ test('A prompt that shows nowhere on the screen is not entered', async () => {
 
 // A prompt that went into a question of choices stands on its line for words of one's own, the cursor there, where a digit picks no
 // answer: the letters are taken out again, and the page can answer the question. One of many lines makes the question taller than
-// the screen: its keys alone tell of it then
+// the screen: its keys alone tell of it then. Four blanks stand there for a tab, and one more behind a \ at the end
 test('A question a prompt went into is left to be answered', async () => {
   const short = 'fix the flaky test';
   const tall = Array.from({ length: 60 }, (_, at) => `Water bed ${at + 1}`).join('\n');
-  const outcomes = await Promise.all([short, tall].map(async (prompt) => {
+  const outcomes = await Promise.all([short, tall, 'if (dry) {\n\twater(bed);\n}\nin C:\\beds\\'].map(async (prompt) => {
     const terminal = simulatedClaude({ shows: 'question' });
     const composer = claudeIs('busy')(showing(terminal, ({ look, sent }) => {
       // the question comes up right after the look at the box
@@ -1287,12 +1287,13 @@ test('A question a prompt went into is left to be answered', async () => {
     }));
 
     const sent = await composer.send(session, prompt);
+    const line = (await askedIn(composer))?.options.at(-1)?.label;
     const answered = await answering('Green')(composer);
-    return { sent, answered, asksStill: (await askedIn(composer)) !== undefined, entered: terminal.sent.includes('enter'), last: terminal.sent.slice(-2) };
+    return { sent, line, answered, asksStill: (await askedIn(composer)) !== undefined, entered: terminal.sent.includes('enter'), last: terminal.sent.slice(-2) };
   }));
 
-  const left = { sent: { ok: false, error: 'asking' }, answered: { ok: true }, asksStill: false, entered: false, last: ['up', '2'] };
-  assert.deepEqual(outcomes, [left, left]);
+  const left = { sent: { ok: false, error: 'asking' }, line: 'Type something.', answered: { ok: true }, asksStill: false, entered: false, last: ['up', '2'] };
+  assert.deepEqual(outcomes, [left, left, left]);
 });
 
 // Answered in the terminal while the letters are taken out of it, the question is gone: no key goes after them, into the box — ↑ would

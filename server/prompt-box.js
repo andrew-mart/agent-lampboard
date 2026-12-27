@@ -132,7 +132,8 @@ async function takeOutOfQuestion(terminal, screen, text) {
     const answer = dialogOf(now)?.options.find((option) => option.current);
     return `${answer?.label ?? ''} ${answer?.detail ?? ''}`;
   };
-  if (!showsEndOf(chosen(screen), text) || !(await erase(terminal, [...text].length))) return;
+  const typed = terminal.typedAs?.(text) ?? text;
+  if (!showsEndOf(chosen(screen), text) || !(await erase(terminal, [...typed].length))) return;
   // a long text goes letter by letter, for seconds
   const isOut = (/** @type {string} */ now) => !asks(now) || (dialogOf(now) !== undefined && !startsDrawn(text, chosen(now)));
   const without = await settleWhileChanging(terminal, isOut, chosen, typedLooks);
