@@ -365,7 +365,7 @@ test('One that waits says how it stands: refused, it can be sent again; on its w
       { ...inLine, id: 'p2', after: 'p1' },
       { ...inLine, id: 'p3', refused: 'The session is no longer running.' },
       { ...inLine, id: 'p4', after: 'p0' },
-      { ...inLine, id: 'p5', told: true },
+      { ...inLine, id: 'p5', told: { lastInFeed: undefined } },
     ],
   });
 

@@ -34,8 +34,10 @@ const saidMs = 4000;
 /**
  * What the page is told of its boxes, shown or not.
  * @typedef {object} BoxPage
- * @property {(session: string, text: string, sentAt: number) => void} onTaken — a prompt is in the terminal of its session; sentAt:
- *   when its reader sent it, ms
+ * @property {(session: string, text: string, lastInFeed: string | undefined) => void} onTaken — a prompt is in the terminal of its
+ *   session, told of first when the agent had written down the one with this id last
+ * @property {(session: string) => string | undefined} lastInFeed — the id of the prompt that the agent of a session wrote down
+ *   last, as far as its feed on the page knows
  * @property {(side: string) => void} onSideOpened — Codex answers a question in a side conversation, a session of its own
  */
 
@@ -174,7 +176,8 @@ function createPromptBox(session, page) {
       putAfter(text);
       loadAgain(uploads.map(uploadAddress));
     },
-    onTaken: (text, sentAt) => page.onTaken(session, text, sentAt),
+    lastInFeed: () => page.lastInFeed(session),
+    onTaken: (text, lastInFeed) => page.onTaken(session, text, lastInFeed),
   });
   /**
    * What is in the box sent, or asked aside.

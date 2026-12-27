@@ -58,7 +58,7 @@ export function openPage(t, { after, agent = 'claude' } = {}) {
   const session = after?.session ?? `s${sessions}`;
   /** The prompts it was told the terminals took. @type {string[]} */
   const inFeed = [];
-  const boxes = createPromptBoxes({ onTaken: (_session, text) => inFeed.push(text), onSideOpened: nothing });
+  const boxes = createPromptBoxes({ onTaken: (_session, text) => inFeed.push(text), lastInFeed: nothing, onSideOpened: nothing });
   const box = boxes.of(session);
   /** What a view draws of it. @type {BoxState | undefined} */
   let drawn;

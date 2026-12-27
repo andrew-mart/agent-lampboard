@@ -99,7 +99,7 @@ test('What is sent behind the prompt in the field follows that, though its pictu
 
 test('A prompt under another id is the same one in the line, and nothing is told of it as told', () => {
   const outbox = lineWith(['p1', 'p2']);
-  outbox.put('p1', { told: true });
+  outbox.put('p1', { told: { lastInFeed: 'u1' } });
 
   outbox.goesByAnotherId('p1', 'It did not go.');
   const [first] = outbox.all();
@@ -114,9 +114,9 @@ test('A prompt under another id is the same one in the line, and nothing is told
 
 test('A page opened anew has all that is known of a prompt, but for what is of no such shape', () => {
   const outbox = createOutbox('s1');
-  const whole = prompt('p1', { how: { now: true, throughFile: true }, uploads: ['shot.png'], told: true });
+  const whole = prompt('p1', { how: { now: true, throughFile: true }, uploads: ['shot.png'], told: { lastInFeed: 'u1' } });
   outbox.add(whole);
-  outbox.add(prompt('p2', { told: true, picturesToCome: true }));
+  outbox.add(prompt('p2', { told: { lastInFeed: undefined }, picturesToCome: true }));
 
   const reopened = createOutbox('s1').all();
   const [kept] = JSON.parse(localStorage.getItem('viewer.outbox.s1') ?? '');
@@ -125,7 +125,7 @@ test('A page opened anew has all that is known of a prompt, but for what is of n
   const amongOthers = createOutbox('s1').all();
   localStorage.setItem('viewer.outbox.s1', '{"p1": {}}');
 
-  assert.deepEqual(reopened, [{ ...whole, after: undefined }, { ...prompt('p2', { told: true, picturesToCome: true }), after: 'p1' }]);
+  assert.deepEqual(reopened, [{ ...whole, after: undefined }, { ...prompt('p2', { told: { lastInFeed: undefined }, picturesToCome: true }), after: 'p1' }]);
   assert.deepEqual(amongOthers, [{ ...whole, after: undefined }, { id: 'p3', text: 'Odd', at, how: {}, after: undefined }]);
   assert.deepEqual(createOutbox('s1').all(), []);
 });

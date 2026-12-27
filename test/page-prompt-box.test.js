@@ -220,6 +220,24 @@ test('A prompt that the agent has written down stands in the feed once, though t
   assert.deepEqual([anew, times()], [1, 2]);
 });
 
+test('The same words sent once more, the page opened anew since, are a prompt of their own in the feed at once', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  /** The words go to the terminal again: how often the feed has them then. */
+  const goesOn = async () => {
+    await page.type('Go on');
+    await page.key('Enter');
+    return page.feed().filter((words) => words.includes('Go on')).length;
+  };
+  const seen = [await goesOn()];
+  await page.viewer.takes(checkout);
+
+  await page.reload();
+  seen.push(await goesOn(), await goesOn());
+  await page.viewer.takes(checkout);
+
+  assert.deepEqual([seen, page.feed().filter((words) => words === 'Go on').length], [[1, 2, 3], 3]);
+});
+
 test('A prompt that the agent has written down stands in the feed once, though the viewer does not answer for minutes after that', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   page.viewer.hold('POST /api/send', { times: 2 });

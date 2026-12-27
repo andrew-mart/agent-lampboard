@@ -235,11 +235,12 @@ const heads = createHeads({
 const outlines = createOutlines({ layout, onJump: drawers.close });
 /** What the prompt boxes of the sessions hold, whichever of them is shown. */
 const boxes = createPromptBoxes({
-  onTaken: (id, text, sentAt) => {
+  onTaken: (id, text, lastInFeed) => {
     // it shows in the feed at once, as sent, until the agent writes it down
-    column.feedOf(id)?.view.expectPrompt(text, sentAt);
+    column.feedOf(id)?.view.expectPrompt(text, lastInFeed);
     phrases.onSent();
   },
+  lastInFeed: (id) => column.feedOf(id)?.view.lastPrompt(),
   // /btw in Codex opens a side conversation: the page goes to it
   onSideOpened: (side) => address.go(`#/${side}`),
 });

@@ -35,14 +35,16 @@ const waitsForReader = 'It may be in the terminal already: take it back once the
  * @property {() => 'here' | 'elsewhere' | 'nowhere'} draftWritten — where the words that the browser keeps of the box were written
  *   last: by this page, or by another one since; nowhere: it keeps none
  * @property {(prompt: Waiting) => void} takeIn — a prompt out of the line goes into the box, after what it holds
- * @property {(text: string, sentAt: number) => void} onTaken — a prompt is in the terminal; sentAt: when its reader sent it, ms
+ * @property {() => string | undefined} lastInFeed — the prompt that the agent wrote down last, by its id, as far as the page knows
+ * @property {(text: string, lastInFeed: string | undefined) => void} onTaken — a prompt is in the terminal; lastInFeed: as the viewer
+ *   was first told of it
  */
 
 /**
  * @param {string} session
  * @param {BoxAround} box
  */
-export function createBoxPrompts(session, { held, set, say, look, draftWritten, takeIn, onTaken }) {
+export function createBoxPrompts(session, { held, set, say, look, draftWritten, takeIn, lastInFeed, onTaken }) {
   /** The one that the viewer is being told of, by its id. @type {string | undefined} */
   let going;
   /** The line as the browser has it now, another tab changing it too, but for the prompt that stands in the field. */
@@ -166,11 +168,11 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
 
   /** @param {Waiting} prompt @returns {Promise<boolean>} — whether the next one may go */
   const goes = async (prompt) => {
-    const { id } = prompt;
+    const { id, told = { lastInFeed: lastInFeed() } } = prompt;
     const isInField = held().sending?.id === id;
     const isTooLate = !isInField && prompt.how.now === true && Date.now() - Date.parse(prompt.at) > atOnceMs;
     going = id;
-    line.put(id, { told: true });
+    line.put(id, { told });
     // it may have gone in time, and the answer was lost
     const sent = await (isTooLate ? takePromptBack(session, id) : sendPrompt(session, prompt));
     going = undefined;
@@ -179,7 +181,7 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     const isTakenBack = isGone(id) || line.find(id)?.refused !== undefined;
     switch (sent.kind) {
       case 'taken':
-        leaves(prompt);
+        leaves({ ...prompt, told });
         return true;
       case 'refused':
         if (isInField) comesBack(prompt, sent.why, sent.missing);
@@ -200,10 +202,10 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
   };
 
   /** It is in the terminal. @param {Waiting} prompt */
-  const leaves = ({ id, text, at }) => {
+  const leaves = ({ id, text, told }) => {
     const isInField = held().sending?.id === id;
     line.leave(id);
-    onTaken(text, Date.parse(at));
+    onTaken(text, told?.lastInFeed);
     if (!isInField) return say('The prompt that waited went to the terminal.', 'ok');
     stands(undefined);
     signal('sent');

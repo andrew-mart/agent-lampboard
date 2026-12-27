@@ -105,7 +105,7 @@ function parsePrompt(item) {
     at,
     how: howOf(how),
     ...(refused === undefined ? {} : { refused }),
-    ...(told === true ? { told } : {}),
+    ...(isRecord(told) ? { told: { lastInFeed: text(told.lastInFeed) } } : {}),
     ...(Array.isArray(uploads) ? { uploads: uploads.filter((name) => typeof name === 'string') } : {}),
     ...(picturesToCome === true ? { picturesToCome } : {}),
   };

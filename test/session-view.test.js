@@ -643,7 +643,7 @@ test('mountSession_Should_ShowPromptSentFromPage_UntilClaudeWritesItDown', async
   await settled();
   const sentShown = () => [...view.element.querySelectorAll('.msg.user.sent .bubble-text')].map((bubble) => bubble.textContent);
 
-  view.expectPrompt('Check the  limits\nagain', Date.now());
+  view.expectPrompt('Check the  limits\nagain', 'u1');
   const meanwhile = sentShown();
   source.emit('entries', [prompt('u2', 'Check the limits again')]);
   await settled();
@@ -658,7 +658,7 @@ test('Of two prompts sent from the page the one written down is not shown as sen
   source.emit('open');
   source.emit('ready');
   await settled();
-  for (const words of ['Check the limits', 'Then commit']) view.expectPrompt(words, Date.now());
+  for (const words of ['Check the limits', 'Then commit']) view.expectPrompt(words, undefined);
 
   source.emit('entries', [prompt('u1', 'Check the limits')]);
   await settled();
@@ -668,28 +668,64 @@ test('Of two prompts sent from the page the one written down is not shown as sen
   assert.deepEqual(shown, ['Then commit']);
 });
 
-test('A prompt written down since it was sent is not shown as sent, too; other words are, and the same ones sent anew, each time', async (t) => {
+test('A prompt sent is looked for after the one that stood last in the feed when it went: the same words from before are not it, and each is found once', async (t) => {
   const { view, source } = await mounted(t, undefined);
+  const sentShown = () => view.element.querySelectorAll('.msg.user.sent').length;
   source.emit('open');
   source.emit('entries', [prompt('u1', 'Go on')]);
   source.emit('ready');
   await settled();
+  const last = view.lastPrompt();
+
+  view.expectPrompt('Go on', last);
+  const seen = [sentShown()];
+  source.emit('entries', [prompt('u2', 'Go on'), prompt('u3', 'Go on')]);
+  seen.push(sentShown());
+  // the answers to these came late: written down, one was, the other was not
+  view.expectPrompt('Go on', last);
+  seen.push(sentShown());
+  view.expectPrompt('Go on', last);
+  seen.push(sentShown());
+
+  assert.deepEqual([last, seen, view.lastPrompt()], ['u1', [1, 0, 0, 1], 'u3']);
+});
+
+test('A prompt sent before the feed is all there is looked for once it is: the latest entries first, then those before them, a part at a time', async (t) => {
+  const { view, feeds, source } = await mounted(t, undefined);
   const sentShown = () => view.element.querySelectorAll('.msg.user.sent').length;
-  const writtenAt = Date.parse(at);
+  view.expectPrompt('Go on', 'u5');
+  const seen = [sentShown()];
 
-  view.expectPrompt('Run the tests', writtenAt - 1000);
-  const otherWords = sentShown();
-  view.expectPrompt('Go on', writtenAt - 1000);
-  const heardLate = sentShown();
-  view.expectPrompt('Go on', writtenAt - 1000);
-  const twice = sentShown();
-  source.emit('entries', [prompt('u2', 'Go on'), prompt('u3', 'Then commit')]);
-  await settled();
-  view.expectPrompt('Then commit', writtenAt + 5 * 60_000);
-  const later = sentShown();
-  view.dispose();
+  source.emit('open');
+  source.emit('earlier', { count: 4 });
+  source.emit('entries', [prompt('u5', 'Go on')]);
+  source.emit('ready');
+  seen.push(sentShown());
+  const wider = feeds[1];
+  assert.ok(wider);
+  const last = view.lastPrompt();
+  wider.emit('open');
+  wider.emit('entries', [prompt('u1', 'Go on'), prompt('u2', 'Then commit')]);
+  seen.push(sentShown());
+  wider.emit('entries', [prompt('u4', 'Go on'), prompt('u5', 'Go on')]);
+  wider.emit('ready');
+  seen.push(sentShown());
+  wider.emit('entries', [prompt('u6', 'Go on')]);
+  seen.push(sentShown());
 
-  assert.deepEqual([otherWords, heardLate, twice, later], [1, 1, 2, 1]);
+  assert.deepEqual([seen, last], [[1, 1, 1, 1, 0], 'u5']);
+});
+
+test('A prompt sent after one that the feed does not go back to is looked for in all of it', async (t) => {
+  const { view, source } = await mounted(t, undefined);
+  source.emit('open');
+  source.emit('entries', [prompt('u8', 'Go on'), prompt('u9', 'Then commit')]);
+  source.emit('ready');
+
+  view.expectPrompt('Go on', 'u2');
+  view.expectPrompt('Edited in the terminal since', 'u2');
+
+  assert.equal(view.element.querySelectorAll('.msg.user.sent').length, 0);
 });
 
 // A call left without its output once the agent is at its prompt — agy, stopped, writes nothing of it — shows cut
@@ -739,7 +775,7 @@ test('mountSession_Should_LetGoOfPromptsSentAndNotWrittenDown_When_TabWentOnWith
   source.emit('entries', [prompt('u1', 'Question')]);
   source.emit('ready');
   await settled();
-  view.expectPrompt('/new', Date.now());
+  view.expectPrompt('/new', 'u1');
 
   view.forgetSent();
   const shown = [...view.element.querySelectorAll('.msg.user.sent')].length;
@@ -757,8 +793,8 @@ test('mountSession_Should_LetGoOfSlashCommandsSent_When_TerminalShowsDialog', as
   source.emit('entries', [prompt('u1', 'Question')]);
   source.emit('ready');
   await settled();
-  view.expectPrompt('/mcp', Date.now());
-  view.expectPrompt('Check the limits', Date.now());
+  view.expectPrompt('/mcp', 'u1');
+  view.expectPrompt('Check the limits', 'u1');
 
   view.forgetSentCommands();
   const shown = [...view.element.querySelectorAll('.msg.user.sent .bubble-text')].map((bubble) => bubble.textContent);
@@ -799,7 +835,7 @@ test('mountSession_Should_StopShowingCommandSentFromPage_When_ClaudeWritesItDown
   await settled();
   const sentShown = () => [...view.element.querySelectorAll('.msg.user.sent .bubble-text')].map((bubble) => bubble.textContent);
 
-  for (const text of ["! npm run deploy -- --env 'shop prod'", '!git status', '/model opus']) view.expectPrompt(text, Date.now());
+  for (const text of ["! npm run deploy -- --env 'shop prod'", '!git status', '/model opus']) view.expectPrompt(text, 'u1');
   const meanwhile = sentShown();
   source.emit('entries', [
     prompt('u2', "<bash-input> npm run deploy -- --env 'shop prod'</bash-input>"),
@@ -1007,9 +1043,10 @@ test('mountSession_Should_LetGoOfPromptSent_When_AnotherIsWrittenDownInItsPlace'
   await settled();
   const sentShown = () => [...view.element.querySelectorAll('.msg.user.sent .bubble-text')].map((bubble) => bubble.textContent);
 
-  view.expectPrompt('Check the limits', Date.now());
+  view.expectPrompt('Check the limits', 'u1');
   source.emit('reset', null);
   source.emit('entries', [prompt('u1', 'Question')]);
+  source.emit('cursor', cursor('t2', [prompt('u1', 'Question')]));
   await settled();
   const laidAnew = sentShown();
   source.emit('entries', [prompt('u2', 'Check the limits again — edited in the terminal')]);
@@ -1216,7 +1253,7 @@ test('What the program of a session says on its own, and what it has yet to writ
   await askForTranscript(view.element);
   const subagents = feeds.find((one) => one.wanted.agent === 'a1');
   for (const [type, data] of /** @type {const} */ ([['open'], ['entries', [instructions]], ['ready']])) subagents?.emit(type, data);
-  view.expectPrompt('Check the limits', Date.now());
+  view.expectPrompt('Check the limits', undefined);
 
   assert.deepEqual([inCopy, told()], [['Codex service message'], ['Codex service message', 'Codex service message', 'Sent — the terminal took it; waiting for Codex to write it down']]);
 });
