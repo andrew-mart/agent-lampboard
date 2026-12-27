@@ -151,6 +151,13 @@ test('openedAt_Should_ReadSessionOrPaneFromAddress', () => {
   );
 });
 
+// The viewer answers nothing about them
+test('An address that names what is no id, of a session or of a pane, opens neither', () => {
+  const misspelt = [`#/${'-'.repeat(36)}`, `#/${session.replace('-', '0')}`, `#/pane/${'w'.repeat(41)}`, '#/pane/w2:p1/x'];
+
+  assert.deepEqual(misspelt.map(openedAt), [undefined, undefined, undefined, undefined]);
+});
+
 /**
  * A workspace of one tab and one Claude pane, herdr telling them at the status given, the agent's changes counted 7.
  * @param {string} label

@@ -2,6 +2,7 @@
 // What herdr shows, as the page gets it from /api/herdr (server/herdr-view.js): workspaces, their tabs, the panes in
 // them — and in a pane with Claude Code, its session.
 import { parseIcon } from './icon-choice.js';
+import { isPaneId, isSessionId } from './ids.js';
 import { groupLamp, paneLamp } from './lamps.js';
 import { isRecord, text } from './narrow.js';
 import { splitTabIcon } from './tab-icon.js';
@@ -145,10 +146,10 @@ function sessionIdStarts(pane, wanted) {
  * @returns {Opened | undefined} — none: the session list
  */
 export function openedAt(hash) {
-  const session = /^#\/([0-9a-f-]{36})$/i.exec(hash)?.[1];
-  if (session !== undefined) return { kind: 'session', id: session };
-  const pane = /^#\/pane\/([\w:-]+)$/.exec(hash)?.[1];
-  return pane === undefined ? undefined : { kind: 'pane', id: pane };
+  const pane = /^#\/pane\/(.+)$/.exec(hash)?.[1];
+  if (isPaneId(pane)) return { kind: 'pane', id: pane };
+  const session = /^#\/(.+)$/.exec(hash)?.[1];
+  return isSessionId(session) ? { kind: 'session', id: session } : undefined;
 }
 
 /** The address that opens it, as openedAt reads it. @param {Opened} opened */
