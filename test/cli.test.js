@@ -7,10 +7,10 @@ import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { backgroundArguments, parseCommand } from '../cli/args.js';
+import { backgroundArguments, parseCommand, shortcutArguments } from '../cli/args.js';
 import { main, viewerPidFromHealth } from '../cli/main.js';
 import { chooseStateDir } from '../cli/serve.js';
-import { isTemporaryInstall } from '../cli/shortcut.js';
+import { commandLine, isTemporaryInstall } from '../cli/shortcut.js';
 import { agyHome } from '../test-support/agy-home.js';
 import { freePort } from '../test-support/free-port.js';
 import { listeningHerdr } from '../test-support/listening-herdr.js';
@@ -22,6 +22,24 @@ test('isTemporaryInstall_Should_RecognizeNpxCacheOnEverySystem', () => {
   assert.equal(isTemporaryInstall('/home/a/.npm/_npx/1f2e/node_modules/agent-lampboard/bin/agent-lampboard.js'), true);
   assert.equal(isTemporaryInstall('C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\agent-lampboard\\bin\\agent-lampboard.js'), false);
   assert.equal(isTemporaryInstall('D:\\dev\\agent-lampboard\\bin\\agent-lampboard.js'), false);
+});
+
+// By the rules of CommandLineToArgvW, which node.exe goes by too: a backslash is one wherever no quote follows, and before a
+// quote two are one, so that one at the end of a quoted argument would take the closing quote for a letter
+test('The arguments of a shortcut are written as Windows takes them apart again', () => {
+  const written = {
+    '--no-herdr': '--no-herdr',
+    '--browse=D:\\garden\\': '--browse=D:\\garden\\',
+    '--browse=D:\\my shed': '"--browse=D:\\my shed"',
+    '--browse=D:\\my shed\\': '"--browse=D:\\my shed\\\\"',
+    '--agy-command=agy --model "Gemini 4"': '"--agy-command=agy --model \\"Gemini 4\\""',
+    '--agy-command="C:\\my agy\\"': '"--agy-command=\\"C:\\my agy\\\\\\""',
+    '--agy-command="agy"': '"--agy-command=\\"agy\\""',
+    '': '""',
+  };
+
+  assert.deepEqual(Object.keys(written).map((argument) => commandLine([argument])), Object.values(written));
+  assert.equal(commandLine(Object.keys(written)), Object.values(written).join(' '));
 });
 
 test('chooseStateDir_Should_UseAgentLampboardByDefault_AndFallBackToExistingLegacyFolder', () => {
@@ -270,9 +288,9 @@ test('parseCommand_Should_ReadFileOfOtherComputers_AndRejectOneNotWhole', () => 
 
 // However it was given: by its short name, together with another, in one word with its value — the only way for a value that
 // begins with a dash — or more than once
-test('The viewer in the background is given every option that the command was', () => {
+test('The viewer in the background, and one that a shortcut starts, are given every option that the command was', () => {
   const options = [
-    ...['--palette', 'moss', '--no-herdr', '--start-menu', '--public-url', 'https://garden.example.com', '--public-url=https://shed.example.com:8443/'],
+    ...['--palette', 'moss', '--no-herdr', '--public-url', 'https://garden.example.com', '--public-url=https://shed.example.com:8443/'],
     ...['--claude-command', 'my-claude', '--claude-gpt-command', 'my-claude-gpt', '--codex-command', 'codex --yolo', '--agy-command=agy --model "Gemini 4"'],
     ...['--restart-env', 'GARDEN=beans', '--restart-env=SHED=', '--chatgpt-usage-file', '~/quota.json', '--vscode=-code', '--csharp-server', 'roslyn-language-server'],
     ...['--editor-command', '"/opt/Some Editor/editor" {path} {line}', '--browse', '/srv/garden', '--browse', '~/a shed', '--computers', '~/computers.json'],
@@ -282,11 +300,16 @@ test('The viewer in the background is given every option that the command was', 
     const started = commandOf(backgroundArguments([...given, ...options]));
     assert.deepEqual(started, { ...commandOf([...given, ...options]), action: 'serve', open: false });
   }
+  // a shortcut opens the browser, as this command does, unless it was told not to
+  for (const given of [['--install-shortcut'], ['--install-shortcut', '--start-menu', '--no-open', '--port', '7801']]) {
+    const started = commandOf(shortcutArguments([...given, ...options]));
+    assert.deepEqual(started, { ...commandOf([...given, ...options]), action: 'background', startMenu: false });
+  }
 });
 
 // Told in the terminal it was started from: in the background the mistake would be in the log alone, the viewer that ran
-// stopped already
-test('A mistake in the settings of the other computers starts no viewer, and stops none', async (t) => {
+// stopped already, and the window that a shortcut starts in is closed before anyone reads it
+test('A mistake in the settings of the other computers starts no viewer, stops none and makes no shortcut to one', async (t) => {
   const file = join(tempDir('cli-'), 'computers.json');
   await writeFile(file, '[{ "name": "PC" }]');
   let asked = 0;
@@ -301,9 +324,9 @@ test('A mistake in the settings of the other computers starts no viewer, and sto
   const told = t.mock.method(console, 'error', () => undefined);
 
   const exits = [];
-  for (const action of [[], ['--background'], ['--restart']]) exits.push(await main([...action, '--no-open', '--port', port, '--computers', file]));
+  for (const action of [[], ['--background'], ['--restart'], ['--install-shortcut']]) exits.push(await main([...action, '--no-open', '--port', port, '--computers', file]));
 
-  assert.deepEqual({ exits, asked }, { exits: [2, 2, 2], asked: 0 });
+  assert.deepEqual({ exits, asked }, { exits: [2, 2, 2, 2], asked: 0 });
   for (const { arguments: [line] } of told.mock.calls) assert.ok(String(line).includes(file), String(line));
 });
 

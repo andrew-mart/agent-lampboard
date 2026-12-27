@@ -208,16 +208,34 @@ function editorIn(text) {
 }
 
 /**
- * The arguments for the process that is the viewer in the background: each option as this command was given it, so that a new
- * one cannot be forgotten here. The action is left out, as that process just serves, and the browser is this one's to open.
+ * The arguments for the process that is the viewer in the background: it just serves, and the browser is this one's to open.
  * @param {readonly string[]} argv — what parseCommand has taken
  * @returns {string[]}
  */
 export function backgroundArguments(argv) {
+  return ['--no-open', ...viewerOptions(argv)];
+}
+
+/**
+ * The arguments for a shortcut to this command: it starts the viewer in the background.
+ * @param {readonly string[]} argv — what parseCommand has taken
+ * @returns {string[]}
+ */
+export function shortcutArguments(argv) {
+  return ['--background', ...viewerOptions(argv)];
+}
+
+/**
+ * What a command tells of the viewer: each option as it was given, so that a new one cannot be forgotten where the same viewer
+ * is started another way. What is to be done now is not among it: the action, and where a shortcut goes.
+ * @param {readonly string[]} argv
+ * @returns {string[]}
+ */
+function viewerOptions(argv) {
   const given = optionsIn(argv).tokens.filter((token) => token.kind === 'option');
-  const passedOn = given.filter(({ name }) => !actionFlags.some((flag) => flag === name));
+  const ofViewer = given.filter(({ name }) => name !== 'start-menu' && !actionFlags.some((flag) => flag === name));
   // a value in one word with its option: it may begin with a dash
-  return ['--no-open', ...passedOn.map(({ name, value }) => (value === undefined ? `--${name}` : `--${name}=${value}`))];
+  return ofViewer.map(({ name, value }) => (value === undefined ? `--${name}` : `--${name}=${value}`));
 }
 
 /**
