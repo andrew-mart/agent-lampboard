@@ -1291,6 +1291,17 @@ for (const [what, prompt, reads = prompt] of longPrompts) {
   });
 }
 
+// A phone makes one character of three dots, one that a terminal ends the lines with that it cuts
+test('A prompt that is an ellipsis alone goes once', async () => {
+  const outcomes = await Promise.all(agents.map(async (agent) => {
+    const terminal = atWork[agent].starts();
+    const { ok } = await atWork[agent].over(terminal).send(session, '…');
+    return { agent, ok, enters: terminal.sent.filter((one) => one === 'enter' || one === 'tab').length, queued: terminal.queued() };
+  }));
+
+  assert.deepEqual(outcomes, agents.map((agent) => ({ agent, ok: true, enters: 1, queued: ['…'] })));
+});
+
 // An agent would send nothing for it, or an empty message. What waits in the queue goes at once all the same
 test('A prompt with nothing in it to see is none', async () => {
   const outcomes = await Promise.all(agents.map(async (agent) => {

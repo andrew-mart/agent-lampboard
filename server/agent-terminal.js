@@ -196,7 +196,9 @@ export function lettersDrawn(text) {
  * @param {string} text
  */
 export function showsEndOf(shown, text) {
-  return squash(shown).includes(squash(text).slice(-24));
+  const end = squash(text).slice(-24);
+  // of an ellipsis alone nothing is left to look for
+  return end === '' ? shown.includes(text.trim()) : squash(shown).includes(end);
 }
 
 /** A terminal's escape sequence: a style or a cursor move (CSI), a link or a title (OSC). */
