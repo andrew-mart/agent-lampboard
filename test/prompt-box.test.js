@@ -497,6 +497,48 @@ test('A prompt given back is not sent before its pictures have come; one that do
   assert.deepEqual([page.shown().images.length, page.shown().can.send, page.shown().notice?.tone], [1, true, 'error']);
 });
 
+test('A prompt that came cut short comes back whole once each time, sent the same again too', async (t) => {
+  const page = openPage(t);
+  const cut = { ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } };
+  await page.open(cut);
+  // told until the viewer knows that it was taken: the box says so each time
+  await page.isLookedAt(cut);
+  const once = [page.shown().text, page.told()];
+  page.box.send();
+  await page.viewer.next('POST /api/send').answer(taken);
+  await page.viewer.next('GET /api/live').answer(idle);
+  const sent = page.shown().text;
+
+  await page.isLookedAt(cut);
+
+  assert.deepEqual([once, sent], [['Check the totals', ['POST /api/cut-taken', 'POST /api/cut-taken']], '']);
+  assert.deepEqual([page.shown().text, page.shown().wasCut], ['Check the totals', true]);
+});
+
+test('A prompt that came cut short is not put back again because the viewer was out of reach before it heard so', async (t) => {
+  const page = openPage(t);
+  const cut = { ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } };
+  await page.open(cut);
+  page.box.type('');
+  await page.viewer.next('POST /api/cut-taken').fail();
+  await page.isLookedAt(outOfReach);
+
+  await page.isLookedAt(cut);
+
+  assert.deepEqual([page.shown().text, page.told()], ['', ['POST /api/cut-taken']]);
+});
+
+test('A prompt cut short once more, at another place, comes back though the terminal was not looked at in between', async (t) => {
+  const page = openPage(t);
+  await page.open({ ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } });
+  page.box.send();
+  await page.viewer.next('POST /api/send').answer(taken);
+
+  await page.viewer.next('GET /api/live').answer({ ...idle, cut: { text: 'Check the totals', lost: 9, after: '' } });
+
+  assert.equal(page.shown().text, 'Check the totals');
+});
+
 // ---------- Prompts set aside, and side questions
 
 test('A prompt set aside is in the list of the box shown by then, and out of the draft', async (t) => {

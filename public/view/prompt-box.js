@@ -338,21 +338,21 @@ function createPromptBox(session, page) {
 
   // ---------- The looks at the terminal
 
-  /** The words of the one this box took last: told again, as the viewer has not heard so yet, it is not taken again. */
-  /** @type {string | undefined} */
+  /** The one this box took last, until the viewer tells of none: till then it is told again. @type {HeldCut | undefined} */
   let cutTaken;
   /**
    * The prompt that the agent got cut short, held whole by the viewer: put back, and the viewer told so, for no other page
    * to put it back too.
-   * @param {HeldCut} cut
+   * @param {HeldCut} told
    */
-  const takeCut = ({ text, cut }) => {
-    if (text === cutTaken) return;
-    cutTaken = text;
-    giveBack(text);
-    set({ wasCut: true });
-    say(promptCutMessage(cut, agent), 'error');
+  const takeCut = (told) => {
     void tellViewer('/api/cut-taken', { session });
+    // the same words may come cut short again, seldom at the same place
+    if (JSON.stringify(told) === JSON.stringify(cutTaken)) return;
+    cutTaken = told;
+    giveBack(told.text);
+    set({ wasCut: true });
+    say(promptCutMessage(told.cut, agent), 'error');
   };
   let looks = 0;
   /** Asks what the session's terminal shows now, and has what waits for it go. @returns {Promise<void>} */
@@ -367,6 +367,7 @@ function createPromptBox(session, page) {
     set({ terminal, queued: live?.state === 'live' ? live.queued : [], waiting: lineNow() });
     const cut = parseHeldCut(json);
     if (cut !== undefined) takeCut(cut);
+    else if (live !== undefined) cutTaken = undefined;
     // not while the agent asks something, or its terminal shows a thread that takes no prompt: it would go to that. What
     // waits for a session that does not run, and is not shown, is refused: it says why once the session is opened
     const isTime = live?.state === 'live' ? terminal.view.enabled : live !== undefined && draw === undefined;
