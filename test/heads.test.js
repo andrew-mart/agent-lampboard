@@ -52,6 +52,8 @@ const herdrWith = (pane = { agent: 'claude', session: id }, tab = {}) => ({
 });
 const noTab = { layout: parseHerdrLayout({ herdr: true, workspaces: [] }) };
 
+const notHere = () => assert.fail('nothing here opens the side panel');
+
 /** Lets what was asked for come, and what follows begin. */
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -73,7 +75,7 @@ function headsOf(t) {
     },
     settings: { controls: () => [], rareControls: () => [] },
     computer: createComputer(Promise.resolve({ instance: 'current', port: 7788, editor: false, vscode: true, separator: '/', browse: [], computers: [], sleep: 'Desk' })),
-    panel: () => assert.fail('nothing here opens the side panel'),
+    panel: { showProject: notHere, showChanges: notHere, showHistory: notHere },
     history: { element: window.document.createElement('div'), reload: async () => undefined, summary: () => undefined },
     toggleDrawer: () => undefined,
     go: () => undefined,

@@ -229,7 +229,7 @@ const heads = createHeads({
   herdr,
   settings,
   computer,
-  panel: () => filePanel,
+  panel: filePanel,
   history: historyView,
   toggleDrawer: drawers.toggle,
   go: address.go,

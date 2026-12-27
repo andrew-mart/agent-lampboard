@@ -24,8 +24,7 @@ import { branchOf, changesOf, projectAt } from './viewer-files.js';
  * @property {Pick<import('./herdr-catch-up.js').HerdrCatchUp, 'carryOut' | 'toggleKept' | 'archiveSide'>} herdr
  * @property {Pick<import('./settings.js').Settings, 'controls' | 'rareControls'>} settings — of the view
  * @property {Pick<import('./computer.js').Computer, 'load' | 'folderButtons' | 'powerButtons'>} computer — the viewer's
- * @property {() => Pick<import('./file-panel.js').FilePanel, 'showProject' | 'showChanges' | 'showHistory'>} panel — the side
- *   panel: it is made after the heads
+ * @property {Pick<import('./file-panel.js').FilePanel, 'showProject' | 'showChanges' | 'showHistory'>} panel — the side panel
  * @property {import('./file-panel.js').ShownList} history — the conversations of herdr's tabs, for the panel
  * @property {(name: import('./drawers.js').Drawer) => void} toggleDrawer
  * @property {(address: string) => void} go — the page goes there
@@ -60,11 +59,11 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
    * @param {{ first?: readonly HTMLElement[], inHerdr?: readonly HTMLElement[], openers?: readonly HTMLButtonElement[] }} [own] - a session's own
    */
   const buttonsOver = (opened, folder, { first = [], inHerdr = [], openers = [] } = {}) => {
-    const conversations = onPress(iconButton('head-history', 'history', "The tab's conversations, and the tabs closed"), () => panel().showHistory(history));
-    const changes = onPress(iconButton('head-changes', 'branch', "The branch's changes"), () => panel().showChanges(changesOf(opened)));
+    const conversations = onPress(iconButton('head-history', 'history', "The tab's conversations, and the tabs closed"), () => panel.showHistory(history));
+    const changes = onPress(iconButton('head-changes', 'branch', "The branch's changes"), () => panel.showChanges(changesOf(opened)));
     const files = onPress(iconButton('head-files', 'folder', "The project's files"), () => {
       const root = folder();
-      if (root !== undefined) panel().showProject(projectAt(root));
+      if (root !== undefined) panel.showProject(projectAt(root));
     });
     const toTab = onPress(iconButton('head-herdr-tab', 'shell', opened.kind === 'session' ? "Open the session's tab in herdr" : 'Open the tab in herdr'), () => {
       const place = placeOf(state.now().lit, opened);
