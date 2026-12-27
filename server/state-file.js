@@ -167,7 +167,7 @@ export function createStateFile(file, { what, empty, parse, startsOver, staysInM
 
   /** @param {string} target — is the broken file */
   const putAside = (target) => {
-    const aside = `${target}.broken-${new Date().toISOString().replaceAll(':', '-')}`;
+    const aside = `${target}.broken-${new Date().toISOString().replaceAll(':', '-')}-${randomUUID().slice(0, 8)}`;
     renameSync(target, aside);
     console.error(`${file} was put aside as ${aside}, for the ${what} in it could not be read`);
   };
