@@ -22,7 +22,7 @@ async function isSeen({ viewer }, live) {
 
 /** What waits was sent so long ago. @param {Page} page @param {number} ms */
 function isSentAgo({ session }, ms) {
-  const key = `viewer.outbox.${session}`;
+  const key = `viewer.prompts.${session}`;
   const line = JSON.parse(window.localStorage.getItem(key) ?? '[]');
   const at = new Date(Date.now() - ms).toISOString();
   window.localStorage.setItem(key, JSON.stringify(line.map((/** @type {object} */ prompt) => ({ ...prompt, at }))));
@@ -1604,7 +1604,7 @@ test('A prompt refused stands beside what another tab wrote in the box since, to
     await page.write('Run the tests');
     const other = openPage(t, { after: page });
     if (how !== 'nothing written') other.box.type('Half a thought');
-    if (how !== 'not told') window.dispatchEvent(new window.StorageEvent('storage', { key: `viewer.draft.${page.session}` }));
+    if (how !== 'not told') window.dispatchEvent(new window.StorageEvent('storage', { key: `viewer.box.${page.session}` }));
     if (how === 'typed on') page.box.type('Half a thought more');
 
     await page.viewer.next('POST /api/send').answer(refused);
@@ -1710,6 +1710,68 @@ test('What another tab writes in the box, and what waits to be sent from it, sho
 });
 
 // the browser tells a tab a moment later of what another one has kept
+/**
+ * A page of an older version, open in another tab still or gone, writes the words of its box under a name of its own, at each letter.
+ * @param {Page} page @param {string} words
+ */
+function olderWrites({ session }, words) {
+  window.localStorage.setItem(`viewer.draft.${session}`, words);
+  window.dispatchEvent(new window.StorageEvent('storage', { key: `viewer.draft.${session}` }));
+}
+/** What it finds there, its box opened again. @param {Page} page */
+const olderFinds = ({ session }) => window.localStorage.getItem(`viewer.draft.${session}`) ?? '';
+/** Its session is opened again: the words in the box. @param {Page} page */
+async function reopened(page) {
+  page.leave();
+  await page.open();
+  return page.shown().text;
+}
+
+test('What a page of an older version has in the box is in this one as its session is opened, as it goes on and sends it, and taken from it once written on here', async (t) => {
+  const page = openPage(t);
+  olderWrites(page, 'Half a');
+  await page.open();
+  const followed = [page.shown().text];
+  for (const words of ['Half a thought', '']) {
+    olderWrites(page, words);
+    followed.push(page.shown().text);
+  }
+
+  olderWrites(page, 'Then commit');
+  followed.push(await reopened(page));
+  page.box.type('Then commit it');
+
+  assert.deepEqual(followed, ['Half a', 'Half a thought', '', 'Then commit']);
+  assert.deepEqual([page.draft(), olderFinds(page)], ['Then commit it', '']);
+});
+
+test('What a page of an older version writes comes among no words written here: it waits until the box is empty, its session opened', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  page.box.type('Run the tests');
+  olderWrites(page, 'Then commit');
+  const seen = [page.shown().text, await reopened(page)];
+
+  await page.send();
+  await page.viewer.next('POST /api/send').answer(taken);
+  page.box.type('And');
+  seen.push(page.shown().text);
+  page.box.type('');
+  seen.push(await reopened(page));
+
+  assert.deepEqual(seen, ['Run the tests', 'Run the tests', 'And', 'Then commit']);
+});
+
+test('A page of an older version finds nothing of this one: neither words of the box, which it would write over, nor prompts, which it would send as words alone', async (t) => {
+  const page = openPage(t);
+  await page.open(outOfReach);
+  await page.write('Run the tests');
+  page.box.type('Half a thought');
+
+  assert.deepEqual([page.shown().waiting.length, page.draft()], [1, 'Half a thought']);
+  assert.deepEqual([window.localStorage.getItem(`viewer.outbox.${page.session}`), olderFinds(page)], [null, '']);
+});
+
 test('What another tab put in the box as the reader typed in this one is there still where it was put, before the words typed or after them', async (t) => {
   const page = openPage(t);
   await page.open();

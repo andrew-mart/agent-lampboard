@@ -121,7 +121,7 @@ export function openPage(t, { after, agent = 'claude' } = {}) {
     /** What the viewer is told and has not answered. */
     told: () => viewer.waiting().filter((name) => name.startsWith('POST')),
     /** What the browser keeps of the box, for a page opened after this one. */
-    draft: () => window.localStorage.getItem(`viewer.draft.${session}`) ?? '',
+    draft: () => window.localStorage.getItem(`viewer.box.${session}`) ?? '',
   };
 }
 /** @typedef {ReturnType<typeof openPage>} Page */

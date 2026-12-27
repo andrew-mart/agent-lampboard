@@ -34,7 +34,7 @@ test('composer_Should_PutThePromptClaudeGotCutShortBackWhole_Once', async (t) =>
       return new Response(JSON.stringify(live), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  localStorage.setItem(`viewer.draft.${sessionId}`, 'And archive it');
+  localStorage.setItem(`viewer.box.${sessionId}`, 'And archive it');
   const composer = openComposer(sessionId);
   t.after(() => composer.dispose());
   window.document.body.append(composer.element);
@@ -80,7 +80,7 @@ test('composer_Should_SendThePromptThroughAFile_When_AskedAfterItCameCutShort', 
       return new Response(JSON.stringify(live), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  localStorage.removeItem(`viewer.draft.${sessionId}`);
+  localStorage.removeItem(`viewer.box.${sessionId}`);
   const composer = openComposer(sessionId);
   t.after(() => composer.dispose());
   window.document.body.append(composer.element);

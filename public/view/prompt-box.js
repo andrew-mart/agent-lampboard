@@ -83,9 +83,17 @@ function createPromptBox(session, page) {
   let agent = 'claude';
   /** Draws the box, while the page shows it. @type {((state: import('../model/box-state.js').BoxState) => void) | undefined} */
   let draw;
-  const draftKey = `viewer.draft.${session}`;
+  const draftKey = `viewer.box.${session}`;
+  /**
+   * Where a page of an older version, open in another tab still for all that is known, has the words of its box: it writes there at each
+   * letter, over whatever another tab has written. A box opened empty shows them until it has words of its own.
+   */
+  const olderKey = `viewer.draft.${session}`;
+  let showsOlder = false;
+  /** The words that the browser has for the box. */
+  const kept = () => recall(draftKey) || (showsOlder ? recall(olderKey) : '');
   /** The words the browser keeps of the box, whether it does, and whether this page wrote them, not another tab. */
-  let draft = recall(draftKey);
+  let draft = kept();
   let isDraftKept = true;
   let isDraftOurs = true;
   let held = boxWith(draft);
@@ -96,9 +104,13 @@ function createPromptBox(session, page) {
     if (held.text === '' && held.sending === undefined) held.wasCut = false;
     // the browser goes on keeping the words that left for a line it has no room for
     if (held.text !== draft && (held.text !== '' || prompts.isLineKept())) {
+      const wereOlder = showsOlder && recall(draftKey) === '';
       draft = held.text;
       isDraftKept = remember(draftKey, draft);
       isDraftOurs = true;
+      // its words are here now, or gone from here to the agent
+      if (wereOlder && isDraftKept) remember(olderKey, '');
+      showsOlder = false;
     }
     try {
       draw?.({ ...held, can: whatCan(held) });
@@ -119,11 +131,11 @@ function createPromptBox(session, page) {
   // ---------- What comes into the box
 
   /** Another tab wrote in the box since this page did. */
-  const isWrittenElsewhere = () => isDraftKept && recall(draftKey) !== draft;
+  const isWrittenElsewhere = () => isDraftKept && kept() !== draft;
   /** What another tab wrote in the box since is in it here, too; what it sent from there is not. */
   const catchUp = () => {
     if (!isWrittenElsewhere()) return;
-    draft = recall(draftKey);
+    draft = kept();
     isDraftOurs = false;
     set({ text: draft });
   };
@@ -324,6 +336,8 @@ function createPromptBox(session, page) {
     show(whose, drawIt) {
       agent = whose;
       catchUp();
+      showsOlder ||= held.text === '';
+      catchUp();
       draw = drawIt;
       set({ terminal: notHeard(agent), queued: [], later: later.open(), sideQuestion: side.now(), answered: side.answered() });
       prompts.showLine();
@@ -366,7 +380,7 @@ function createPromptBox(session, page) {
     /** The reader wrote in the box: its words as they are now. @param {string} text */
     type(text) {
       // what another tab put there in the same moment stays where it is, around the words that this page knew
-      set({ text: isWrittenElsewhere() ? within(aroundIn(recall(draftKey), nothingAround, draft), text) : text });
+      set({ text: isWrittenElsewhere() ? within(aroundIn(kept(), nothingAround, draft), text) : text });
     },
     /** Paste was pressed: what it is to give has its place in the box. @returns {() => void} — it is there, or does not come */
     holdPlace() {
