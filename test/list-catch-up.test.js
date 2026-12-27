@@ -175,6 +175,24 @@ test('What a viewer started anew tells takes the place of the list, and of the c
   assert.deepEqual(saves.at(-1), { sessions: ['docs'], run: 'second', version: 100, since: undefined });
 });
 
+// It names no run, and tells what changed by its own clock whatever run it is asked of
+test('A viewer put back to the version before is in reach: the whole list is asked for at once, and then what changed', async (t) => {
+  const { list, shown, isInReach, answers, waiting } = listOf(t);
+  void list.look();
+  await answers({ version: 5, total: 2, sessions: [api, docs] });
+
+  void list.look();
+  const asked = [await answers({ run: undefined, version: 9, total: 3, sessions: [web] })];
+  const meanwhile = [isInReach(), shown(), waiting()];
+  asked.push(await answers({ run: undefined, version: 10, total: 3, sessions: [api, docs, web] }));
+  void list.look();
+  asked.push(await answers({ run: undefined, version: 11, total: 3, sessions: [{ ...web, activeAt: 40 }] }));
+
+  assert.deepEqual(meanwhile, [true, ['api', 'docs'], ['GET /api/sessions']]);
+  assert.deepEqual(asked, [{ since: '5', run }, { since: '' }, { since: '10', run: '' }]);
+  assert.deepEqual(shown(), ['web', 'api', 'docs']);
+});
+
 test('A whole list of which one session cannot be read is not asked for again at once: it would be so without end', async (t) => {
   const { list, answers, waiting } = listOf(t);
 
