@@ -5,7 +5,7 @@ import { driveAgyBtw, hasAgyBtwPanel, readAgyBtw, withAgyBtwClosed } from './agy
 import { driveAgyRewind } from './agy-rewind.js';
 import { agyBox, agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
 import { answerDialog } from './dialog-answer.js';
-import { clearDraft, pressUntilTaken, putIntoBox, sendTyped, takeOutOneOf, takeQueueOut, warnOfScreen } from './prompt-box.js';
+import { clearDraft, isInBox, pressUntilTaken, sendTyped, takeOut, takeQueueOut, typeIntoBox, warnOfScreen } from './prompt-box.js';
 import { stopByEsc } from './stop.js';
 
 /**
@@ -60,15 +60,23 @@ function agySession(terminal, status, queuedMode) {
       const screen = await terminal.read();
       return screen === undefined ? { status, dialog: undefined, queued: [] } : { status, dialog: agyDialog(screen), queued: agyQueued(screen) };
     },
-    send: async (prompt) => sendPrompt(terminal, prompt, await submitKey('queue')),
-    sendNow: async (prompt) => (prompt === '' ? sendQueueNow(terminal) : sendPrompt(terminal, prompt, await submitKey('send-immediately'))),
-    takeOut: (texts) => takeOutOneOf(terminal, texts),
+    send: async (prompt, how) => sendPrompt(terminal, prompt, { ...how, key: await submitKey('queue') }),
+    sendNow: async (prompt, how) => (prompt === '' ? sendQueueNow(terminal) : sendPrompt(terminal, prompt, { ...how, key: await submitKey('send-immediately') })),
+    takeOut: (text) => takeOut(terminal, text),
     takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
     clearInput: () => clearDraft(terminal, draftOf),
     btw: (question) => driveAgyBtw(terminal, question),
     resumeBtw: (question) => readAgyBtw(terminal, question),
     answer: (answer) => answerDialog(terminal, answer),
-    interrupt: () => stopTurn(terminal),
+    async interrupt(_, unanswered) {
+      // agy puts nothing back into its box: the prompt it had done nothing for yet is told by its conversation. Once the turn is over
+      // another may be the last one there, out of agy's queue. A conversation that cannot be read stops nobody from stopping it
+      const last = () => unanswered().catch(() => undefined);
+      const asked = await last();
+      const stopped = await stopTurn(terminal);
+      if (!stopped.ok || asked === undefined || (await last())?.uuid !== asked.uuid) return stopped;
+      return { ...stopped, prompt: asked.text };
+    },
     async rewind({ action, stepsUp, prompt }) {
       // agy rewinds its conversation only with the files changed since
       if (action !== 'both') return { ok: false, error: 'option-not-found' };
@@ -85,10 +93,10 @@ function agySession(terminal, status, queuedMode) {
  * answer it.
  * @param {AgyTerminal} terminal
  * @param {string} prompt
- * @param {'enter' | 'alt+m'} key
+ * @param {{ wasLeft: boolean, key: 'enter' | 'alt+m' }} how
  * @returns {Promise<Sent>}
  */
-async function sendPrompt(terminal, prompt, key) {
+async function sendPrompt(terminal, prompt, { wasLeft, key }) {
   await withAgyBtwClosed(terminal);
   // a screen agy is drawing anew shows no box for a moment
   const screen = await settleOn(terminal, (now) => agyInputBox(now) !== undefined);
@@ -97,7 +105,7 @@ async function sendPrompt(terminal, prompt, key) {
     await warnOfScreen(terminal, `agy's box not found in pane ${terminal.pane}`);
     return { ok: false, error: 'asking' };
   }
-  const typed = await putIntoBox(terminal, prompt, agyInputBox(screen) ?? '');
+  const typed = isInBox(terminal.box, screen, prompt, { wasLeft }) ? { ok: /** @type {const} */ (true) } : await typeIntoBox(terminal, prompt);
   return typed.ok ? sendTyped(terminal, prompt, key) : typed;
 }
 

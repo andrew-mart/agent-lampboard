@@ -5,7 +5,7 @@
 import { access, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
-import { squash } from './agent-terminal.js';
+import { isSameDrawn } from './agent-terminal.js';
 import { isBoxLine } from './codex-screen.js';
 import { folderKey } from './folders.js';
 
@@ -38,23 +38,30 @@ function madeAt(id) {
 }
 
 /**
+ * What a Codex was started with: to go on with a thread, or with a copy of one, unless it has gone over to another since.
+ * @typedef {{ resumed: string } | { forked: string }} StartedWith
+ */
+
+/**
  * The threads the Codex panes run. First, in a pane's folder, the thread its title names. Several may have that name, as a fork has
- * that of the thread it goes on from: one that another pane of this name was seen to run, or was started to resume, is there; of
- * several left the one told to be in front. Then of a folder's panes and threads left one pane runs the one thread with no name;
+ * that of the thread it goes on from: of those the terminal tells which it may show, then what its Codex was started with; and one
+ * that is told in another pane is not here. Then of a folder's panes and threads left one pane runs the one thread with no name;
  * then a pane Codex was started in from the page runs the first thread not written yet — Codex opened, nothing sent in it, its
  * folder unknown — made after it started, the panes taken in the order they were started; last, the one pane left with none runs
- * the one thread not written yet. Panes that cannot be told apart are left out — a terminal, not a feed. A side conversation runs
- * in the pane of the thread it forks: no pane is its own.
+ * the one thread not written yet. Panes that cannot be told apart are left out — a terminal, not a feed: a prompt would go to
+ * another thread. A side conversation runs in the pane of the thread it forks: no pane is its own.
  * @param {readonly Pane[]} panes
  * @param {readonly LiveThread[]} open — the threads open now
- * @param {{ started?: ReadonlyMap<string, number>, resumed?: ReadonlyMap<string, string>, history?: import('../public/model/history.js').History, inFront?: ReadonlyMap<string, string> }} [known] -
- *   by pane id: started — when the page started Codex in a pane, ms; resumed — the thread the Codex in a pane was started
- *   to resume; inFront — the thread its terminal shows (threadInFront), asked for a doubtful pane; history — where each
- *   thread was seen last
+ * @param {object} [known] - by pane id, but for the history
+ * @param {ReadonlyMap<string, number>} [known.started] - when the page started Codex there, ms
+ * @param {ReadonlyMap<string, StartedWith>} [known.startedWith]
+ * @param {ReadonlyMap<string, readonly string[]>} [known.mayShow] - those of its title's threads that the terminal may show
+ *   (threadsFitting), asked for the doubtful panes
+ * @param {import('../public/model/history.js').History} [known.history] - where each thread was seen last
  * @returns {{ sessions: Map<string, string>, doubtful: readonly { pane: Pane, threads: readonly LiveThread[] }[] }} — sessions: thread
- *   ids by pane id; doubtful: the panes that may show any of several threads of one name
+ *   ids by pane id; doubtful: the panes whose title names several threads, their terminals not asked yet
  */
-export function codexPanes(panes, open, { started = new Map(), resumed = new Map(), history = {}, inFront = new Map() } = {}) {
+export function codexPanes(panes, open, { started = new Map(), startedWith = new Map(), mayShow = new Map(), history = {} } = {}) {
   const threads = open.filter((thread) => thread.side === undefined);
   const codexOnes = panes.filter((pane) => pane.agent === 'codex');
   /** @type {Map<string, string>} */
@@ -89,29 +96,38 @@ export function codexPanes(panes, open, { started = new Map(), resumed = new Map
     const elsewhere = threads.filter((thread) => !taken.has(thread.id) && thread.cwd !== undefined && thread.name !== undefined && (title === thread.name || title?.startsWith(`${thread.name} | `) === true));
     return elsewhere.some((thread) => wasSeenIn(thread, pane)) ? elsewhere : [];
   };
-  /** @param {LiveThread} thread @param {Pane} pane */
-  const isKnownIn = (thread, pane) => wasSeenIn(thread, pane) || resumed.get(pane.paneId) === thread.id;
-  /** @param {LiveThread} thread @param {Pane} pane */
-  const isElsewhere = (thread, pane) => !isKnownIn(thread, pane) && codexOnes.some((other) => !found.has(other.paneId) && isKnownIn(thread, other) && namedBy(other).includes(thread));
+  /** @param {Pane} pane @returns {(thread: LiveThread) => boolean} */
+  const mayHaveStarted = ({ paneId }) => {
+    const how = startedWith.get(paneId);
+    if (how === undefined) return () => true;
+    return 'resumed' in how ? ({ id }) => id === how.resumed : ({ id }) => id !== how.forked;
+  };
 
-  /** @type {{ pane: Pane, threads: readonly LiveThread[] }[]} */
-  let doubtful = [];
+  /**
+   * The threads a pane may run, by its title and its terminal, and by what its Codex was started with where they leave several.
+   * @param {Pane} pane
+   * @param {readonly LiveThread[]} named
+   */
+  const runBy = (pane, named) => {
+    const shown = mayShow.get(pane.paneId);
+    const possible = named.filter(({ id }) => shown?.includes(id) !== false);
+    return possible.length > 1 && shown !== undefined ? possible.filter(mayHaveStarted(pane)) : possible;
+  };
+  /** The panes whose title names a thread, but not which one, by their ids. @type {Map<string, { pane: Pane, threads: readonly LiveThread[] }>} */
+  let inDoubt = new Map();
   // each pane told leaves the others less to choose from
   for (let before = -1; before < found.size; ) {
     before = found.size;
-    doubtful = [];
+    inDoubt = new Map();
     for (const pane of codexOnes.filter(({ paneId }) => !found.has(paneId))) {
-      const possible = namedBy(pane).filter((thread) => !isElsewhere(thread, pane));
-      const shown = inFront.get(pane.paneId);
-      const [only, ...others] = shown === undefined ? possible : possible.filter(({ id }) => id === shown);
-      const runs = others.length === 0 ? only : undefined;
-      if (runs === undefined && possible.length > 0) doubtful.push({ pane, threads: possible });
-      if (runs === undefined) continue;
-      found.set(pane.paneId, runs.id);
-      taken.add(runs.id);
+      const named = namedBy(pane);
+      const [only, ...others] = runBy(pane, named);
+      if (only !== undefined && others.length === 0) {
+        found.set(pane.paneId, only.id);
+        taken.add(only.id);
+      } else if (named.length > 0) inDoubt.set(pane.paneId, { pane, threads: named });
     }
   }
-  const inDoubt = new Set(doubtful.map(({ pane }) => pane.paneId));
   /** Whether nothing tells yet what a pane runs. @param {Pane} pane */
   const isLeft = (pane) => pane.agent === 'codex' && !found.has(pane.paneId) && !inDoubt.has(pane.paneId);
   for (const [folder, there] of byFolder) {
@@ -152,43 +168,46 @@ export function codexPanes(panes, open, { started = new Map(), resumed = new Map
   const [pane] = panesLeft;
   const [fresh] = unwritten;
   if (panesLeft.length === 1 && unwritten.length === 1 && pane !== undefined && fresh !== undefined) found.set(pane.paneId, fresh.id);
-  return { sessions: found, doubtful };
+  return { sessions: found, doubtful: [...inDoubt.values()].filter(({ pane }) => !mayShow.has(pane.paneId)) };
 }
 
 /**
- * What was said in Codex's threads, as their files have it.
+ * What was said in Codex's threads, as their files have it now.
  * @typedef {object} CodexPrompts
  * @property {(thread: string) => Promise<string | undefined>} last — none where it is not known
  * @property {(thread: string, isIt: (prompt: string) => boolean) => Promise<boolean>} has
  */
 
 /**
- * Which of several threads a Codex terminal shows. Codex empties it as it goes over to another thread, and shows that one's
+ * Which of several threads a Codex terminal may show. Codex empties it as it goes over to another thread, and shows that one's
  * conversation there: its last prompt is the last one of the thread in front.
  * @param {string} text — what the terminal held lately, lines scrolled off its screen included
  * @param {readonly LiveThread[]} threads
  * @param {CodexPrompts} prompts
- * @returns {Promise<string | undefined>} — none: it cannot be told
+ * @returns {Promise<readonly string[]>} — their ids: none, when it shows another's conversation; all, when it shows no prompt
  */
-export async function threadInFront(text, threads, prompts) {
+export async function threadsFitting(text, threads, prompts) {
+  const ids = threads.map(({ id }) => id);
   const end = conversationEnd(text);
-  const known = await Promise.all(threads.map(async ({ id }) => ({ id, last: await prompts.last(id) })));
-  // one that is not known may be it
-  if (end === undefined || known.some(({ last }) => last === undefined)) return undefined;
-  const isIt = (/** @type {string | undefined} */ prompt) => prompt !== undefined && squash(prompt) === end.prompt;
-  /** @type {typeof known} */
-  const fitting = [];
-  // a rewind is not written down until the next prompt: the file of the thread in front goes on past the prompt shown
-  for (const thread of known) if (end.isRewound ? !isIt(thread.last) && (await prompts.has(thread.id, isIt)) : isIt(thread.last)) fitting.push(thread);
-  if (fitting.length < 2) return fitting[0]?.id;
+  if (end === undefined) return ids;
+  const isIt = (/** @type {string} */ prompt) => isSameDrawn(prompt, end.prompt);
+  /** @param {string} id */
+  const mayBe = async (id) => {
+    const last = await prompts.last(id);
+    if (last === undefined) return true;
+    // a rewind is not written down until the next prompt: the file of the thread in front goes on past the prompt shown
+    return end.isRewound ? !isIt(last) && prompts.has(id, isIt) : isIt(last);
+  };
+  const fit = await Promise.all(ids.map(mayBe));
+  const shown = ids.filter((_, at) => fit[at]);
   // a fork nobody has written in yet has the last prompt of the thread it goes on from
-  return end.isNewFork ? fitting.toSorted((a, b) => (madeAt(a.id) ?? 0) - (madeAt(b.id) ?? 0)).at(-1)?.id : undefined;
+  return end.isNewFork ? shown.toSorted((a, b) => (madeAt(a) ?? 0) - (madeAt(b) ?? 0)).slice(-1) : shown;
 }
 
 /**
  * How the conversation in a Codex terminal ends: its last prompt, and what Codex says of the thread under it.
  * @param {string} text
- * @returns {{ prompt: string, isNewFork: boolean, isRewound: boolean } | undefined} — prompt: squashed; none: it shows none
+ * @returns {{ prompt: string, isNewFork: boolean, isRewound: boolean } | undefined} — prompt: as it is drawn; none: it shows none
  */
 function conversationEnd(text) {
   const lines = text.split('\n');
@@ -198,7 +217,7 @@ function conversationEnd(text) {
   const under = lines.slice(at + 1);
   const further = under.slice(0, under.findIndex((line) => /^\S/.test(line)));
   return {
-    prompt: squash([lines[at]?.slice(1), ...further].join('')),
+    prompt: [lines[at]?.slice(1), ...further].join(''),
     isNewFork: under.some((line) => line.startsWith('• Fork created')),
     isRewound: under.some((line) => line.startsWith('• Conversation reverted')),
   };

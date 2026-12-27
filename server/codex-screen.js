@@ -358,11 +358,21 @@ const reverseVideo = /\u001b\[7m(.*?)\u001b\[(?:0|27)m/gs;
  * The prompt Codex shows browsed while it browses its prompts to rewind to one: the one drawn in reverse video — a
  * long one on its lines in turn. None without one.
  * @param {string} styled — the screen with its styles: herdr's read in ansi
- * @returns {string | undefined}
+ * @returns {{ text: string, isWhole: boolean } | undefined} — isWhole: false of one taller than the room over the box, its
+ *   beginning out of view, or its end
  */
 export function codexBrowsedPrompt(styled) {
-  const parts = [...styled.matchAll(reverseVideo)].map((match) => (match[1] ?? '').replace(/\u001b\[[0-9;]*m/g, '').trim());
-  return parts.length === 0 ? undefined : parts.join(' ');
+  const parts = [...styled.matchAll(reverseVideo)];
+  const [first] = parts;
+  const last = parts.at(-1);
+  if (first === undefined || last === undefined) return undefined;
+  const plain = (/** @type {string} */ text) => text.replace(/\u001b\[[0-9;]*m/g, '');
+  const lines = codexColumns(plain(styled)).main.split('\n');
+  const lineAt = (/** @type {number} */ place) => styled.slice(0, place).split('\n').length - 1;
+  const hasBeginning = /^\s*›/.test(lines[lineAt(first.index)] ?? '');
+  // one that ends in view has its answer under it, or what Codex says in its place
+  const under = lines.slice(lineAt(last.index + last[0].length) + 1).find((line) => line.trim() !== '');
+  return { text: parts.map((part) => plain(part[1] ?? '').trim()).join(' '), isWhole: hasBeginning && !isBoxRule(under ?? '') };
 }
 
 /**
@@ -410,8 +420,8 @@ const dividerDrift = 2;
 
 /**
  * Codex's screen as two, where it draws a side conversation — its /btw — beside the thread it forks: the thread's lines
- * left of the divider, the side conversation's right of it, and which of them takes the keys — the one Codex draws its
- * box between rules in. A screen with no divider is the thread's alone.
+ * left of the divider, the side conversation's right of it, and which of them takes the keys. A screen with no divider is the
+ * thread's alone.
  * @param {string} screen
  * @returns {{ main: string, side: string | undefined, focus: 'main' | 'side' }}
  */
@@ -423,8 +433,20 @@ export function codexColumns(screen) {
     const at = barNear(line, column);
     return at === -1 ? { main: line.trimEnd(), side: '' } : { main: line.slice(0, at).trimEnd(), side: line.slice(at + 1).trimEnd() };
   });
+  const main = parts.map((part) => part.main).join('\n');
   const side = parts.map((part) => part.side).join('\n');
-  return { main: parts.map((part) => part.main).join('\n'), side, focus: boxBetweenRules(side) ? 'side' : 'main' };
+  return { main, side, focus: sideHasKeys(main, side) ? 'side' : 'main' };
+}
+
+/**
+ * Whether the keys go to the side conversation: Codex draws rules about the box they go to; and what it asks — a list to pick
+ * from as well — stands in the place of that box, which keeps the keys till it is answered, the other box in view without rules.
+ * @param {string} main
+ * @param {string} side
+ */
+function sideHasKeys(main, side) {
+  if (boxBetweenRules(side)) return true;
+  return !boxBetweenRules(main) && codexInputBox(main) !== undefined && codexInputBox(side) === undefined;
 }
 
 /**
@@ -463,5 +485,10 @@ function barNear(line, column) {
 function boxBetweenRules(column) {
   const lines = column.split('\n');
   const top = lines.findLastIndex(isBoxLine);
-  return top > 0 && /^─{3,}/.test(lines[top - 1] ?? '');
+  return top > 0 && isBoxRule(lines[top - 1] ?? '');
+}
+
+/** @param {string} line */
+function isBoxRule(line) {
+  return /^─{3,}/.test(line);
 }

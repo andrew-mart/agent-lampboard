@@ -55,7 +55,7 @@ test('composerState_Should_ExplainWhyInputIsUnavailable', () => {
 
 test('outcomeMessage_Should_SayWhatHappenedToSentText', () => {
   assert.equal(outcomeMessage({ ok: true, pane: 'w3D:p1' }), 'Sent to the terminal.');
-  assert.equal(outcomeMessage({ ok: false, error: 'send-failed' }), 'herdr did not accept the text — the pane may have closed.');
+  assert.equal(outcomeMessage({ ok: false, error: 'send-failed' }), 'The text did not go in: the pane closed, its agent is no longer in front there, or herdr did not answer.');
 });
 
 // Claude Code reading a long prompt from its terminal now and then drops pieces of it: the prompt it writes down is

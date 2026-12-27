@@ -163,19 +163,13 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
    * @param {ToldOfSession} told
    */
   async function interrupt({ session, response }) {
-    const reply = await composer.interrupt(session);
-    if (!reply.ok) return sendJson(response, reply);
-    if (reply.prompt === undefined) return sendJson(response, { ...reply, prompt: await agyPromptBack(session) });
+    const reply = await composer.interrupt(session, async () => unansweredPrompt((await conversationOf(session)).entries));
+    const staysInFeed = async () => (await sessions.info(session))?.agent === 'agy';
+    if (!reply.ok || reply.prompt === undefined || (await staysInFeed())) return sendJson(response, reply);
     const stopped = stoppedPrompt((await conversationOf(session)).entries, reply.prompt);
     // the stopped prompt is the latest there is
     if (stopped !== undefined) await transcripts.of(session).noteRewind({ rewoundFrom: stopped, lastPrompt: stopped });
     return sendJson(response, reply);
-  }
-
-  /** The prompt agy had done nothing for yet when stopped; none for another agent's session. @param {string} session */
-  async function agyPromptBack(session) {
-    if ((await sessions.info(session))?.agent !== 'agy') return undefined;
-    return unansweredPrompt((await conversationOf(session)).entries)?.text;
   }
 
   /**

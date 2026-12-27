@@ -2,7 +2,7 @@
 // Rewinding a live session from the page: Claude Code's /rewind menu, driven with keys in its terminal. Every step is
 // checked against the screen, the message by its full text on the confirmation; on any surprise the menu is closed and
 // nothing is restored.
-import { settleOn, squash, stepMs } from './agent-terminal.js';
+import { isSameDrawn, lettersDrawn, settleOn, startsDrawn, stepMs } from './agent-terminal.js';
 import { countedEntries, latestPrompt, promptText } from './branch.js';
 import { inputBox, rowsInView } from './claude-screen.js';
 import { byArrows, byDigits, cancelling, goingBack, toRowsOutOfView, wholeList } from './dialog-steps.js';
@@ -77,12 +77,12 @@ export function confirmedMessage(screen, messages, now) {
 function confirmShows(screen, prompt) {
   const lines = framedLines(screen);
   const rows = shownAge.test(lines.at(-1) ?? '') ? lines.slice(0, -1) : lines;
-  const shown = squash(rows.join(''));
-  if (shown === '') return false;
+  const shown = rows.join('');
+  if (lettersDrawn(shown) === 0) return false;
   const isCut = rows.length >= mostRows && rows.at(-1)?.endsWith('…') === true;
   const words = prompt.replace(pasteMark, '');
   // a message that is nothing but a tag is shown with it
-  return [words, words.replace(tagWithText, '')].map(squash).some((text) => (isCut ? text.startsWith(shown) : text === shown));
+  return [words, words.replace(tagWithText, '')].some((text) => (isCut ? startsDrawn(text, shown) : isSameDrawn(text, shown)));
 }
 
 /**

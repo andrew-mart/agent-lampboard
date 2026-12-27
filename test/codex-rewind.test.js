@@ -11,10 +11,14 @@ const footers = {
   browsing: '  Browsing · ↑↓/jk ←→/hl · ctrl+t details · ↵ rewind · esc back',
 };
 
+/** How many lines of a prompt there is room for over its box. */
+const room = 5;
+const rule = '─'.repeat(40);
+
 /**
- * A fake Codex 0.162 with these prompts sent, answered each: Esc twice browses its prompts — the newest first, ← an
- * older one, → a newer one, the one browsed drawn in reverse video — Enter reverts the conversation to before it and puts
- * it back into the box, Esc leaves.
+ * A fake Codex with these prompts sent, answered each: Esc twice browses its prompts — the newest first, ← an
+ * older one, → a newer one, the one browsed drawn in reverse video, of one with more lines than there is room for the first —
+ * Enter reverts the conversation to before it and puts it back into the box, Esc leaves.
  * @param {readonly string[]} prompts
  */
 function fakeCodex(prompts) {
@@ -26,15 +30,24 @@ function fakeCodex(prompts) {
   let reverted = false;
   /** @type {string[]} */
   const keys = [];
+  /** @param {string} prompt @param {boolean} isReverse */
+  const drawn = (prompt, isReverse) => prompt.split('\n').map((line, at) => `${at === 0 ? '›' : ' '} ${isReverse ? `\u001b[7m${line}\u001b[0m` : line}`);
+  /** @param {boolean} styled */
+  const conversation = (styled) => {
+    const isBrowsed = (/** @type {number} */ at) => mode === 'browsing' && at === browsed;
+    const tall = sent.find((prompt, at) => isBrowsed(at) && prompt.split('\n').length > room);
+    if (tall !== undefined) return drawn(tall, styled).slice(0, room);
+    return ['  >_ OpenAI Codex (v0.179.0)', ...sent.flatMap((prompt, at) => [...drawn(prompt, styled && isBrowsed(at)), '', `• answer ${at + 1}`, ''])];
+  };
   /** @param {boolean} styled */
   const screen = (styled) =>
     [
-      '  >_ OpenAI Codex (v0.162.0)',
+      ...conversation(styled),
       ...(reverted ? ['• Conversation reverted to this point. File changes are unchanged.'] : []),
-      ...sent.flatMap((prompt, at) => [styled && mode === 'browsing' && at === browsed ? `› \u001b[7m${prompt}\u001b[0m` : `› ${prompt}`, `• answer ${at + 1}`, '']),
       '',
-      `› ${box === '' ? placeholder : box}`,
-      '',
+      rule,
+      ...drawn(box === '' ? placeholder : box, false),
+      rule,
       '  ~ · GPT-6-Astra low',
       footers[mode],
     ].join('\n');
@@ -79,11 +92,28 @@ function fakeCodex(prompts) {
 
 const prompts = ['Reply with the single word one.', 'Reply with the single word two.', 'Reply with the single word three.'];
 
-// The prompt Codex shows browsed is the one drawn in reverse video
-test('codexBrowsedPrompt_Should_ReadPromptDrawnInReverseVideo', () => {
-  const browsing = ['\u001b[0m\u001b[1m\u001b[2m› \u001b[0mReply with the single word one.\r', '\u001b[0m\u001b[1m\u001b[2m› \u001b[0m\u001b[7mReply with the single word two.\u001b[0m\r'].join('\n');
+// The prompt Codex shows browsed is the one drawn in reverse video. Of one taller than the room over the box a part shows alone:
+// its end, with no mark before it, at the top of the screen; or its beginning, down to the box
+test('codexBrowsedPrompt_Should_ReadPromptDrawnInReverseVideo_AndTellWhetherItIsWhole', () => {
+  const mark = '\u001b[0m\u001b[1m\u001b[2m› \u001b[0m';
+  const browsed = (/** @type {string} */ text, start = '\u001b[0m  ') => `${start}\u001b[0m\u001b[7m${text}\u001b[0m   \r`;
+  const box = [' \r', `\u001b[2m${rule}\u001b[0m\r`, `${mark}\u001b[2m${placeholder}\u001b[0m\r`, `\u001b[2m${rule}\u001b[0m\r`];
+  const answer = [' \r', '• Two.\r', ...box];
+  const one = `${mark}Reply with the single word one.\r`;
+  /** @type {readonly (readonly string[])[]} */
+  const screens = [
+    [one, browsed('Reply with two words:', mark), browsed('one and two.'), ...answer],
+    [browsed('Reply with two words:'), browsed('one and two.'), ...answer],
+    [' \r', browsed('Reply with two words:', mark), browsed('one and two.'), ...box],
+    [one, ...answer],
+  ];
 
-  assert.deepEqual([codexBrowsedPrompt(browsing), codexBrowsedPrompt(browsing.replace('\u001b[7m', ''))], ['Reply with the single word two.', undefined]);
+  assert.deepEqual(screens.map((lines) => codexBrowsedPrompt(lines.join('\n'))), [
+    { text: 'Reply with two words: one and two.', isWhole: true },
+    { text: 'Reply with two words: one and two.', isWhole: false },
+    { text: 'Reply with two words: one and two.', isWhole: false },
+    undefined,
+  ]);
 });
 
 // Rewound from the page, Codex goes back to before the prompt: browsed to it — the one browsed checked by its text
@@ -111,12 +141,22 @@ test('driveCodexRewind_Should_FindPromptCountedOffByOne_AndRevertNothingWhenItIs
   );
 });
 
-// The prompt browsed is checked by its whole text: a neighbour that only begins with it — "ok" and the "ok, and add
-// tests too" sent while Codex worked — is not the one rewound to
-test('driveCodexRewind_Should_NotRevertToNeighbour_When_ItOnlyBeginsWithPrompt', async () => {
-  const codex = fakeCodex(['Reply with the single word one.', 'ok', 'ok, and add tests too']);
+// The prompt browsed is checked by its whole text: a neighbour that begins with it — "ok" and the "ok, and add tests too" sent
+// while Codex worked — is not the one rewound to, nor is one it begins with
+test('driveCodexRewind_Should_NotRevertToNeighbour_When_OneOfTheTwoOnlyBeginsWithTheOther', async () => {
+  const [first, short, long] = ['Reply with the single word one.', 'ok', 'ok, and add tests too'];
+  const [shortBefore, longBefore] = [fakeCodex([first, short, long]), fakeCodex([first, long, short])];
 
-  const outcome = await driveCodexRewind(codex.terminal, { stepsUp: 1, prompt: 'ok' });
+  const outcomes = [await driveCodexRewind(shortBefore.terminal, { stepsUp: 1, prompt: short }), await driveCodexRewind(longBefore.terminal, { stepsUp: 1, prompt: long })];
 
-  assert.deepEqual({ outcome, sent: codex.sent() }, { outcome: { ok: true, restoredPrompt: true }, sent: ['Reply with the single word one.'] });
+  assert.deepEqual({ outcomes, sent: [shortBefore.sent(), longBefore.sent()] }, { outcomes: outcomes.map(() => ({ ok: true, restoredPrompt: true })), sent: [[first], [first]] });
+});
+
+test('driveCodexRewind_Should_RevertToAPromptTallerThanTheRoomForIt', async () => {
+  const tall = Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n');
+  const codex = fakeCodex([...prompts, tall]);
+
+  const outcome = await driveCodexRewind(codex.terminal, { stepsUp: 1, prompt: tall });
+
+  assert.deepEqual({ ok: outcome.ok, sent: codex.sent() }, { ok: true, sent: prompts });
 });

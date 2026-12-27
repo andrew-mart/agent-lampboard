@@ -22,6 +22,7 @@ import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, suc
  * @property {string} session
  * @property {AgentName} agent
  * @property {string} pane
+ * @property {readonly number[]} pids — the agent's processes that have the pane's keys
  * @property {string} status — busy, idle; or as Claude Code has it
  * @property {'side'} [column] - its column of the terminal, for a side conversation Codex draws beside the thread it forks
  * @property {string} [side] - the side conversation open beside it
@@ -67,7 +68,7 @@ import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, suc
  * @property {(panes: readonly Pane[]) => void} doubt — herdr is asked about these again, once that is wanted
  *
  * @typedef {object} Front
- * @property {readonly number[]} pids — the processes that have the pane's keys: its shell alone when nothing runs over it
+ * @property {readonly number[]} pids — the processes that have the pane's keys, but for a shell known to be one
  * @property {unknown} info — all that it told (the `herdr pane process-info` reply)
  */
 
@@ -135,7 +136,8 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
     const [now, open] = await Promise.all([fronts.now(pane), agent.stillIn(session, pane)]);
     if (now === undefined || open === undefined) return undefined;
     const own = open.pid === undefined ? inFront.get(pane.paneId)?.pids ?? [] : [open.pid];
-    if (!own.some((pid) => now.pids.includes(pid))) return undefined;
+    const pids = own.filter((pid) => now.pids.includes(pid));
+    if (pids.length === 0) return undefined;
     const isWorking = pane.status === 'working' || run.working?.has(pane.paneId) === true;
     const side = run.sides?.get(pane.paneId);
     return {
@@ -143,6 +145,7 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
       session,
       agent: agent.name,
       pane: now.pane,
+      pids,
       status: open.status ?? (isWorking ? 'busy' : 'idle'),
       ...(besideThread === undefined ? {} : { column: 'side' }),
       ...(side === undefined || side === session ? {} : { side }),
@@ -207,6 +210,15 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
         if (open !== undefined) return lookedForAnew(last, agent, session, open.status ?? 'idle');
       }
       return { kind: 'offline' };
+    },
+    /**
+     * Whether what find found holds still: one of those processes has the pane's keys. The pane may be another one's by now,
+     * or its shell's.
+     * @param {SessionPlace} place
+     */
+    async isThere({ pane, pids }) {
+      const info = await herdr(['pane', 'process-info', '--pane', pane]);
+      return succeeded(info) && foregroundPids(info.json).some((pid) => pids.includes(pid));
     },
   };
 }
@@ -275,20 +287,20 @@ function createFronts(herdr) {
   };
 }
 
-/** The shells one may start within a pane's, by their programs. */
+/** The programs of shells: a pane's own, or one started within it. */
 const shells = new Set(['bash', 'dash', 'fish', 'ksh', 'nu', 'sh', 'tcsh', 'zsh']);
 
 /**
- * The processes that have a pane's keys. Nobody's when its shell alone is in front where something else was before, or one
- * started within it: the agent is gone, or suspended there, though herdr may name it a moment longer, or all the time. An agent
- * herdr started without a shell is told as the pane's shell from the first.
+ * The processes that have a pane's keys. Nobody's while a shell alone is in front: the agent is gone, or suspended there, though
+ * herdr may name it a moment longer, or all the time. A shell not known by its program is told by something else having been in
+ * front before; an agent herdr started without a shell is told as the pane's shell from the first.
  * @param {unknown} info — the `herdr pane process-info` reply
  * @param {Front | undefined} before
  */
 function inFront(info, before) {
   const shell = shellPid(info);
-  const within = new Set(foregroundPrograms(info).flatMap(({ pid, program }) => (pid !== shell && shells.has(program) ? [pid] : [])));
-  const pids = foregroundPids(info).filter((pid) => !within.has(pid));
+  const known = new Set(foregroundPrograms(info).flatMap(({ pid, program }) => (shells.has(program) ? [pid] : [])));
+  const pids = foregroundPids(info).filter((pid) => !known.has(pid));
   const overShell = pids.filter((pid) => pid !== shell);
   if (overShell.length > 0) return overShell;
   return before === undefined || before.pids.some((pid) => pid === shell) ? pids : [];

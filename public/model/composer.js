@@ -351,7 +351,7 @@ export function outcomeMessage(outcome) {
     case 'not-typed':
       return 'The message did not show in the agent’s box — something on its screen took the keys, a dialog — so it was not sent.';
     case 'send-failed':
-      return 'herdr did not accept the text — the pane may have closed.';
+      return 'The text did not go in: the pane closed, its agent is no longer in front there, or herdr did not answer.';
     default:
       return exhaustive(outcome.error);
   }

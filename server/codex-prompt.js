@@ -2,10 +2,10 @@
 // A prompt from the page into Codex's box, and in with the key that sends it. Codex may have a part of a paste alone, take
 // an early Enter for a line break, or a key for a list it opened over the box: the draft is checked whole before the key,
 // and looked for after it — one Codex did not take is taken back out, not left there to be joined by the next one.
-import { settleOn, squash } from './agent-terminal.js';
+import { settleOn, startsDrawn } from './agent-terminal.js';
 import { draftIn, shows, takeOut } from './codex-box.js';
 import { codexDraft, codexInputBox, isCodexPlaceholder, showsCodexStartup } from './codex-screen.js';
-import { boxHolds, typeIntoBox } from './prompt-box.js';
+import { boxHolds, isSameWords, typeIntoBox } from './prompt-box.js';
 
 /**
  * @typedef {import('./codex-terminal.js').CodexTerminal} CodexTerminal
@@ -32,13 +32,14 @@ export function createCodexPrompts() {
    * @param {CodexTerminal} terminal
    * @param {string} held — what the box has
    * @param {string} draft
+   * @param {boolean} wasLeft
    * @returns {string | undefined} — none: the box has something else
    */
-  function remainder(session, terminal, held, draft) {
+  function remainder(session, terminal, held, draft, wasLeft) {
     const previous = interrupted.get(session);
     interrupted.delete(session);
     if (held === '') return draft;
-    if (squash(held) !== '' && squash(held) === squash(draft)) return '';
+    if (wasLeft ? shows(held, draft) : isSameWords(held, draft)) return '';
     const stoppedHere = previous !== undefined && previous.pane === terminal.pane && previous.column === terminal.column && Date.now() < previous.until;
     if (stoppedHere && previous.draft === draft && previous.prefix === held) return draft.slice(held.length);
     // Older failed sends could leave the first letter in the terminal.
@@ -54,10 +55,11 @@ export function createCodexPrompts() {
      * @param {string} session
      * @param {CodexTerminal} terminal — the keys going to the session's box
      * @param {string} prompt
-     * @param {'enter' | 'tab'} key — Enter sends the prompt, or puts it into the turn under way; Tab queues it
+     * @param {{ wasLeft: boolean, key: 'enter' | 'tab' }} how — key: Enter sends the prompt, or puts it into the turn under way;
+     *   Tab queues it
      * @returns {Promise<Sent>}
      */
-    async send(session, terminal, prompt, key) {
+    async send(session, terminal, prompt, { wasLeft, key }) {
       // a screen Codex is drawing anew shows no box for a moment
       const screen = (await settleOn(terminal, (now) => codexInputBox(now) !== undefined && !showsCodexStartup(now))) ?? (await terminal.read());
       const held = draftIn(screen, terminal.column);
@@ -65,7 +67,7 @@ export function createCodexPrompts() {
       // A trailing skill, or file, opens the suggestion list, which takes Enter or Tab for insertion.
       // End the token before pressing the submit key. Only the terminal needs this space.
       const draft = /(?:^|\s)(?:\$[a-z0-9_-]+(?::[a-z0-9_-]+)*|@\S*)$/i.test(prompt) ? `${prompt} ` : prompt;
-      const rest = remainder(session, terminal, held.text, draft);
+      const rest = remainder(session, terminal, held.text, draft, wasLeft);
       if (rest === undefined) return { ok: false, error: 'box-not-empty' };
       if (rest !== '') {
         const typed = await typeIntoBox(terminal, rest);
@@ -73,16 +75,17 @@ export function createCodexPrompts() {
         if (!typed.ok && typed.error !== 'not-typed') return typed;
         await terminal.wait(pasteRestMs);
       }
+      const isTyped = true;
       const visible = await drawnDraft(terminal, draft);
-      if (visible === undefined || visible === '') return { ok: false, error: 'not-typed' };
+      if (visible === undefined || visible === '') return { ok: false, error: 'not-typed', isTyped };
       if (rest !== '' && prompt.startsWith(visible) && visible.length < prompt.length) {
         interrupted.set(session, { pane: terminal.pane, column: terminal.column, draft, prefix: visible, until: Date.now() + retryMs });
-        return { ok: false, error: 'partial-draft' };
+        return { ok: false, error: 'partial-draft', isTyped };
       }
-      if (!shows(visible, draft)) return { ok: false, error: 'box-not-empty' };
-      if (!(await terminal.keys(key))) return { ok: false, error: 'send-failed' };
+      if (!shows(visible, draft)) return { ok: false, error: 'box-not-empty', isTyped };
+      if (!(await terminal.keys(key))) return { ok: false, error: 'send-failed', isTyped };
       if (await tookPrompt(terminal, prompt)) return { ok: true };
-      return { ok: false, error: (await takeOut(terminal, draft)) ? 'not-taken' : 'not-sent' };
+      return (await takeOut(terminal, draft)) ? { ok: false, error: 'not-taken' } : { ok: false, error: 'not-sent', isTyped };
     },
   };
 }
@@ -98,7 +101,7 @@ async function drawnDraft(terminal, draft) {
   const drawn = await settleOn(terminal, (now) => {
     const current = codexDraft(now);
     if (current === undefined || current === '') return false;
-    return shows(current, draft) || !squash(draft).startsWith(squash(current));
+    return shows(current, draft) || !startsDrawn(draft, current);
   });
   const screen = drawn ?? (await terminal.read());
   return screen === undefined ? undefined : codexDraft(screen);

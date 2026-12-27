@@ -2,9 +2,9 @@
 // Codex's prompt box: what it holds, whether keys may go to it, and what is taken back out of it — a draft of the
 // terminal's own, a prompt Codex refused, a message out of its queue, one its rewind put back, a side question it did not
 // open.
-import { briefLooks, settleWhileChanging, squash } from './agent-terminal.js';
+import { briefLooks, isSameDrawn, lettersDrawn, settleWhileChanging } from './agent-terminal.js';
 import { codexDialog, codexDraft, showsSideConversation, showsSubagent } from './codex-screen.js';
-import { emptied, erase, steadyDraft } from './prompt-box.js';
+import { emptied, erase, isEndOf, steadyDraft } from './prompt-box.js';
 
 /**
  * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
@@ -51,15 +51,16 @@ export function draftIn(screen, column) {
 
 /**
  * Whether what the box shows is this text and no other: all of it, its end alone — a long one scrolls the box — or the
- * mark of a paste. A short fragment cannot tell a longer text, unless the box marks that there is more over it.
+ * mark of a paste as long. A short fragment cannot tell a longer text, unless the box marks that there is more over it.
  * @param {string} shown
  * @param {string} text
  */
 export function shows(shown, text) {
-  if (/^\[Pasted (?:text|Content) \d+ chars\]$/.test(shown.trimEnd())) return true;
-  const seen = squash(shown.replace(moreMark, ''));
-  const wanted = squash(text);
-  return seen === wanted || ((seen.length >= 24 || moreAbove.test(shown)) && wanted.endsWith(seen));
+  const pasted = /^\[Pasted (?:text|Content) (\d+) chars\]$/.exec(shown.trimEnd())?.[1];
+  if (pasted !== undefined) return Number(pasted) === [...text].length;
+  const seen = shown.replace(moreMark, '');
+  if (isSameDrawn(text, seen)) return true;
+  return (lettersDrawn(seen) >= 24 || moreAbove.test(shown)) && isEndOf(seen, text);
 }
 
 /**
@@ -89,7 +90,7 @@ async function eraseShown(terminal, shown, text) {
     await terminal.keys('backspace');
     const left = codexDraft((await terminal.read()) ?? '');
     if (left !== undefined && /\[Pasted Content \d+ chars$/.test(left)) await erase(terminal, [...mark].length - 1);
-  } else if (shown.length > backspacedAtMost && squash(shown) === squash(text)) await terminal.keys(...lineErasers(shown, 'ctrl+u'), ...shellMarkEraser(shown));
+  } else if (shown.length > backspacedAtMost && isSameDrawn(text, shown)) await terminal.keys(...lineErasers(shown, 'ctrl+u'), ...shellMarkEraser(shown));
   else await erase(terminal, [...text].length);
 }
 

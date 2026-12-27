@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createTerminals } from '../server/terminal.js';
 
 const pane = 'w2:p2';
+/** Nothing of the page's under way in any pane. */
+const commands = { isFree: () => true, whenFree: async () => undefined };
 
 /**
  * A fake pane: its screens one per read (after the last one the pane is gone), and the text typed into it; a send takes
@@ -24,12 +26,13 @@ function fakePane({ screens = [], typingMs = 0 } = {}) {
       typed.push(text);
       return { ok: true };
     },
+    inFront: async () => [4242],
   };
   return { io, typed };
 }
 
 /** @param {ReturnType<typeof fakePane>} fake */
-const terminalsOf = (fake) => createTerminals({ io: fake.io, quickMs: 1, slowMs: 1, quickForMs: 1000 });
+const terminalsOf = (fake) => createTerminals({ io: fake.io, commands, quickMs: 1, slowMs: 1, quickForMs: 1000 });
 
 // The page redraws the terminal only when its screen changed, and learns when the pane is gone
 test('stream_Should_SendScreenWhenItChanges_And_TellWhenPaneIsGone', async () => {
@@ -114,8 +117,9 @@ test('stream_Should_ReadScreenAtOnce_AfterKeysAreTyped', async () => {
       screen += text;
       return { ok: true };
     },
+    inFront: async () => [4242],
   };
-  const terminals = createTerminals({ io, quickMs: 10_000, slowMs: 10_000, quickForMs: 0 });
+  const terminals = createTerminals({ io, commands, quickMs: 10_000, slowMs: 10_000, quickForMs: 0 });
   const stop = new AbortController();
   /** @type {string[]} */
   const shown = [];

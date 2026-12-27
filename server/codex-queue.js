@@ -11,6 +11,24 @@ import { boxHolds } from './prompt-box.js';
  */
 
 /**
+ * What Shift+Left would take into the box; or why it may not be pressed: it opens a question that waits there first, and puts
+ * the follow-up in the place of a draft.
+ * @param {string | undefined} screen
+ * @param {'main' | 'side'} column
+ * @returns {{ ok: true, last: string, others: number } | { ok: false, error: import('../public/model/composer.js').SendRefusal }} —
+ *   last: as the queue shows it; others: how many stay in it
+ */
+function lastQueued(screen, column) {
+  if (screen === undefined || showsQueuedQuestion(screen)) return { ok: false, error: 'asking' };
+  const draft = draftIn(screen, column);
+  if (!draft.ok) return draft;
+  if (draft.text !== '') return { ok: false, error: 'box-not-empty' };
+  const queue = codexQueued(screen);
+  const last = queue.at(-1);
+  return last === undefined ? { ok: false, error: 'empty' } : { ok: true, last, others: queue.length - 1 };
+}
+
+/**
  * Shift+Left returns only the last follow-up. Wait for it to leave the queue and appear in the
  * empty prompt before moving it to the page. No submit key belongs to this operation.
  * @param {CodexTerminal} terminal — the keys going to the session's box
@@ -18,23 +36,16 @@ import { boxHolds } from './prompt-box.js';
  * @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>}
  */
 export async function takeBackLast(terminal, { offered, sent }) {
-  const screen = await terminal.read();
-  // Shift+Left opens a question that waits there first
-  if (screen === undefined || showsQueuedQuestion(screen)) return { ok: false, error: 'asking' };
-  const draft = draftIn(screen, terminal.column);
-  if (!draft.ok) return draft;
-  if (draft.text !== '') return { ok: false, error: 'box-not-empty' };
-  const queue = codexQueued(screen);
-  const last = queue.at(-1);
-  if (last === undefined) return { ok: false, error: 'empty' };
-  if (offered !== undefined && last !== offered) return { ok: false, error: 'queue-changed' };
+  const queued = lastQueued(await terminal.read(), terminal.column);
+  if (!queued.ok) return queued;
+  if (offered !== undefined && queued.last !== offered) return { ok: false, error: 'queue-changed' };
   // a paste shows by its mark alone: what it holds could not be told from the box
-  if (/\[Pasted (?:text|Content) \d+ chars\]/.test(last)) return { ok: false, error: 'not-taken' };
+  if (/\[Pasted (?:text|Content) \d+ chars\]/.test(queued.last)) return { ok: false, error: 'not-taken' };
   if (!(await terminal.keys('shift+left'))) return { ok: false, error: 'send-failed' };
-  const recalled = await recalledPrompt(terminal, last, queue.length - 1);
-  if (recalled === undefined) return { ok: false, error: 'not-taken' };
+  const recalled = await recalledPrompt(terminal, queued);
+  if (recalled === undefined || !recalled.isWhole) return { ok: false, error: 'not-taken' };
   // Undo soft wraps only when the whole recalled prompt agrees with one the page actually sent.
-  const text = sent.findLast((prompt) => words(prompt) === words(recalled)) ?? recalled;
+  const text = sent.findLast((prompt) => words(prompt) === words(recalled.shown)) ?? recalled.shown;
   return (await takeOut(terminal, text)) ? { ok: true, text } : { ok: false, error: 'box-not-cleared' };
 }
 
@@ -45,31 +56,33 @@ export async function takeBackLast(terminal, { offered, sent }) {
  * @returns {Promise<import('./prompt-box.js').Sent>}
  */
 export async function sendLastNow(terminal) {
-  const last = codexQueued((await terminal.read()) ?? '').at(-1);
-  if (last === undefined) return { ok: false, error: 'empty' };
+  const queued = lastQueued(await terminal.read(), terminal.column);
+  if (!queued.ok) return queued;
   if (!(await terminal.keys('shift+left'))) return { ok: false, error: 'send-failed' };
-  if ((await settleOn(terminal, (now) => boxHolds(terminal.box, now, last))) === undefined) return { ok: false, error: 'not-typed' };
+  const recalled = await recalledPrompt(terminal, queued);
+  if (recalled === undefined) return { ok: false, error: 'not-typed' };
   if (!(await terminal.keys('enter'))) return { ok: false, error: 'send-failed' };
-  return (await settleOn(terminal, (now) => !boxHolds(terminal.box, now, last))) === undefined ? { ok: false, error: 'not-taken' } : { ok: true };
+  return (await settleOn(terminal, (now) => !boxHolds(terminal.box, now, recalled.shown))) === undefined ? { ok: false, error: 'not-taken' } : { ok: true };
 }
 
 /**
- * Reading the same prompt twice keeps a partial redraw or a terminal edit out of the page's box.
+ * The follow-up in the box, once it has left the queue. Reading the same prompt twice keeps a partial redraw or a terminal edit
+ * out of the page's box, and out of the turn under way.
  * @param {CodexTerminal} terminal
- * @param {string} preview
- * @param {number} remaining
- * @returns {Promise<string | undefined>}
+ * @param {{ last: string, others: number }} queued
+ * @returns {Promise<{ shown: string, isWhole: boolean } | undefined>} — isWhole: false of one taller than the box, whose end
+ *   shows alone
  */
-async function recalledPrompt(terminal, preview, remaining) {
+async function recalledPrompt(terminal, { last, others }) {
   /** @type {string | undefined} */
-  let previous;
+  let shown;
   const back = await settleOn(terminal, (now) => {
-    const current = codexDraft(now);
-    const stable = current === previous;
-    previous = current;
-    return stable && current !== undefined && matchesPreview(current, preview) && codexQueued(now).length === remaining;
+    const before = shown;
+    shown = codexDraft(now);
+    if (shown === undefined || shown !== before || codexQueued(now).length !== others) return false;
+    return matchesPreview(shown, last) || terminal.box.isCutAbove(now);
   });
-  return back === undefined ? undefined : codexDraft(back);
+  return back === undefined || shown === undefined ? undefined : { shown, isWhole: !terminal.box.isCutAbove(back) };
 }
 
 /** Keep literal punctuation, including ellipses, across soft wraps. @param {string} text */
