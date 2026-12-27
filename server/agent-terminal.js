@@ -34,6 +34,12 @@ import { succeeded } from './herdr.js';
  *   sequences that style it: what is drawn dim, in reverse video, in colour
  */
 
+/**
+ * The keys that herdr has no name for, as a terminal sends them. It refuses such a name, and with it all that is pressed in the same
+ * call; a text it passes on as it is, and to the program in the pane this one is the key.
+ */
+const unnamedKeys = new Map([['delete', '\u001b[3~']]);
+
 /** How much of what a terminal showed lately is read, for an answer taller than its screen. */
 const recentLines = 400;
 
@@ -77,8 +83,11 @@ export function paneTerminal(herdr, { place: { pane }, isHeld, signal }, status)
     styled: () => shown('visible', '--format', 'ansi'),
     lastLines: () => shown('detection', '--format', 'text'),
     recent: () => shown('recent', '--lines', String(recentLines), '--format', 'text'),
-    /** @param {string[]} keys */
-    keys: (...keys) => sent('send-keys', ...keys),
+    /** @param {string[]} keys — those that herdr has no name for in a call of their own */
+    keys(...keys) {
+      const bytes = keys.map((key) => unnamedKeys.get(key));
+      return bytes.includes(undefined) ? sent('send-keys', ...keys) : sent('send-text', bytes.join(''));
+    },
     /** @param {string} text */
     type: (text) => sent('send-text', text),
     /** @param {string} text */

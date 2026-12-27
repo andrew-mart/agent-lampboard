@@ -1154,6 +1154,20 @@ test('A command that fails does not hold up the next', async () => {
   assert.deepEqual(await composer.send(session, 'two'), { ok: true, pane: 'w1:p1' });
 });
 
+// The cursor may stand anywhere in a draft
+for (const [agent, simulated, is] of /** @type {const} */ ([['Claude Code', simulatedClaude, claudeIs], ['agy', simulatedAgy, agyIs]])) {
+  for (const [what, draft] of /** @type {const} */ ([
+    ['with what is behind its cursor', { box: 'half a ', behind: 'thought\nand another' }],
+    ['with the cursor before all of it', { behind: 'half a thought' }],
+  ])) {
+    test(`${agent}: a draft is cleared ${what}`, async () => {
+      const terminal = simulated(draft);
+
+      assert.deepEqual({ outcome: await is('busy')(terminal).clearInput(session), left: terminal.box() }, { outcome: { ok: true, cleared: true }, left: '' });
+    });
+  }
+}
+
 // Someone types in the terminal just as the page clears its box: what is being typed is let be
 test('A draft being typed in the terminal is not cleared', async () => {
   const terminal = simulatedClaude({ box: 'Half' });
