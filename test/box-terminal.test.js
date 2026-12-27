@@ -66,6 +66,7 @@ test('One thing at a time is done in the terminal: none while a prompt goes, or 
   page.viewer.next('POST /api/btw');
   page.box.takeBackQueue();
   page.box.clearTerminal();
+  page.box.sendQueue();
   seen.push([await page.box.typeCommand('/model'), page.told()]);
 
   assert.deepEqual(seen, [[], [], [false, []]]);

@@ -3,7 +3,7 @@
 // terminal and how it ended, what the agent gave back, the prompts that wait and those set aside, the side question. The view
 // of a box (composer-view.js) is made anew each time its session is opened: it draws what the box holds and tells it what the
 // reader did. All that the viewer answers comes here, whichever session the page shows by then.
-import { boxWith, isBusy, notHeard, outOfReach, whatCan } from '../model/box-state.js';
+import { boxWith, notHeard, outOfReach, whatCan } from '../model/box-state.js';
 import { btwMessage, composerState, noAnswer, oneAfterAnother, parseHeldCut, parseLiveState, promptCutMessage, promptForBox, sideQuestionOf } from '../model/composer.js';
 import { changeLaterPrompts, parseLaterPrompts } from '../model/later.js';
 import { newId } from '../model/new-id.js';
@@ -180,11 +180,6 @@ function createPromptBox(session, page) {
     const now = outbox.waiting();
     return JSON.stringify(now) === JSON.stringify(held.waiting) ? held.waiting : now;
   };
-  /** Whether prompts that wait are to go yet: behind one that was refused none goes, until the reader says what becomes of it. */
-  const isLineToGo = () => {
-    const [first] = outbox.waiting();
-    return first !== undefined && first.refused === undefined;
-  };
   /** @param {string} id */
   const takeWaiting = async (id) => {
     if (!(await outbox.takeBack(id, putAfter))) say('The prompt is on its way to the terminal by now.', 'busy');
@@ -264,7 +259,7 @@ function createPromptBox(session, page) {
     if (images.length > 0 && !terminal.isReachable) return say('Images go only while the viewer answers — the text and the images stay in the box.', 'error');
     if (!terminal.isReachable) return lineUp(text, 'The viewer is out of reach: the prompt waits here and goes once the viewer is back.');
     // the outbox keeps words alone, not the way they were to go
-    if (images.length === 0 && !isNow && !throughFile && isLineToGo()) return lineUp(text, 'The prompt waits here and goes after those sent before it.');
+    if (images.length === 0 && !isNow && !throughFile && outbox.isToGo()) return lineUp(text, 'The prompt waits here and goes after those sent before it.');
     const id = unanswered !== undefined && isSamePrompt(unanswered, { text, images }) ? unanswered.id : newId();
     void go({ id, text, images, ...(isNow ? { now: true } : {}), ...(throughFile ? { throughFile: true } : {}) }, { text: '', images: [] });
   };
@@ -426,7 +421,7 @@ function createPromptBox(session, page) {
     poke: () => poke(),
     /** Has the prompts that wait go, once its terminal was looked at: its agent may ask something first. */
     sendWaiting() {
-      if (isLineToGo()) void look();
+      if (outbox.isToGo()) void look();
     },
     say,
     giveBack,
@@ -440,7 +435,7 @@ function createPromptBox(session, page) {
     cancelUpload: () => upload?.abort(),
     /** What the agent queued, sent now into its turn under way. */
     sendQueue() {
-      if (!isBusy(held)) void go({ id: newId(), text: '', images: [], now: true }, {});
+      if (whatCan(held).sendQueue) void go({ id: newId(), text: '', images: [], now: true }, {});
     },
 
     setAside: () => void setAside(),

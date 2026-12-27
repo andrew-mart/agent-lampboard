@@ -25,6 +25,8 @@ import { isRecord, text } from '../model/narrow.js';
  * @typedef {object} Outbox
  * @property {() => readonly Waiting[]} waiting — those in the line, the first to go first
  * @property {(id: string, words: string) => void} add — a prompt put in the line, kept before anything else is done with it
+ * @property {() => boolean} isToGo — whether one of the line may go: behind one refused none does, until the reader says what
+ *   becomes of it
  * @property {() => Promise<void>} flush — those in the line sent, until one is refused, the agent asks something first or
  *   the viewer does not answer
  * @property {(id: string) => Promise<void>} sendAgain — a refused one sent again, those behind it after it
@@ -138,6 +140,7 @@ export function createOutbox(sessionId, { storage, locks, send, onChange }) {
   };
   return {
     waiting,
+    isToGo: () => nextBut(new Set()) !== undefined,
     add(id, words) {
       write([...read(), { id, text: words, at: new Date().toISOString() }]);
     },
