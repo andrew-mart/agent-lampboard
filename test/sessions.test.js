@@ -117,6 +117,27 @@ test('A transcript that cannot be read leaves the other sessions listed, and is 
   assert.deepEqual(logged.mock.calls.map(({ arguments: [said] }) => String(said).includes(`${held}.jsonl`)), [true]);
 });
 
+// The list has the sessions of every agent. What keeps those of one from being listed, whatever it is, is no trouble of the others
+test('An agent whose sessions cannot be listed leaves those of the others listed, and its own as they were', async (t) => {
+  const root = tempDir('csv-');
+  await mkdir(join(root, 'D--dev-a'));
+  const [claude, agy] = ['3f2c9a50-1111-4222-8333-944455556666', '9342f993-b892-4839-845d-ce2d261b092e'];
+  await writeFile(join(root, 'D--dev-a', `${claude}.jsonl`), prompt('Check the shop', 'D:\\dev\\a'));
+  const conversations = createAgyConversations(await agyHome({ conversations: [{ id: agy, request: 'Count the tests' }], typedIn: [agy] }));
+  let isWell = true;
+  const list = async () => (isWell ? conversations.list() : Promise.reject(new Error('its folder is on a disk that is gone')));
+  const index = createSessionIndex(root, { summaryBudgetMs: 10_000, missRetryMs: 0, agy: { ...conversations, list } });
+  const logged = t.mock.method(console, 'error', () => undefined);
+  const titles = async () => (await index.list()).map(({ title }) => title).sort();
+
+  const before = await titles();
+  isWell = false;
+  const meanwhile = [await titles(), await titles()];
+
+  assert.deepEqual([before, meanwhile], [['Check the shop', 'Count the tests'], [before, before]]);
+  assert.equal(logged.mock.callCount(), 1);
+});
+
 test('changes_Should_RecheckAnIdleTranscriptWithinAMinuteEvenAfterAnInterveningDelta', async (t) => {
   const root = tempDir('csv-');
   await mkdir(join(root, 'shop'));

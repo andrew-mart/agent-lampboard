@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
 import { pathOf } from './agy.js';
+import { createAttempts } from './attempts.js';
 
 /**
  * @typedef {{ title: string | undefined, cwd: string | undefined, kind: 'interactive' | 'sdk' }} AgyFacts — what agy
@@ -32,6 +33,7 @@ export function createAgyConversations(home) {
   /** The summaries read last, and of which state of agy's files: read again once they changed. */
   /** @type {{ stamp: string, summaries: ReadonlyMap<string, Summary> } | undefined} */
   let read;
+  const attempt = createAttempts();
 
   /** @returns {Promise<ReadonlyMap<string, Summary>>} */
   const summaries = async () => {
@@ -40,7 +42,7 @@ export function createAgyConversations(home) {
     if (stamps[0] === '-') return new Map();
     const stamp = stamps.join('|');
     if (read?.stamp === stamp) return read.summaries;
-    const found = await readCopied(files.filter((_, at) => stamps[at] !== '-'));
+    const found = await attempt("agy's summaries cannot be read: its conversations have the titles they had", () => readCopied(files.filter((_, at) => stamps[at] !== '-')), undefined);
     if (found !== undefined) read = { stamp, summaries: found };
     // a copy taken as agy wrote it may be read in part: the summaries read before stand — none before the first
     return read === undefined ? new Map() : read.summaries;
