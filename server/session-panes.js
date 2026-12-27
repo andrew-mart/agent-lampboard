@@ -9,7 +9,7 @@
 // it. A prompt typed there would be run by the shell as a command, or go to someone else's session. So find asks herdr once
 // more, after the question came, which processes are in front of that one pane, and the agent whether it has the session
 // open there still. Where it is not so any more, it looks anew.
-import { foregroundPids, paneIdIn, shellPid, snapshotOf, succeeded, terminalOf } from './herdr.js';
+import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, succeeded, terminalOf } from './herdr.js';
 
 /**
  * @typedef {import('./herdr.js').Pane} Pane
@@ -275,16 +275,20 @@ function createFronts(herdr) {
   };
 }
 
+/** The shells one may start within a pane's, by their programs. */
+const shells = new Set(['bash', 'dash', 'fish', 'ksh', 'nu', 'sh', 'tcsh', 'zsh']);
+
 /**
- * The processes that have a pane's keys. Nobody's when its shell alone is in front where something else was before: the agent
- * is gone, though herdr may name it there a moment longer. An agent herdr started without a shell is told as the pane's shell
- * from the first.
+ * The processes that have a pane's keys. Nobody's when its shell alone is in front where something else was before, or one
+ * started within it: the agent is gone, or suspended there, though herdr may name it a moment longer, or all the time. An agent
+ * herdr started without a shell is told as the pane's shell from the first.
  * @param {unknown} info — the `herdr pane process-info` reply
  * @param {Front | undefined} before
  */
 function inFront(info, before) {
-  const pids = foregroundPids(info);
   const shell = shellPid(info);
+  const within = new Set(foregroundPrograms(info).flatMap(({ pid, program }) => (pid !== shell && shells.has(program) ? [pid] : [])));
+  const pids = foregroundPids(info).filter((pid) => !within.has(pid));
   const overShell = pids.filter((pid) => pid !== shell);
   if (overShell.length > 0) return overShell;
   return before === undefined || before.pids.some((pid) => pid === shell) ? pids : [];

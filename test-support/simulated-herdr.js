@@ -35,6 +35,7 @@
  * @property {string} terminal — its terminal's id
  * @property {string} workspace
  * @property {number} shell — its shell's process; the agent's own in a tab opened without a shell
+ * @property {number | undefined} innerShell — a shell started in that one, in front where no agent is
  * @property {string[]} typed — all that came to its shell: text and keys
  * @property {Running | undefined} runs — over the shell
  * @property {readonly Running[]} suspended — with Ctrl+Z: they live on behind the shell
@@ -119,7 +120,7 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
   /** @param {string} workspace @param {Session} [session] - started in it; none: its shell alone */
   const open = (workspace, session) => {
     /** @type {Tab} */
-    const tab = { pane: newPaneId(workspace), terminal: newTerminal(), workspace, shell: ++processes, typed: [], runs: undefined, suspended: [], named: undefined };
+    const tab = { pane: newPaneId(workspace), terminal: newTerminal(), workspace, shell: ++processes, innerShell: undefined, typed: [], runs: undefined, suspended: [], named: undefined };
     tabs.push(tab);
     if (session !== undefined) start(tab, session);
     return tab;
@@ -142,7 +143,8 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
       const agent = tab.runs;
       if (command === 'process-info') {
         const running = agent === undefined ? [] : [{ pid: agent.pid, argv: agent.session.argv ?? [agent.session.agent] }];
-        return told({ process_info: { pane_id: tab.pane, shell_pid: tab.shell, foreground_processes: [...(agent === undefined || !hasJobControl ? [{ pid: tab.shell }] : []), ...running] } });
+        const shell = tab.innerShell === undefined ? { pid: tab.shell } : { pid: tab.innerShell, name: 'bash', argv: ['bash', '--norc'] };
+        return told({ process_info: { pane_id: tab.pane, shell_pid: tab.shell, foreground_processes: [...(agent === undefined || !hasJobControl ? [shell] : []), ...running] } });
       }
       if (agent === undefined) return toShell(tab, args);
       const reply = await agent.terminal.run(args);
@@ -157,6 +159,10 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
       const tab = open(workspace, session);
       tab.shell = tab.runs?.pid ?? 0;
       return tab;
+    },
+    /** bash typed in the tab's shell: what is suspended there leaves this one in front. @param {Tab} tab */
+    startShell(tab) {
+      tab.innerShell = ++processes;
     },
     /** The tab of a pane, by its id. @param {string} pane */
     tab(pane) {
@@ -211,7 +217,7 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
     /** Its tabs come back under their panes' ids, each with a new terminal, a shell alone in it. */
     startAgain() {
       moved.clear();
-      for (const tab of tabs) Object.assign(tab, { terminal: newTerminal(), shell: ++processes, typed: [], runs: undefined, suspended: [], named: undefined });
+      for (const tab of tabs) Object.assign(tab, { terminal: newTerminal(), shell: ++processes, innerShell: undefined, typed: [], runs: undefined, suspended: [], named: undefined });
     },
     /** The agents that live, suspended ones among them. @param {Session['agent']} agent @returns {Running[]} */
     living: (agent) => tabs.flatMap((tab) => [...tab.suspended, ...(tab.runs === undefined ? [] : [tab.runs])]).filter(({ session }) => session.agent === agent),

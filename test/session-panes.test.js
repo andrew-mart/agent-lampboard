@@ -133,6 +133,12 @@ const waysBackToTheShell = {
   ItIsSuspended: { leave: (herdr, tab) => herdr.suspend(tab) },
   ItIsSuspendedAndHerdrHasNotNoticed: { leave: (herdr, tab) => herdr.suspend(tab, { isNoticed: false }) },
   ItIsGoneUnnoticedFromAShellWithoutJobControl: { leave: (herdr, tab) => herdr.suspend(tab, { isNoticed: false }), hasJobControl: false },
+  ItIsSuspendedInAShellWithinTheShell: {
+    leave(herdr, tab) {
+      herdr.startShell(tab);
+      herdr.suspend(tab, { isNoticed: false });
+    },
+  },
 };
 
 /** @type {Record<string, (view: ReturnType<typeof viewerOver>['view'], session: string) => Promise<{ ok: boolean }>>} */
