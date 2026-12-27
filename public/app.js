@@ -8,10 +8,9 @@ import { parseComputersNow } from './model/computers.js';
 import { openedAt, placeOf, sideLinks } from './model/herdr.js';
 import { whereItRan } from './model/history.js';
 import { parseMachine } from './model/machine.js';
-import { agentOf, folderOf, whereItRuns } from './model/opened.js';
+import { folderOf, whereItRuns } from './model/opened.js';
 import { projectOfFile } from './model/project.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
-import { rewindMessage } from './model/rewind.js';
 import { afterDrawing } from './view/after-drawing.js';
 import { askViewer, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
@@ -252,10 +251,10 @@ const voices = createVoiceDock(
 );
 const rewindDialog = createRewindDialog({
   // like the terminal, the message rewound to comes back into the box of its session, to be edited and sent again
-  onDone: (id, reply) => {
+  onDone: (id, { says, prompt }) => {
     const box = boxes.of(id);
-    box.say(rewindMessage(reply, agentOf(id, state.now()) ?? 'claude'), 'ok');
-    if (reply.prompt !== undefined) box.giveBack(reply.prompt);
+    box.say(says, 'ok');
+    if (prompt !== undefined) box.giveBack(prompt);
     box.poke();
   },
 });
