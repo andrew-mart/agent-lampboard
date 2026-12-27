@@ -37,7 +37,7 @@ test('noteEditorCm_Should_UndoAndRedoWhatWasTyped', async () => {
   const undone = { text: editor.text(), pressable: pressable() };
   editor.redo();
   const redone = { text: editor.text(), pressable: pressable() };
-  editor.destroy();
+  editor.dispose();
 
   assert.deepEqual(
     { opened, typed, undone, redone },
@@ -53,7 +53,7 @@ test('noteEditorCm_Should_HaveNothingToUndo_OnceGivenNoteAsItCameAgain', async (
   type('- one');
   editor.replace('# Plan from the phone');
   const given = { text: editor.text(), undo: editor.canUndo() };
-  editor.destroy();
+  editor.dispose();
 
   assert.deepEqual(given, { text: '# Plan from the phone', undo: false });
 });
@@ -72,7 +72,25 @@ test('The words in a cell of a table are kept by Enter, once the last of them is
   const composed = [lastRow(), box.isConnected];
   box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
   const kept = lastRow();
-  editor.destroy();
+  editor.dispose();
 
   assert.deepEqual([composed, kept], [['| 1 | 2 |', true], '| 円 | 2 |']);
+});
+
+// CodeMirror breaks lines its own way: a note only read would come back changed, and be saved so, and a file of Windows lines
+// typed in would have every one of them changed
+test('A note nobody has typed in reads as it was given, and so once more when what was typed is undone; typed in, it has lines as before', async () => {
+  const given = '# Plan\r\n\r\n- one\r\n';
+  const { editor, type } = await noteIn(given);
+
+  const opened = editor.text();
+  type('- two');
+  const typed = editor.text();
+  editor.undo();
+  const undone = editor.text();
+  editor.replace('from\r\nthe phone');
+  const cameAgain = editor.text();
+  editor.dispose();
+
+  assert.deepEqual([opened, typed, undone, cameAgain], [given, '# Plan\r\n\r\n- one\r\n- two', given, 'from\r\nthe phone']);
 });

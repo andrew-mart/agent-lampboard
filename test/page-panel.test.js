@@ -177,3 +177,94 @@ test('A name no language server knows is searched for in the files, and what def
   // of the repository the file is in, which need not be the project
   assert.deepEqual(page.viewer.asked('GET /api/search').map(({ query }) => query.file), [path]);
 });
+
+test('The page closed, its user is asked as long as a file has words not saved: in the editor, put away, or on their way to the viewer', async (t) => {
+  const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
+  /** Whether its user is asked, the page being closed now, each time. @type {Record<string, boolean>} */
+  const isAsked = {};
+  const edit = () => page.press('Edit the file here');
+  const putAway = () => page.press('Put away (Esc): kept under the feed, to open again');
+
+  await page.press('/home/ann/shop/src/limits.ts:2');
+  await edit();
+  isAsked.opened = await page.isAskedBeforeClosing();
+  await page.press('export const perMinute = 60;', { in: '.panel-body' });
+  await page.type('// ');
+  isAsked.typed = await page.isAskedBeforeClosing();
+  await putAway();
+  isAsked.putAway = await page.isAskedBeforeClosing();
+  await page.press('Open limits.ts');
+  await edit();
+  page.viewer.hold('POST /api/file/save');
+  await page.press('Save');
+  await putAway();
+  isAsked.onTheirWay = await page.isAskedBeforeClosing();
+  await page.viewer.release('POST /api/file/save');
+  isAsked.saved = await page.isAskedBeforeClosing();
+
+  assert.deepEqual(isAsked, { opened: false, typed: true, putAway: true, onTheirWay: true, saved: false });
+});
+
+test('Asked before the page is closed, and staying, its user is told which files are not saved, until they are or say the same again', async (t) => {
+  const clock = '/home/ann/shop/src/clock.ts';
+  const page = await openPage(t, { sessions: [limits], files: { ...files, [clock]: 'export const now = 0;' } }, { at: `#/${limits.id}` });
+  await page.press("The project's files");
+  await page.press('src');
+  /** Whatever is not saved, by the word of the page, each time. @type {string[][]} */
+  const said = [];
+  const note = () => void said.push(page.texts('.unsaved-notice'));
+  for (const [name, line] of [['limits.ts', 'export const perMinute = 60;'], ['clock.ts', 'export const now = 0;']]) {
+    await page.press(name ?? '', { in: '.panel-side, .panel-body' });
+    await page.press('Edit the file here');
+    await page.press(line ?? '', { in: '.panel-main' });
+    await page.type('// ');
+  }
+  note();
+
+  await page.isAskedBeforeClosing();
+  note();
+  await page.press('Undo', { in: '.code-edit' });
+  await page.passes(1000);
+  note();
+  await page.press('limits.ts', { in: '.panel-side' });
+  await page.press('Edit the file here');
+  await page.press('Save');
+  note();
+
+  assert.deepEqual(said, [[], ['Not saved yet: limits.ts, clock.ts'], ['Not saved yet: limits.ts'], []]);
+});
+
+test('A file put away as it is being saved, and refused then, is said not to be saved, until it is', async (t) => {
+  const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
+  await page.press('/home/ann/shop/src/limits.ts:2');
+  await page.press('Edit the file here');
+  await page.press('export const perMinute = 60;', { in: '.panel-body' });
+  await page.type('// ');
+  page.viewer.answers('POST /api/file/save', { ok: false, error: 'read-only' }, { status: 403, times: 1 });
+  page.viewer.hold('POST /api/file/save');
+  await page.press('Save');
+  await page.press('Put away (Esc): kept under the feed, to open again');
+  const onItsWay = page.texts('.unsaved-notice');
+
+  await page.viewer.release('POST /api/file/save');
+  const refused = page.texts('.unsaved-notice');
+  await page.press('Open limits.ts');
+  await page.press('Edit the file here');
+  await page.press('Save');
+
+  assert.deepEqual([onItsWay, refused, page.texts('.unsaved-notice')], [[], ['Not saved yet: limits.ts'], []]);
+});
+
+// Milkdown writes markdown its own way
+test('The page is closed without a question over a markdown file only opened to be edited, whichever editor it is in', async (t) => {
+  const readme = { '/home/ann/shop/README.md': 'A shop.\r\n\r\n- one\r\n- two\r\n' };
+  const page = await openPage(t, { sessions: [limits], files: readme }, { at: `#/${limits.id}` });
+  await page.press("The project's files");
+  await page.press('README.md');
+
+  await page.press('Edit the file here');
+  const live = [await page.isAskedBeforeClosing(), page.texts('.code-edit-status')];
+  await page.press('Edit notes as blocks, as Notion does (Milkdown)', { in: '.code-edit' });
+
+  assert.deepEqual([live, [await page.isAskedBeforeClosing(), page.texts('.code-edit-status')]], [[false, ['']], [false, ['']]]);
+});

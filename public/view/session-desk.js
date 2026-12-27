@@ -173,6 +173,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
       openAsked,
       remakeEditors: notesView.remakeEditors,
       dispose() {
+        notesView.dispose();
         notes.dispose();
         desk.dispose();
         pins.dispose();

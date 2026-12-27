@@ -16,7 +16,7 @@
 // Whatever is done to the page or the viewer returns once the page has done with it: nothing is waited for by the clock.
 import { readFileSync } from 'node:fs';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { createBrowser } from './browser.js';
+import { createBrowser, listenersOf } from './browser.js';
 import { createClock } from './clock.js';
 import { pingEveryMs } from './memory-line.js';
 import { createMemoryViewer } from './memory-viewer.js';
@@ -79,6 +79,7 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
     browser.open(window, { files: ['app.js', 'style.css'].map((name) => `/b/${build}/${name}`), now: clock.now });
     Object.assign(window, clock.globals, viewer.line.connect({ html, ofBuild: build }));
     setVisibility(window.document, visibility);
+    const editors = listenersOf(window.document, 'selectionchange');
     clock.globals.setInterval(viewer.line.ping, pingEveryMs);
     const giveNamesBack = lendNames(window);
     const close = () => {
@@ -95,7 +96,7 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       close();
       throw error;
     }
-    return { window, close };
+    return { window, editors, close };
   };
   if (isOutOfReach) await viewer.byTest.leaves();
   let opened = await open(at, isBehindOthers ? 'hidden' : 'visible');
@@ -138,6 +139,13 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       opened.close();
       opened = await open(hash);
     },
+    /** Whether the browser asks its user first, the page being closed now, or loaded anew. */
+    async isAskedBeforeClosing() {
+      const { window } = opened;
+      const isAsked = !window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }));
+      await settled();
+      return isAsked;
+    },
     /** The browser's Back. */
     async back() {
       opened.window.history.back();
@@ -164,6 +172,8 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       window.dispatchEvent(new window.StorageEvent('storage', { key, newValue: value }));
       await settled();
     },
+    /** How many in the page hear where the selection is: every editor does until it is let go of, shown or not. */
+    editors: () => opened.editors(),
     /** How many sounds the page has made. */
     sounds: browser.sounds,
     /** The addresses it opened in other tabs of the browser. */
