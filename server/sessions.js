@@ -86,6 +86,8 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   /** Where the file before a Codex session's next one leaves off: the next one's first line tells, and never changes. */
   /** @type {Map<string, number | undefined>} */
   const goesOnFrom = new Map();
+  /** The transcripts that could not be read when last tried. @type {Set<string>} */
+  const unreadable = new Set();
   /** What agy says of each of its conversations, by its transcript: its title, folder and who runs it. */
   /** @type {Map<string, import('./agy-conversations.js').AgyFacts>} */
   const agyFacts = new Map();
@@ -277,12 +279,32 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    * @param {SessionFile} file
    */
   async function summarize(file) {
-    const read = summarizeSession(edgeRecords(await edgeLines(await partsOf(file.path)), file.agent));
+    const lines = await linesOf(file);
+    if (lines === undefined) return sessionInfo(file, unknownSummary);
+    const read = summarizeSession(edgeRecords(lines, file.agent));
     const summary = file.agent === 'agy' ? agySummary(read, agyFacts.get(file.path)) : read;
     const info = sessionInfo(file, summary);
     summaries.set(file.path, { size: file.size, modifiedAt: file.modifiedAt, summary, info });
     ready = undefined;
     return info;
+  }
+
+  /**
+   * Reads the start and end of a transcript. One that cannot be read now, as another user's cannot, is tried again when its
+   * session is next asked for, and the log tells of it once.
+   * @param {SessionFile} file
+   * @returns {Promise<readonly string[] | undefined>}
+   */
+  async function linesOf({ path }) {
+    try {
+      const lines = await edgeLines(await partsOf(path));
+      unreadable.delete(path);
+      return lines;
+    } catch (error) {
+      if (!unreadable.has(path)) console.error(`${path} cannot be read: its session is listed with no title`, error);
+      unreadable.add(path);
+      return undefined;
+    }
   }
 
   /**
