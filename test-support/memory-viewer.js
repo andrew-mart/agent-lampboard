@@ -14,7 +14,7 @@ import { createMemoryComputer } from './memory-computer.js';
 import { createMemoryDesks } from './memory-desks.js';
 import { createMemoryDisk } from './memory-disk.js';
 import { createMemoryHerdr } from './memory-herdr.js';
-import { createMemoryLine, ofSession, refusal } from './memory-line.js';
+import { createMemoryLine, notFound, ofSession, refusal } from './memory-line.js';
 
 /**
  * @typedef {import('../server/sessions.js').SessionInfo} SessionInfo
@@ -85,6 +85,7 @@ export function turnEnd() {
  */
 const nothingToTell = {
   'GET /api/tasks': ofSession(() => []),
+  'GET /api/tasks/output': ofSession(() => notFound),
   'GET /api/subagents': ofSession(() => []),
   'GET /api/commands': ofSession(() => []),
   'GET /api/agy-compact': ofSession(() => ({ compactAt: null })),
@@ -309,7 +310,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       return { ok: true };
     },
     ...createMemoryDesks(desks, { placeOf, disk }),
-    ...herdr.commands,
+    ...herdr.replies,
   };
 
   const line = createMemoryLine({

@@ -11,9 +11,13 @@ import { createSystemMeters } from './system-meters.js';
  */
 
 /**
- * @param {{ page: SystemRowPage, read: () => Promise<import('../model/system-usage.js').SystemUsage | undefined>, readProcesses: (by: import('../model/system-usage.js').Resource) => Promise<import('../model/system-usage.js').ProcessUse[] | undefined>, everyMs: number }} options
- *   read — how busy the computer is now, nothing while the viewer does not tell; readProcesses — its processes, a meter
- *   pressed; everyMs — how often it is asked again while the row is in view
+ * @param {{
+ *   page: SystemRowPage,
+ *   read: import('./polling.js').Ask<import('../model/system-usage.js').SystemUsage>,
+ *   readProcesses: import('./system-meters.js').ReadProcesses,
+ *   everyMs: number,
+ * }} parts — read: how busy the computer is now, nothing while the viewer does not tell; readProcesses: a meter pressed;
+ *   everyMs: how often it is asked again while the row is in view
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ row: HTMLElement, dispose: () => void }}
  */
@@ -25,7 +29,7 @@ export function createSystemRow({ page, read, readProcesses, everyMs }, overlays
   let poll;
   const observer = new page.IntersectionObserver((entries) => {
     const inView = entries.some((entry) => entry.isIntersecting);
-    if (inView && poll === undefined) poll = pollWhileShown(page, { ask: async () => meters.show(await read()), everyMs, first: 'now' });
+    if (inView && poll === undefined) poll = pollWhileShown(page, { ask: read, told: meters.show, everyMs, first: 'now' });
     if (!inView && poll !== undefined) {
       poll.stop();
       poll = undefined;

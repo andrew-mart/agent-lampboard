@@ -49,14 +49,16 @@ export function codexSwitchKey(screen) {
 
 /** The mark of a prompt, in the box and in the conversation. */
 const promptMark = '› ';
+/** What the box has in its place once a command for the shell is typed there: the ! typed ahead of it. */
+const shellMark = '! ';
 
 /**
- * Whether a line is where a box starts: its prompt's mark — alone, the box empty and not taking the keys, Codex drawing
- * a side conversation beside the thread.
+ * Whether a line is where a box starts: its prompt's mark, or a shell command's — alone, the box empty and not taking the keys,
+ * Codex drawing a side conversation beside the thread, or nothing but the ! typed.
  * @param {string} line
  */
-function isBoxLine(line) {
-  return line.startsWith(promptMark) || line.trimEnd() === '›';
+export function isBoxLine(line) {
+  return [promptMark, shellMark].some((mark) => line.startsWith(mark) || line.trimEnd() === mark.trimEnd());
 }
 
 /** How far over its box Codex draws what it says of itself: its working line, a banner, its queued inputs. */
@@ -297,8 +299,8 @@ function optionsOf(lines) {
 }
 
 /**
- * The text in Codex's prompt box — or its placeholder, while it is empty; none while a picker or a dialog takes its
- * place.
+ * The text in Codex's prompt box, a shell command with its ! — or its placeholder, while it is empty; none while a picker or a
+ * dialog takes its place.
  * @param {string} screen
  * @returns {string | undefined}
  */
@@ -317,8 +319,9 @@ export function codexInputBox(screen) {
   // the keys at the other column, or an earlier Codex — its footer under it
   const isRuled = bottom !== -1 && ruleLine.test(lines[top - 1] ?? '');
   if (/^\d+\. /.test(lines[top]?.slice(promptMark.length) ?? '') && !isRuled && !under.some((line) => boxFooter.test(line))) return undefined;
-  const box = lines.slice(top, end === -1 ? undefined : end);
-  return box.map((line, index) => (index === 0 ? line.slice(promptMark.length) : line.replace(/^ {2}/, '')).trimEnd()).join('\n');
+  const [first = '', ...further] = lines.slice(top, end === -1 ? undefined : end);
+  const typed = (first.startsWith('!') ? '!' : '') + first.slice(promptMark.length);
+  return [typed, ...further.map((line) => line.replace(/^ {2}/, ''))].map((line) => line.trimEnd()).join('\n');
 }
 
 /**

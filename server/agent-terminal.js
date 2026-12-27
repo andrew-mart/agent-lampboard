@@ -22,7 +22,9 @@ import { succeeded } from './herdr.js';
  * @property {(screen: string) => boolean} asks — whether it asks anything there, a question too tall for the screen to be read
  *   included
  *
- * @typedef {Terminal & { pane: string, box: PromptBox }} AgentTerminal — with the agent's prompt box, to type into
+ * @typedef {Terminal & { pane: string, box: PromptBox, status: () => Promise<string | undefined> }} AgentTerminal — with the
+ *   agent's prompt box, to type into; status: what the agent does there now, as it tells itself (busy, idle); none: it has the
+ *   pane's keys no more
  */
 
 /**
@@ -36,7 +38,7 @@ const recentLines = 400;
 /** A pause between looks at the screen. */
 export const stepMs = 150;
 /** The looks for what an agent takes some seconds to draw at most. */
-const settleLooks = 20;
+export const settleLooks = 20;
 /** The looks for what it draws at once, or not at all. */
 export const briefLooks = 8;
 
@@ -47,9 +49,10 @@ export const briefLooks = 8;
  * comes in whole; typed all the same where herdr is reached by its program alone (herdr.js).
  * @param {import('./composer.js').RunHerdr} herdr
  * @param {string} pane
+ * @param {AgentTerminal['status']} status
  * @typedef {ReturnType<typeof paneTerminal>} PaneTerminal
  */
-export function paneTerminal(herdr, pane) {
+export function paneTerminal(herdr, pane, status) {
   /** @param {readonly string[]} source */
   const shown = async (...source) => {
     const reply = await herdr(['pane', 'read', pane, '--source', ...source]);
@@ -59,6 +62,7 @@ export function paneTerminal(herdr, pane) {
   const sent = async (command, ...what) => succeeded(await herdr(['pane', command, pane, ...what]));
   return {
     pane,
+    status,
     styled: () => shown('visible', '--format', 'ansi'),
     lastLines: () => shown('detection', '--format', 'text'),
     recent: () => shown('recent', '--lines', String(recentLines), '--format', 'text'),
@@ -116,11 +120,12 @@ export async function settleWhileChanging(terminal, ready, watched, { still, mos
 }
 
 /**
- * Text without whitespace, frame bars and ellipses: the terminal wraps and frames lines at its own width.
+ * Text without whitespace, frame bars and ellipses: the terminal wraps and frames lines at its own width. A letter and its
+ * accent, two characters in the name of a file on a Mac, are the one letter they make: an agent may show them so.
  * @param {string} text
  */
 export function squash(text) {
-  return text.replace(/[\s│…]/g, '');
+  return text.normalize('NFC').replace(/[\s│…]/g, '');
 }
 
 /**

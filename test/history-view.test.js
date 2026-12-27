@@ -21,8 +21,7 @@ const ago = (minutes) => now - minutes * 60_000;
 const ranIn = (terminal, lastSeen, more = {}) => ({ workspace: 'web', tab: 'checkout', earlierTabs: [], terminal, folder: 'D:/web', firstSeen: 1, lastSeen: lastSeen === 'open' ? undefined : lastSeen, open: lastSeen === 'open', note: undefined, ...more });
 
 /**
- * The history view over these places and titles, showing this session; what it opened and reopened is recorded. The
- * workspace "🚀 infra" has its rocket for an icon, the others none.
+ * The history view over these places and titles, showing this session; what it opened and reopened is recorded.
  * @param {{ shown: string | undefined, history: Readonly<Record<string, Place>>, titles: Readonly<Record<string, string>>, reopens?: boolean }} setup
  *   — titles: the sessions the list has, by id, each active a minute after it was left; reopens: whether herdr opens
  *   what is asked
@@ -33,19 +32,27 @@ function viewOf({ shown, history, titles, reopens = true }) {
   /** @type {string[]} */
   const reopened = [];
   const view = createHistoryView({
-    shown: () => shown,
-    history: () => history,
-    listed: (id) => (titles[id] === undefined ? undefined : { title: titles[id], activeAt: (history[id]?.lastSeen ?? now) - 60_000 }),
     open: (id) => opened.push(id),
     reopen: async (id) => {
       reopened.push(id);
       return reopens ? { ok: true, target: `#/${id}` } : { ok: false, error: 'failed' };
     },
     now: () => now,
-    iconOf: (workspace) => (workspace === '🚀 infra' ? '🚀' : undefined),
   });
   window.document.body.replaceChildren(view.element);
-  return { view, opened, reopened };
+  /**
+   * The page has other titles for the sessions now, or an icon for the workspace "web".
+   * @param {{ titles?: Readonly<Record<string, string>>, icon?: string }} told
+   */
+  const isTold = ({ titles: titled = titles, icon }) =>
+    view.show({
+      history,
+      sessions: Object.entries(titled).map(([id, title]) => ({ id, title, activeAt: (history[id]?.lastSeen ?? now) - 60_000 })),
+      layout: { herdr: true, workspaces: [{ id: 'w1', number: 1, label: 'web', icon, status: 'idle', activeTab: undefined, tabs: [] }] },
+      shown: shown === undefined ? undefined : { kind: 'session', id: shown },
+    });
+  isTold({});
+  return { view, isTold, opened, reopened };
 }
 /**
  * A row as it reads: its workspace's icon, its title — where it ran — and what marks it.
@@ -189,16 +196,31 @@ test('historyView_Should_SayNoTabHadConversation_When_HistoryHasNoneToShow', asy
 // restored stays so — and what changed is drawn
 test('historyView_Should_KeepWhatItShows_When_NothingChanged', async () => {
   const history = { current: ranIn('term_x', 'open'), docs: ranIn('term_y', ago(100), { tab: 'docs' }) };
-  /** @type {Record<string, string>} */
   const titles = { current: 'Coupon codes', docs: 'API reference' };
-  const { view } = viewOf({ shown: 'current', history, titles });
-  await view.reload();
+  const { view, isTold } = viewOf({ shown: 'current', history, titles });
   const restore = view.element.querySelector('.history-restore');
 
   await view.reload();
+  isTold({});
   const kept = view.element.querySelector('.history-restore') === restore;
-  titles.docs = 'API reference v2';
-  await view.reload();
+  isTold({ titles: { ...titles, docs: 'API reference v2' } });
 
   assert.deepEqual({ kept, redrawn: view.element.querySelector('.history-closed-tab .herdr-tab-title')?.textContent }, { kept: true, redrawn: 'API reference v2' });
+});
+
+test('A conversation has the icon its workspace has now, and put off the page the history is drawn as it is put back', async () => {
+  const { view, isTold } = viewOf({ shown: undefined, history: { docs: ranIn('term_y', ago(100), { tab: 'docs' }) }, titles: { docs: 'API reference' } });
+  const row = () => rowsOf(view.element);
+  const drawn = [row()];
+
+  isTold({ icon: '🧭' });
+  drawn.push(row());
+  view.element.remove();
+  isTold({ icon: '🌍' });
+  drawn.push(row());
+  window.document.body.append(view.element);
+  await view.reload();
+
+  const rest = 'API reference — web · docs tinted';
+  assert.deepEqual([...drawn, row()], [[rest], [`🧭 ${rest}`], [`🧭 ${rest}`], [`🌍 ${rest}`]]);
 });

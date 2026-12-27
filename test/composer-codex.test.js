@@ -382,6 +382,30 @@ test('A question waiting in the queue is opened once the box is empty', async ()
   assert.deepEqual({ overDraft, cleared, box: terminal.state.box, then: terminal.changes.slice(before) }, { overDraft: [], cleared: { ok: true, cleared: true }, box: '', then: ['send-keys w4:p1 shift+left'] });
 });
 
+// The page looks every few seconds, also while a prompt goes in: a question in the queue waits for that, the look does not
+test('A look while a prompt goes in opens no question, and is not held up', { timeout: 5000 }, async () => {
+  const terminal = queuedHerdr([]);
+  /** @type {() => void} */
+  let letGo = () => undefined;
+  const isLetGo = new Promise((resolve) => (letGo = () => resolve(undefined)));
+  const composer = createComposer({
+    find: atWork,
+    herdr: async (args) => {
+      if (args[1] === 'paste-text') await isLetGo;
+      const reply = await terminal.run(args);
+      return args[1] === 'read' && reply.ok ? { ...reply, text: `${waitingQuestion.join('\n')}\n${reply.text}` } : reply;
+    },
+  });
+
+  const sending = composer.send(thread, 'Water the beans');
+  const live = await composer.liveState(thread);
+  const meanwhile = [...terminal.changes];
+  letGo();
+  await sending;
+
+  assert.deepEqual([live.state, meanwhile], ['live', []]);
+});
+
 test('Clearing a failed paste revokes permission to resume over the same words later typed in the CLI', async () => {
   const terminal = queuedHerdr([]);
   const prompt = 'Can you check this?';

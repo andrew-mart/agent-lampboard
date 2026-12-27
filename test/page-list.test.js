@@ -152,6 +152,108 @@ test('A row of the list tells where its session ran, when it was worked on, and 
   assert.deepEqual(page.texts('.session-sub'), ['store tests shop 5m', 'icons site closed · 1h']);
 });
 
+test('How long ago a session was worked on goes on, with nothing changing in the list', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  const before = page.texts('.session-sub');
+
+  await page.passes(60_000);
+
+  assert.deepEqual([before, page.texts('.session-sub')], [['shop 5m', 'site 1h'], ['shop 6m', 'site 1h']]);
+});
+
+test('A session given another name has it in the list and over its feed', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${checkout.id}` });
+  const { said: _, ...listed } = checkout;
+  page.viewer.answers('GET /api/sessions', { version: 1000, total: 2, sessions: [{ ...listed, title: 'Stop the clock' }] });
+
+  await page.passes(60_000);
+
+  assert.deepEqual([page.list(), page.title()], [['Stop the clock', icons.title], 'Stop the clock']);
+});
+
+test('A session at work has a robot in its row, unless the lamps of its tab are turned off', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons], herdr }, { at: `#/${checkout.id}` });
+  await page.press(everySession);
+  /** The sessions with a robot in their rows. */
+  const atWork = () => page.texts('.session-item:has(.session-robot) .session-title');
+  const before = atWork();
+
+  await page.viewer.writes(checkout, prompt('Go on'));
+  const working = atWork();
+  await page.press('tests', { in: '.herdr-tab-bar' });
+  await page.press('Turn its lamps off');
+  const off = atWork();
+  await page.passes(1000);
+  // on again on another device
+  await page.viewer.tab('tests', { lamps: 'on' });
+
+  assert.deepEqual([before, working, off, atWork()], [[], [checkout.title], [], [checkout.title]]);
+});
+
+/** What the search of the list shown says it finds. @param {Awaited<ReturnType<typeof openPage>>} page */
+async function searchHint(page) {
+  await page.press("Search the sessions by title, folder or the start of a session's id");
+  const hints = ['Search by title or folder', 'Search by title, folder or workspace', 'Search workspaces, sessions'];
+  const said = hints.filter((words) => page.texts(`[placeholder="${words}"]`).length > 0);
+  await page.press('Close the search');
+  return said.join();
+}
+
+test('Without herdr the list offers nothing of what herdr has', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  const hint = await searchHint(page);
+
+  await page.press('Options of the list');
+
+  assert.deepEqual([hint, page.texts('#session-options label')], ['Search by title or folder', ['Follow the active session', 'Show SDK sessions']]);
+});
+
+test('With herdr the list of every session goes by its workspaces too, and either list is searched by them', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr });
+  const hints = [await searchHint(page)];
+  await page.press(everySession);
+  hints.push(await searchHint(page));
+
+  await page.press('Options of the list');
+
+  assert.deepEqual(hints, ['Search workspaces, sessions', 'Search by title, folder or workspace']);
+  assert.deepEqual(page.texts('#session-options label'), ['Follow the active session', 'Show SDK sessions', 'Group by herdr workspace', 'Closed in herdr']);
+});
+
+test("In a browser that shows the list of every session the way to herdr's own is offered where herdr is, and there is what herdr has", async (t) => {
+  const kept = { localStorage: { 'viewer.sidebar': 'sessions' } };
+  const toHerdr = "herdr's workspaces and their tabs, as herdr shows them";
+  const without = await openPage(t, { sessions: [checkout] }, { kept });
+  const offered = [without.texts(`[title="${toHerdr}"]`).length];
+  const page = await openPage(t, { sessions: [checkout], herdr }, { kept });
+  offered.push(page.texts(`[title="${toHerdr}"]`).length);
+  await page.press('Options of the list');
+  const options = page.texts('#session-options label');
+  const before = page.texts('.herdr-workspace').length;
+
+  await page.press(toHerdr);
+
+  assert.deepEqual([offered, before, page.texts('.herdr-workspace').length > 0], [[0, 1], 0, true]);
+  assert.deepEqual(options, ['Follow the active session', 'Show SDK sessions', 'Group by herdr workspace', 'Closed in herdr']);
+});
+
+for (const option of ['Show SDK sessions', 'Group by herdr workspace', 'Closed in herdr']) {
+  test(`The option of the list "${option}" holds as the page is loaded anew`, async (t) => {
+    const driven = session({ title: 'Nightly triage', cwd: '/home/ann/shop', minutesAgo: 1, kind: 'sdk' });
+    const page = await openPage(t, { sessions: [checkout, icons, driven], herdr: { shop: { tests: { session: checkout } } } }, { kept: { localStorage: { 'viewer.sidebar': 'sessions' } } });
+    const listed = () => page.texts('#session-list .session-title, #session-list .session-group').join();
+    const before = listed();
+    await page.press('Options of the list');
+    await page.press(option);
+    const chosen = listed();
+
+    await page.reload();
+
+    assert.notEqual(chosen, before);
+    assert.equal(listed(), chosen);
+  });
+}
+
 test('The list of every session goes by workspaces, or holds the closed ones alone, as asked', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons], herdr });
   await page.viewer.tab('icons', quit);

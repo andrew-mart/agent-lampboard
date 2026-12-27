@@ -52,6 +52,18 @@ test('Following the active session the page goes to the one written to last, at 
   assert.deepEqual(titles, [checkout.title, icons.title, checkout.title]);
 });
 
+test('Following goes to a session a program drives as soon as such are listed', async (t) => {
+  const driven = session({ title: 'Nightly triage', cwd: '/home/ann/shop', minutesAgo: 1, kind: 'sdk' });
+  const page = await openPage(t, { sessions: [checkout, icons, driven] }, { at: `#/${icons.id}` });
+  await page.press('Options of the list');
+  await page.press('Follow the active session');
+  const followed = page.title();
+
+  await page.press('Show SDK sessions');
+
+  assert.deepEqual([followed, page.title()], [checkout.title, driven.title]);
+});
+
 test('A session gone to by following leaves the cursor out of its box: what is typed was meant for the one before', async (t) => {
   const herdr = { shop: { tests: { session: checkout } }, site: { icons: { session: icons } } };
   const page = await openPage(t, { sessions: [checkout, icons], herdr }, { at: `#/${checkout.id}` });
@@ -145,6 +157,18 @@ test('Sessions worked on lately can be read out of reach though never opened', a
   await page.open(icons);
 
   assert.deepEqual(page.feed(), ['Draw the icons', 'Which size?']);
+});
+
+test('A session open, and one left that goes on out of sight, save their own copies: they are asked for no second time', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${icons.id}` });
+  await page.open(checkout);
+  await page.passes(30_000);
+
+  await page.viewer.writes(checkout, answer('Fixed.'));
+  await page.passes(60_000);
+  await page.viewer.writes(icons, answer('Drawn.'));
+
+  assert.deepEqual(page.viewer.asked('POST /api/feeds/watch').map(({ body }) => body.session), [icons.id, checkout.id]);
 });
 
 test('A session goes on with what was written meanwhile soon after the viewer is back, a proxy having answered for it', async (t) => {

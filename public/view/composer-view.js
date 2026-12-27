@@ -6,7 +6,6 @@
 import { pollWhileShown } from './polling.js';
 import { askerNames, btwMessage, clearInputMessage, parseClearInput, composerState, messagePlaceholder, outcomeMessage, parseBtwReply, parseTakeBack, takeBackMessage, parseHeldCut, parseLiveState, parseOutcome, parseStopOutcome, promptCutMessage, promptForBox, sideQuestionOf, stopMessage, withCommand, withPasted, withPoint } from '../model/composer.js';
 import { parseDialogReply } from '../model/dialog.js';
-import { parseNewTab } from '../model/herdr.js';
 import { defaultStallTimeoutMs, parseUploadReply, uploadImages, uploadProgressText } from '../model/image-upload.js';
 import { isRecord, text as textOf } from '../model/narrow.js';
 import { newId } from '../model/new-id.js';
@@ -14,7 +13,7 @@ import { createPhraseCount } from '../model/phrases.js';
 import { answerBlocks, sideAnswerMarkdown } from '../model/side-answer.js';
 import { completeCommand, parseCommands } from '../model/command-suggest.js';
 import { changeLaterPrompts, parseLaterPrompts } from '../model/later.js';
-import { askViewer, tellViewer } from './ask-viewer.js';
+import { askViewer, tellHerdr, tellViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createAttachmentStore } from './attachment-store.js';
 import { createSendingStore } from './sending-store.js';
@@ -638,7 +637,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     reopen.title = runningNow === undefined ? 'A tab of the workspace it ran in, named as before; Claude Code resumes the session there' : 'A copy of its tab in the workspace; Claude Code resumes the session there';
   };
   /**
-   * @param {'/api/send' | '/api/interrupt' | '/api/input/clear' | '/api/btw' | '/api/dialog' | '/api/history/reopen' | '/api/cut-taken' | '/api/queue/back'} path
+   * @param {'/api/send' | '/api/interrupt' | '/api/input/clear' | '/api/btw' | '/api/dialog' | '/api/cut-taken' | '/api/queue/back'} path
    * @param {ForTheTerminal | import('../model/dialog.js').DialogAnswer} payload
    * @param {string} [session] - whose: the box's session unless another
    * @returns {Promise<unknown>} — what the viewer answered, as tellViewer gives it
@@ -824,8 +823,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   reopen.addEventListener('click', () => {
     reopen.disabled = true;
     say('Opening in herdr…', 'ok');
-    void post('/api/history/reopen', {}).then((json) => {
-      const opened = parseNewTab(json);
+    void tellHerdr('reopenSession', { session: sessionId }).then((opened) => {
       reopen.disabled = false;
       say(opened.ok ? 'Opened in herdr — Claude Code is resuming the session.' : 'herdr did not open the session.', opened.ok ? 'ok' : 'error');
       // Claude Code takes a few seconds to start: the box follows it

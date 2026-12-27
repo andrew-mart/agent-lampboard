@@ -222,9 +222,12 @@ test('send_Should_RefuseEmptyTextAndOfflineSessionWithoutTouchingTerminal', asyn
 
 test('interrupt_Should_PressEscapeInSessionPane', async () => {
   const herdr = fakeHerdr();
+  const pressed = () => herdr.calls.filter(([, command]) => command === 'send-keys');
+  /** @param {string} session */
+  const untilStopped = async (session) => ({ ...(await atWork(session)), status: pressed().length === 0 ? 'busy' : 'idle' });
 
-  assert.deepEqual(await composerOf(atWork, herdr).interrupt(sessionId), { ok: true, pane: 'w3D:p1', prompt: undefined });
-  assert.deepEqual(herdr.calls.at(-1), ['pane', 'send-keys', 'w3D:p1', 'esc']);
+  assert.deepEqual(await composerOf(untilStopped, herdr).interrupt(sessionId), { ok: true, pane: 'w3D:p1', prompt: undefined });
+  assert.deepEqual(pressed(), [['pane', 'send-keys', 'w3D:p1', 'esc']]);
 });
 
 test('interrupt_Should_GiveBackPromptThePageSentExactlyWhenClaudeHadNotStartedOnIt', async () => {

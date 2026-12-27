@@ -1,8 +1,11 @@
 // herdr as a viewer in memory knows it (memory-viewer.js): workspaces and their tabs, an agent or a shell in each, or no
 // herdr at all. A test names them by their names; what the server makes of herdr for the page (server/herdr-view.js) is
 // told from them.
+import { commandNames, commandsAddress, readCommand } from '../public/model/herdr-commands.js';
 import { onOneLine } from '../public/model/herdr.js';
 import { statusOfTabs } from '../public/model/lamps.js';
+import { withIconUsed } from '../public/model/recent-icons.js';
+import { splitTabIcon } from '../public/model/tab-icon.js';
 import { ofSession } from './memory-line.js';
 
 /**
@@ -16,8 +19,12 @@ import { ofSession } from './memory-line.js';
  *   folder?: string,
  *   screen?: string,
  *   side?: string | undefined,
+ *   lamps?: 'on' | 'off',
+ *   isThroughGpt?: boolean | undefined,
  * }} TabKnown — what is in a tab; session: the one its agent runs; agent: the session's, else none — a shell; status: idle
- *   unless told; screen: what its terminal shows; side: the side conversation open in it beside its session, by its id
+ *   unless told; screen: what its terminal shows; side: the side conversation open in it beside its session, by its id;
+ *   lamps: on unless told; isThroughGpt: whether its Claude Code answers through GPT, none where the viewer has no command
+ *   for that
  * @typedef {Readonly<Record<string, Readonly<Record<string, TabKnown>>>>} Workspaces — by their names, their tabs by theirs
  * @typedef {{
  *   id: string,
@@ -32,21 +39,23 @@ import { ofSession } from './memory-line.js';
  *   lamps: 'on' | 'off',
  *   screen: string,
  *   side: string | undefined,
+ *   isThroughGpt: boolean | undefined,
  *   isHidden: boolean,
  * }} Tab — with one pane in it; activity: herdr's count of its agents' changes of state as this one changed last;
  *   isHidden: from the sidebar's list, until its agent changes state
- * @typedef {import('./memory-line.js').Asked['body']} Told
- * @typedef {{ id: string, number: number, label: string, group: string | undefined, isHidden: boolean, tabs: Tab[] }} Workspace
+ * @typedef {{ id: string, number: number, label: string, icon: string | undefined, group: string | undefined, isHidden: boolean, tabs: Tab[] }} Workspace
+ *   — icon: the one picked by hand, which the server keeps for the workspace's folder
  */
 
-/** The replies to a change made, and to those not made: of what is not there, a name left blank, a folder that is none. */
-const done = { ok: true };
-const failed = { ok: false, error: 'failed' };
-const empty = { ok: false, error: 'empty' };
-const noFolder = { ok: false, error: 'no-folder' };
+/** @typedef {import('../public/model/herdr-commands.js').CommandName} CommandName */
+/** @template {CommandName} Name @typedef {import('../public/model/herdr-commands.js').PartsOf<Name>} PartsOf */
+/** @template {CommandName} Name @typedef {import('../public/model/herdr-commands.js').ReplyOf<Name>} ReplyOf */
 
-/** What a new tab can start with. */
-const starts = ['shell', 'claude', 'claude-gpt', 'codex', 'agy'];
+/** The replies to a change made, and to those not made: of what is not there, a name left blank, a folder that is none. */
+const done = /** @type {const} */ ({ ok: true });
+const failed = /** @type {const} */ ({ ok: false, error: 'failed' });
+const empty = /** @type {const} */ ({ ok: false, error: 'empty' });
+const noFolder = /** @type {const} */ ({ ok: false, error: 'no-folder' });
 
 /** What is in a tab once its agent has quit. */
 const shell = { session: undefined, agent: undefined, status: /** @type {const} */ ('unknown') };
@@ -66,6 +75,8 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
   const workspaces = [];
   /** The groups of the workspaces, in the order they are listed. */
   let groupNames = Object.keys(groups);
+  /** The icons put on tabs and workspaces last, the latest first. @type {readonly string[]} */
+  let recentIcons = [];
   /** The sessions seen running in it, and where each ran last, by their ids. */
   /** @type {Map<string, { session: Running, place: import('../public/model/history.js').Place }>} */
   const ran = new Map();
@@ -75,7 +86,7 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
     const number = nextNumber(workspaces);
     const group = groupNames.find((name) => groups[name]?.includes(label));
     /** @type {Workspace} */
-    const workspace = { id: `w${number}`, number, label, group, isHidden: false, tabs: [] };
+    const workspace = { id: `w${number}`, number, label, icon: undefined, group, isHidden: false, tabs: [] };
     workspaces.push(workspace);
     return workspace;
   };
@@ -84,7 +95,7 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
    * @param {Workspace} workspace @param {string | undefined} label — none: its number names it @param {TabKnown} inTab
    * @returns {Tab}
    */
-  const newTab = ({ id, tabs }, label, { session, agent = session?.agent, status, folder = session?.cwd ?? '/home/ann', screen = '', side }) => {
+  const newTab = ({ id, tabs }, label, { session, agent = session?.agent, status, folder = session?.cwd ?? '/home/ann', screen = '', side, lamps = 'on', isThroughGpt }) => {
     counted += 1;
     const number = nextNumber(tabs);
     return {
@@ -97,9 +108,10 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
       agent,
       status: status ?? (agent === undefined ? 'unknown' : 'idle'),
       activity: counted,
-      lamps: 'on',
+      lamps,
       screen,
       side,
+      isThroughGpt,
       isHidden: false,
     };
   };
@@ -112,10 +124,11 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
   const look = () => {
     for (const one of ran.values()) one.place = { ...one.place, open: false };
     for (const { label: workspace, tabs } of workspaces) {
-      for (const { label: tab, pane: terminal, folder, session } of tabs) {
+      for (const { label: tab, pane: terminal, folder, session, isThroughGpt } of tabs) {
         if (session === undefined) continue;
         const seen = { firstSeen: ran.get(session.id)?.place.firstSeen ?? now(), lastSeen: now() };
-        ran.set(session.id, { session, place: { workspace, tab, earlierTabs: [], terminal, folder, ...seen, open: true, note: undefined } });
+        const launcher = isThroughGpt === undefined ? {} : { claudeGpt: isThroughGpt };
+        ran.set(session.id, { session, place: { workspace, ...launcher, tab, earlierTabs: [], terminal, folder, ...seen, open: true, note: undefined } });
       }
     }
   };
@@ -129,35 +142,44 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
     return found.tab;
   };
   /**
-   * @param {(place: { workspace: Workspace, tab: Tab }, told: Told) => object | undefined} change — made to the tab asked
-   *   of, and the reply
-   * @returns {Reply}
+   * @template {{ tab: string }} Parts
+   * @template Outcome
+   * @param {(place: { workspace: Workspace, tab: Tab }, parts: Parts) => Outcome} change — made to the tab asked of
    */
-  const onTab = (change) => ({ body }) => {
-    if (typeof body.tab !== 'string') return undefined;
-    const place = find((tab) => tab.id === body.tab);
-    return place === undefined ? failed : change(place, body);
+  const onTab = (change) => (/** @type {Parts} */ parts) => {
+    const place = find((tab) => tab.id === parts.tab);
+    return place === undefined ? failed : change(place, parts);
   };
   /**
-   * @param {(workspace: Workspace, told: Told) => object | undefined} change — made to the workspace asked of, and the reply
-   * @returns {Reply}
+   * @template {{ workspace: string }} Parts
+   * @template Outcome
+   * @param {(workspace: Workspace, parts: Parts) => Outcome} change — made to the workspace asked of
    */
-  const onWorkspace = (change) => ({ body }) => {
-    if (typeof body.workspace !== 'string') return undefined;
-    const workspace = workspaces.find(({ id }) => id === body.workspace);
-    return workspace === undefined ? failed : change(workspace, body);
+  const onWorkspace = (change) => (/** @type {Parts} */ parts) => {
+    const workspace = workspaces.find(({ id }) => id === parts.workspace);
+    return workspace === undefined ? failed : change(workspace, parts);
   };
   /**
    * A thing given another name.
-   * @param {unknown} name @param {(name: string) => void} give
+   * @param {string} name @param {(name: string) => void} give
    */
   const named = (name, give) => {
-    if (typeof name !== 'string') return undefined;
     const onLine = onOneLine(name);
     if (onLine === '') return empty;
     give(onLine);
     return done;
   };
+  /** The emoji ahead of a name, unless it was there before, is one put on last. @param {string} name @param {string} [before] */
+  const useIconOf = (name, before = '') => {
+    const { icon } = splitTabIcon(name);
+    if (icon !== undefined && icon !== splitTabIcon(before).icon) recentIcons = withIconUsed(recentIcons, icon);
+  };
+  /** A tab or a workspace given another name. @param {{ label: string }} one @param {string} label */
+  const labelled = (one, label) =>
+    named(label, (name) => {
+      useIconOf(name, one.label);
+      one.label = name;
+    });
   /** What a new tab starts with, by the page's name for it: an agent by its command. @param {string} start @returns {TabKnown} */
   const startedWith = (start) => (start === 'shell' ? {} : { agent: start, screen: `$ ${start}` });
   /**
@@ -169,25 +191,152 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
     return { ...done, target: `#/pane/${opened.pane}` };
   };
 
+  /** What does each command: at once, where a viewer waits for herdr. @type {{ [Name in CommandName]: (parts: PartsOf<Name>) => ReplyOf<Name> }} */
+  const commands = {
+    renameTab: onTab(({ tab }, { label }) => labelled(tab, label)),
+    closeTab: onTab(({ workspace: { tabs }, tab }) => {
+      tabs.splice(tabs.indexOf(tab), 1);
+      return done;
+    }),
+    focusTab: onTab(() => done),
+    moveTab: onTab(({ workspace: { tabs }, tab }, { place }) => moveTo(tabs, tab, place)),
+    // its pane has a new id there
+    moveTabToWorkspace: onTab(({ workspace: { tabs }, tab }, { workspace }) => {
+      const other = workspaces.find(({ id }) => id === workspace);
+      if (other === undefined) return failed;
+      const moved = newTab(other, tab.label, tab);
+      tabs.splice(tabs.indexOf(tab), 1);
+      other.tabs.push(moved);
+      return { ...done, panes: [{ from: tab.pane, to: moved.pane }] };
+    }),
+    setTabLamps: onTab(({ tab }, { lamps }) => {
+      tab.lamps = lamps;
+      return done;
+    }),
+    // in the folder of the tab it is asked from unless another is told
+    createTab: onTab(({ workspace, tab }, { start, label, folder = tab.folder }) => {
+      if (disk.kindAt(folder) !== 'folder') return noFolder;
+      if (label !== undefined) useIconOf(label);
+      return openedBeside(workspace, tab, newTab(workspace, label === undefined ? undefined : onOneLine(label), { ...startedWith(start), folder }));
+    }),
+    // the fork of its session is not told yet
+    duplicateTab: onTab(({ workspace, tab }) => openedBeside(workspace, tab, newTab(workspace, copyName(tab.label, workspace.tabs), { agent: tab.agent, folder: tab.folder }))),
+    // the conversation that ran last in a tab of its name goes on in it
+    continueTab: onTab(({ workspace, tab }) => {
+      const last = [...ran.values()].find(({ place }) => place.workspace === workspace.label && place.tab === tab.label && !place.open);
+      if (last === undefined) return failed;
+      Object.assign(tab, { session: last.session, agent: last.session.agent, status: 'idle' });
+      return done;
+    }),
+
+    createWorkspace({ label, folder, start, create }) {
+      const name = onOneLine(label);
+      if (name === '') return empty;
+      if (create) disk.makeFolder(folder);
+      if (disk.kindAt(folder) !== 'folder') return noFolder;
+      const workspace = openWorkspace(name);
+      const tab = newTab(workspace, undefined, { ...startedWith(start), folder });
+      workspace.tabs.push(tab);
+      return { ...done, target: `#/pane/${tab.pane}` };
+    },
+    renameWorkspace: onWorkspace((workspace, { label }) => labelled(workspace, label)),
+    setWorkspaceIcon: onWorkspace((workspace, { icon }) => {
+      workspace.icon = icon ?? undefined;
+      if (icon !== null) recentIcons = withIconUsed(recentIcons, icon);
+      return done;
+    }),
+    closeWorkspace: onWorkspace((workspace) => {
+      workspaces.splice(workspaces.indexOf(workspace), 1);
+      return done;
+    }),
+    moveWorkspace: onWorkspace((workspace, { place }) => moveTo(workspaces, workspace, place)),
+    hideWorkspace: onWorkspace((workspace) => {
+      workspace.isHidden = true;
+      return done;
+    }),
+    showWorkspace: onWorkspace((workspace) => {
+      workspace.isHidden = false;
+      return done;
+    }),
+    // a group is there as its first workspace is put in it; no group told, the workspace leaves its own
+    groupWorkspace: onWorkspace((workspace, { group }) => {
+      if (group === null) {
+        workspace.group = undefined;
+        return done;
+      }
+      return named(group, (name) => {
+        workspace.group = name;
+        if (!groupNames.includes(name)) groupNames.push(name);
+      });
+    }),
+    renameGroup: ({ group, name: next }) =>
+      named(next, (name) => {
+        groupNames = groupNames.map((one) => (one === group ? name : one));
+        for (const workspace of workspaces) if (workspace.group === group) workspace.group = name;
+      }),
+    moveGroup: ({ group, before }) => moveTo(groupNames, group, before === null ? groupNames.length : groupNames.indexOf(before)),
+
+    hidePane({ pane }) {
+      const hidden = find((tab) => tab.pane === pane)?.tab;
+      if (hidden === undefined) return failed;
+      hidden.isHidden = true;
+      return done;
+    },
+    showHiddenPanes() {
+      for (const { tabs } of workspaces) for (const tab of tabs) tab.isHidden = false;
+      return done;
+    },
+
+    restartSession: ({ session }) => (find((tab) => tab.session?.id === session) === undefined ? failed : done),
+    exitSession({ session }) {
+      const running = find((tab) => tab.session?.id === session);
+      if (running === undefined) return failed;
+      Object.assign(running.tab, shell);
+      return done;
+    },
+    // in a new tab, named as the one the session ran in
+    reopenSession({ session }) {
+      const last = ran.get(session);
+      const workspace = workspaces.find(({ label }) => label === last?.place.workspace);
+      if (last === undefined || workspace === undefined) return failed;
+      workspace.tabs.push(newTab(workspace, last.place.tab, { session: last.session }));
+      return { ...done, target: `#/${session}` };
+    },
+  };
+  /** @type {<Name extends CommandName>(name: Name, parts: PartsOf<Name>) => ReplyOf<Name>} */
+  const carryOut = (name, parts) => commands[name](parts);
+  /** The reply to a command, read as the server reads it (server/app.js: carryOut). @param {CommandName} name @returns {Reply} */
+  const replyTo = (name) => ({ body }) => {
+    const asked = readCommand(name, body);
+    return asked !== undefined && 'parts' in asked ? carryOut(asked.name, asked.parts) : undefined;
+  };
+
   return {
     /** @returns {import('../public/model/herdr.js').HerdrLayout} */
     layout() {
       const listed = groupNames.filter((name) => workspaces.some(({ group }) => group === name));
       return {
         herdr: known !== undefined,
-        // where a tab runs agy, the viewer has a command to start it
+        // where a tab runs agy, or Claude Code through GPT, the viewer has a command to start it
         ...(workspaces.some(({ tabs }) => tabs.some(({ agent }) => agent === 'agy')) ? { agy: true } : {}),
+        ...(workspaces.some(({ tabs }) => tabs.some(({ isThroughGpt }) => isThroughGpt !== undefined)) ? { claudeGpt: true } : {}),
+        ...(recentIcons.length === 0 ? {} : { recentIcons }),
         ...(listed.length === 0 ? {} : { groups: listed }),
-        workspaces: workspaces.map(({ id, number, label, group, isHidden, tabs }) => ({
-          id,
-          number,
-          label,
-          ...(group === undefined ? {} : { group }),
-          ...(isHidden ? { hidden: true } : {}),
-          status: statusOfTabs(tabs.map(shownTab)),
-          activeTab: tabs[0]?.id,
-          tabs: tabs.map(shownTab),
-        })),
+        workspaces: workspaces.map((workspace) => {
+          const { id, number, label, group, isHidden, tabs } = workspace;
+          const icon = iconOf(workspace);
+          return {
+            id,
+            number,
+            label,
+            ...(icon === undefined ? {} : { icon }),
+            ...(group === undefined ? {} : { group }),
+            ...(isHidden ? { hidden: true } : {}),
+            status: statusOfTabs(tabs.map(shownTab)),
+            activeTab: tabs[0]?.id,
+            tabs: tabs.map(shownTab),
+          };
+        }),
       };
     },
     /**
@@ -202,7 +351,11 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
         return found.length === 1 ? found[0]?.label : undefined;
       };
       const sessions = Object.fromEntries(listed.map(({ id, cwd }) => [id, ran.get(id)?.place.workspace ?? only(cwd)]));
-      return { herdr: known !== undefined, sessions, icons: {} };
+      const iconed = Object.entries(sessions).map(([id, label]) => {
+        const workspace = workspaces.find((one) => one.label === label);
+        return [id, workspace === undefined ? undefined : iconOf(workspace)];
+      });
+      return { herdr: known !== undefined, sessions, icons: Object.fromEntries(iconed.filter(([, icon]) => icon !== undefined)) };
     },
     /** Where each session ran, and since when no more: of one that runs that is not told. @returns {import('../public/model/history.js').History} */
     history() {
@@ -234,54 +387,8 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
       Object.assign(tab, next.session === undefined ? {} : { agent: next.session.agent }, next);
     },
     /** What the page asks of herdr, by the request: done, and replied to as the server replies. @type {Record<string, Reply>} */
-    commands: {
-      'POST /api/tab/rename': onTab(({ tab }, { label }) => named(label, (name) => void (tab.label = name))),
-      'POST /api/tab/focus': onTab(() => done),
-      'POST /api/tab/close': onTab(({ workspace: { tabs }, tab }) => {
-        tabs.splice(tabs.indexOf(tab), 1);
-        return done;
-      }),
-      'POST /api/tab/lamps': onTab(({ tab }, { lamps }) => {
-        if (lamps !== 'on' && lamps !== 'off') return undefined;
-        tab.lamps = lamps;
-        return done;
-      }),
-      'POST /api/tab/move': onTab(({ workspace: { tabs }, tab }, { place }) => moveTo(tabs, tab, place)),
-      // its pane has a new id there
-      'POST /api/tab/to-workspace': onTab(({ workspace: { tabs }, tab }, { workspace: id }) => {
-        if (typeof id !== 'string') return undefined;
-        const other = workspaces.find((one) => one.id === id);
-        if (other === undefined) return failed;
-        const moved = newTab(other, tab.label, tab);
-        tabs.splice(tabs.indexOf(tab), 1);
-        other.tabs.push(moved);
-        return { ...done, panes: [{ from: tab.pane, to: moved.pane }] };
-      }),
-      // in the folder of the tab it is asked from unless another is told
-      'POST /api/tab/new': onTab(({ workspace, tab }, { start, label, folder }) => {
-        if (typeof start !== 'string' || !starts.includes(start)) return undefined;
-        const into = folder === undefined ? tab.folder : String(folder);
-        if (disk.kindAt(into) !== 'folder') return noFolder;
-        return openedBeside(workspace, tab, newTab(workspace, typeof label === 'string' ? onOneLine(label) : undefined, { ...startedWith(start), folder: into }));
-      }),
-      // the fork of its session is not told yet
-      'POST /api/tab/duplicate': onTab(({ workspace, tab }) =>
-        openedBeside(workspace, tab, newTab(workspace, copyName(tab.label, workspace.tabs), { agent: tab.agent, folder: tab.folder })),
-      ),
-      // the conversation that ran last in a tab of its name goes on in it
-      'POST /api/tab/continue': onTab(({ workspace, tab }) => {
-        const last = [...ran.values()].find(({ place }) => place.workspace === workspace.label && place.tab === tab.label && !place.open);
-        if (last === undefined) return failed;
-        Object.assign(tab, { session: last.session, agent: last.session.agent, status: 'idle' });
-        return done;
-      }),
-      'POST /api/session/restart': ofSession((session) => (find((tab) => tab.session?.id === session) === undefined ? failed : done)),
-      'POST /api/session/exit': ofSession((session) => {
-        const running = find((tab) => tab.session?.id === session);
-        if (running === undefined) return failed;
-        Object.assign(running.tab, shell);
-        return done;
-      }),
+    replies: {
+      ...Object.fromEntries(commandNames.map((name) => [`POST ${commandsAddress}${name}`, replyTo(name)])),
       // a side conversation, put away in the terminal it is open in beside its session
       'POST /api/side/archive': ofSession((session) => {
         const beside = find((tab) => tab.side === session);
@@ -289,73 +396,6 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
         beside.tab.side = undefined;
         return done;
       }),
-      // in a new tab, named as the one the session ran in
-      'POST /api/history/reopen': ofSession((session) => {
-        const last = ran.get(session);
-        const workspace = workspaces.find(({ label }) => label === last?.place.workspace);
-        if (last === undefined || workspace === undefined) return failed;
-        workspace.tabs.push(newTab(workspace, last.place.tab, { session: last.session }));
-        return { ...done, target: `#/${session}` };
-      }),
-      'POST /api/workspace/new': ({ body: { label, folder, start, create } }) => {
-        if (typeof label !== 'string' || typeof folder !== 'string' || typeof start !== 'string' || !starts.includes(start)) return undefined;
-        const name = onOneLine(label);
-        if (name === '') return empty;
-        if (create === true) disk.makeFolder(folder);
-        if (disk.kindAt(folder) !== 'folder') return noFolder;
-        const workspace = openWorkspace(name);
-        const tab = newTab(workspace, undefined, { ...startedWith(start), folder });
-        workspace.tabs.push(tab);
-        return { ...done, target: `#/pane/${tab.pane}` };
-      },
-      'POST /api/workspace/rename': onWorkspace((workspace, { label }) => named(label, (name) => void (workspace.label = name))),
-      'POST /api/workspace/close': onWorkspace((workspace) => {
-        workspaces.splice(workspaces.indexOf(workspace), 1);
-        return done;
-      }),
-      'POST /api/workspace/move': onWorkspace((workspace, { place }) => moveTo(workspaces, workspace, place)),
-      'POST /api/workspace/hide': onWorkspace((workspace) => {
-        workspace.isHidden = true;
-        return done;
-      }),
-      'POST /api/workspace/show': onWorkspace((workspace) => {
-        workspace.isHidden = false;
-        return done;
-      }),
-      // a group is there as its first workspace is put in it; no group told, the workspace leaves its own
-      'POST /api/workspace/group': onWorkspace((workspace, { group }) => {
-        if (group !== null) {
-          return named(group, (name) => {
-            workspace.group = name;
-            if (!groupNames.includes(name)) groupNames.push(name);
-          });
-        }
-        workspace.group = undefined;
-        return done;
-      }),
-      'POST /api/workspace-group/rename': ({ body: { group, name: next } }) => {
-        if (typeof group !== 'string') return undefined;
-        return named(next, (name) => {
-          groupNames = groupNames.map((one) => (one === group ? name : one));
-          for (const workspace of workspaces) if (workspace.group === group) workspace.group = name;
-        });
-      },
-      'POST /api/workspace-group/move': ({ body: { group, before } }) => {
-        if (typeof group !== 'string') return undefined;
-        if (before !== null && typeof before !== 'string') return undefined;
-        return moveTo(groupNames, group, before === null ? groupNames.length : groupNames.indexOf(before));
-      },
-      'POST /api/herdr/hide': ({ body: { pane } }) => {
-        if (typeof pane !== 'string') return undefined;
-        const hidden = find((tab) => tab.pane === pane)?.tab;
-        if (hidden === undefined) return failed;
-        hidden.isHidden = true;
-        return done;
-      },
-      'POST /api/herdr/show': () => {
-        for (const { tabs } of workspaces) for (const tab of tabs) tab.isHidden = false;
-        return done;
-      },
     },
   };
 }
@@ -377,6 +417,11 @@ function shownTab({ id, number, label, pane, folder, session, agent, status, act
   return { id, number, label, status, folder, ...(lamps === 'off' ? { lamps } : {}), panes: [shownPane] };
 }
 
+/** A workspace's icon, none where the server picks one at random. @param {Workspace} workspace */
+function iconOf({ label, icon }) {
+  return splitTabIcon(label).icon ?? icon;
+}
+
 /** The number of the next one beside those there: none is given twice while its holder is open. @param {readonly { number: number }[]} open */
 function nextNumber(open) {
   return Math.max(0, ...open.map(({ number }) => number)) + 1;
@@ -396,10 +441,9 @@ function copyName(label, beside) {
 /**
  * One of a list put at another place in it, and the reply.
  * @template T
- * @param {T[]} list @param {T} one @param {unknown} place — between them as they stand, 0 before the first
+ * @param {T[]} list @param {T} one @param {number} place — between them as they stand, 0 before the first
  */
 function moveTo(list, one, place) {
-  if (typeof place !== 'number') return undefined;
   const from = list.indexOf(one);
   list.splice(from, 1);
   list.splice(place > from ? place - 1 : place, 0, one);

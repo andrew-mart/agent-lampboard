@@ -9,7 +9,7 @@
 // it. A prompt typed there would be run by the shell as a command, or go to someone else's session. So find asks herdr once
 // more, after the question came, which processes are in front of that one pane, and the agent whether it has the session
 // open there still. Where it is not so any more, it looks anew.
-import { foregroundPids, paneIdIn, shellPid, snapshotOf, succeeded, terminalOf } from './herdr.js';
+import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, succeeded, terminalOf } from './herdr.js';
 
 /**
  * @typedef {import('./herdr.js').Pane} Pane
@@ -27,8 +27,9 @@ import { foregroundPids, paneIdIn, shellPid, snapshotOf, succeeded, terminalOf }
  * @property {string} [side] - the side conversation open beside it
  *
  * @typedef {{ kind: 'herdr-missing' | 'offline' } | { kind: 'no-herdr' | 'outside-herdr' | 'parked', status: string }} NoPlace —
- *   why nothing can be typed into a session: herdr is not installed; no agent has the session open; herdr does not answer; it
- *   is in front of no pane of herdr's, or of one not told apart from others; its agent moved it to the background
+ *   why nothing can be typed into a session: herdr is not installed; no agent has the session open; herdr does not answer, or
+ *   does not tell what a pane runs where the session may be; it is in front of no pane of herdr's, or of one not told apart from
+ *   others; its agent moved it to the background
  */
 
 /**
@@ -107,7 +108,7 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
     latest = {
       at: performance.now(),
       shown,
-      // a prompt to one agent waits for no other
+      // asked one by one: a prompt to Claude Code does not wait for Codex's threads to be read
       panesOf(agent) {
         const told = asked.get(agent) ?? ask(agent);
         asked.set(agent, told);
@@ -131,7 +132,7 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
     const paneId = keyOf(run.sessions, session) ?? keyOf(run.fresh, session) ?? besideThread;
     const pane = snapshot?.panes.find((one) => one.paneId === paneId);
     if (pane === undefined) return undefined;
-    const [now, open] = await Promise.all([fronts.now(pane.paneId), agent.stillIn(session, pane)]);
+    const [now, open] = await Promise.all([fronts.now(pane), agent.stillIn(session, pane)]);
     if (now === undefined || open === undefined) return undefined;
     const own = open.pid === undefined ? inFront.get(pane.paneId)?.pids ?? [] : [open.pid];
     if (!own.some((pid) => now.pids.includes(pid))) return undefined;
@@ -158,10 +159,16 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
    * @returns {Promise<SessionPlace | NoPlace>}
    */
   async function lookedForAnew(last, agent, session, status) {
-    fronts.doubt((await last.shown).snapshot?.panes.filter((pane) => pane.agent === agent.name) ?? []);
+    /** @param {Look} look */
+    const panesIn = async (look) => (await look.shown).snapshot?.panes.filter((pane) => pane.agent === agent.name);
+    fronts.doubt((await panesIn(last)) ?? []);
     const look = lookNow();
-    if ((await look.shown).snapshot === undefined) return { kind: 'no-herdr', status };
-    return (await placeAt(look, agent, session)) ?? { kind: 'outside-herdr', status };
+    const panes = await panesIn(look);
+    if (panes === undefined) return { kind: 'no-herdr', status };
+    const place = await placeAt(look, agent, session);
+    if (place !== undefined) return place;
+    // it may be in front of one herdr did not tell about
+    return { kind: panes.every(fronts.isTold) ? 'outside-herdr' : 'no-herdr', status };
   }
 
   return {
@@ -219,20 +226,29 @@ function createFronts(herdr) {
   const told = new Map();
   /** The terminals to be asked about again. @type {Set<string>} */
   const doubted = new Set();
-  /** @param {string} pane */
+  /** Those herdr did not tell about when it was asked last: too slow, or it failed. @type {Set<string>} */
+  const untold = new Set();
+  /** @param {Pane} pane */
   const ask = async (pane) => {
-    const reply = await herdr(['pane', 'process-info', '--pane', pane]);
-    return succeeded(reply) ? reply.json : undefined;
+    const reply = await herdr(['pane', 'process-info', '--pane', pane.paneId]);
+    if (succeeded(reply)) {
+      untold.delete(terminalOf(pane));
+      return reply.json;
+    }
+    untold.add(terminalOf(pane));
+    return undefined;
   };
   return {
     /** @type {Fronts['told']} */
     told: (pane) => told.get(terminalOf(pane)),
+    /** Whether herdr told of this one when it was asked last. @param {Pane} pane */
+    isTold: (pane) => !untold.has(terminalOf(pane)),
     /** @type {Fronts['of']} */
     async of(pane, isEnough = () => true) {
       const terminal = terminalOf(pane);
       const known = told.get(terminal);
       if (known !== undefined && !doubted.has(terminal) && isEnough(known)) return known;
-      const info = await ask(pane.paneId);
+      const info = await ask(pane);
       if (info === undefined) return known;
       doubted.delete(terminal);
       const front = { pids: inFront(info, known), info };
@@ -241,11 +257,11 @@ function createFronts(herdr) {
     },
     /**
      * What is in front of a pane now, and the id the pane has now: herdr finds one that moved by its old id too.
-     * @param {string} pane
+     * @param {Pane} pane
      */
     async now(pane) {
       const info = await ask(pane);
-      return info === undefined ? undefined : { pane: paneIdIn(info) ?? pane, pids: foregroundPids(info) };
+      return info === undefined ? undefined : { pane: paneIdIn(info) ?? pane.paneId, pids: foregroundPids(info) };
     },
     /** @type {Fronts['doubt']} */
     doubt(panes) {
@@ -254,21 +270,25 @@ function createFronts(herdr) {
     /** @param {readonly Pane[]} panes */
     keepOnly(panes) {
       const there = new Set(panes.map(terminalOf));
-      for (const known of [told, doubted]) for (const terminal of known.keys()) if (!there.has(terminal)) known.delete(terminal);
+      for (const known of [told, doubted, untold]) for (const terminal of known.keys()) if (!there.has(terminal)) known.delete(terminal);
     },
   };
 }
 
+/** The shells one may start within a pane's, by their programs. */
+const shells = new Set(['bash', 'dash', 'fish', 'ksh', 'nu', 'sh', 'tcsh', 'zsh']);
+
 /**
- * The processes that have a pane's keys. Nobody's when its shell alone is in front where something else was before: the agent
- * is gone, though herdr may name it there a moment longer. An agent herdr started without a shell is told as the pane's shell
- * from the first.
+ * The processes that have a pane's keys. Nobody's when its shell alone is in front where something else was before, or one
+ * started within it: the agent is gone, or suspended there, though herdr may name it a moment longer, or all the time. An agent
+ * herdr started without a shell is told as the pane's shell from the first.
  * @param {unknown} info — the `herdr pane process-info` reply
  * @param {Front | undefined} before
  */
 function inFront(info, before) {
-  const pids = foregroundPids(info);
   const shell = shellPid(info);
+  const within = new Set(foregroundPrograms(info).flatMap(({ pid, program }) => (pid !== shell && shells.has(program) ? [pid] : [])));
+  const pids = foregroundPids(info).filter((pid) => !within.has(pid));
   const overShell = pids.filter((pid) => pid !== shell);
   if (overShell.length > 0) return overShell;
   return before === undefined || before.pids.some((pid) => pid === shell) ? pids : [];

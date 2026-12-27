@@ -23,6 +23,16 @@ export function h(tag, props = {}, children = []) {
 }
 
 /**
+ * @param {string | undefined} target — the page address, none for a tab with nothing to open
+ * @param {string} className
+ * @param {readonly (Node | string)[]} children
+ * @returns {HTMLElement}
+ */
+export function link(target, className, children) {
+  return target === undefined ? h('span', { className: `${className} empty` }, children) : h('a', { className, attrs: { href: target } }, children);
+}
+
+/**
  * Gives an element these children, in this order, and no others. A child that already stands in its place is left alone:
  * taken out of the page, even to be put back at once, it would lose the focus and show everything scrolled in it from the
  * top again. A child that has to move does lose the focus, but it is scrolled back to where it was.

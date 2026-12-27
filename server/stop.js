@@ -1,15 +1,20 @@
 // @ts-check
 // Stopping a turn from the page, as Esc in the terminal does. If Claude had not started on the prompt yet, Claude Code
 // takes it back into its prompt box; the page takes it over from there and the box is emptied (the text stays in the
-// terminal's history).
-import { settleOn, squash } from './agent-terminal.js';
+// terminal's history). What Claude Code has open of its own — its help, a list, a search — takes an Esc for itself, and the
+// turn goes on: its screen does not always tell so, its record of the session does.
+import { briefLooks, settleLooks, squash, stepMs } from './agent-terminal.js';
 import { isBoxCovered, withBoxUncovered } from './btw.js';
 import { inputBox } from './claude-screen.js';
+import { clearBox } from './rewind.js';
 
 /**
  * @typedef {{ ok: true, prompt: string | undefined } | { ok: false, error: 'asking' | 'send-failed' | 'box-not-cleared' }} StopOutcome
- *   asking: something else would take the Esc
+ *   asking: something else would take the Esc, or took it
  */
+
+/** How many times Esc is pressed at most for the turn. */
+const stopTries = 3;
 
 /**
  * @param {import('./agent-terminal.js').AgentTerminal} terminal
@@ -25,18 +30,42 @@ export async function driveStop(terminal, sent) {
     before = await withBoxUncovered(terminal);
     if (before === undefined || isBoxCovered(before) || terminal.box.asks(before)) return { ok: false, error: 'asking' };
   }
-  if (!(await terminal.keys('esc'))) return { ok: false, error: 'send-failed' };
-  const box = before === undefined ? undefined : inputBox(before);
-  // A dialog was open instead of the box: Esc answered it, nothing comes back.
-  if (box === undefined || before === undefined) return { ok: true, prompt: undefined };
-  // A turn Claude had started gets one more interrupt mark on the screen and gives nothing back: no need to wait.
+  for (let tries = 0; tries < stopTries; tries++) {
+    if (!(await terminal.keys('esc'))) return { ok: false, error: 'send-failed' };
+    const { goesOn, back } = await afterEsc(terminal, before ?? '');
+    // the page takes it over
+    if (back !== undefined) return (await clearBox(terminal)) ? { ok: true, prompt: exactText(back, sent) } : { ok: false, error: 'box-not-cleared' };
+    if (!goesOn) return { ok: true, prompt: undefined };
+    before = await terminal.read();
+    if (before === undefined || terminal.box.asks(before)) break;
+  }
+  return { ok: false, error: 'asking' };
+}
+
+/**
+ * What an Esc came to: whether the turn goes on all the same, and the prompt Claude Code took back into its box.
+ * @param {import('./agent-terminal.js').AgentTerminal} terminal
+ * @param {string} before — the screen it was pressed on
+ * @returns {Promise<{ goesOn: boolean, back?: string }>}
+ */
+async function afterEsc(terminal, before) {
+  const box = inputBox(before);
   const marks = interruptMarks(before);
-  const after = await settleOn(terminal, (screen) => takenBack(screen, box) !== undefined || interruptMarks(screen) > marks);
-  const back = after === undefined ? undefined : takenBack(after, box);
-  if (back === undefined) return { ok: true, prompt: undefined };
-  await terminal.keys('esc', 'esc');
-  if ((await settleOn(terminal, (screen) => inputBox(screen) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
-  return { ok: true, prompt: exactText(back, sent) };
+  for (let look = 0; look < settleLooks; look++) {
+    const screen = (await terminal.read()) ?? '';
+    const back = box === undefined ? undefined : takenBack(screen, box);
+    if (back !== undefined) return { goesOn: false, back };
+    // a turn Claude had started on gets one more mark on the screen and gives nothing back: no need to wait
+    if (interruptMarks(screen) > marks) return { goesOn: false };
+    const status = await terminal.status();
+    // waiting: for an answer to what it asks
+    const goesOn = status === 'busy' || status === 'waiting';
+    if (goesOn && look >= briefLooks) return { goesOn };
+    // a question was in the box's place: Esc declined it, nothing comes back
+    if (!goesOn && box === undefined) return { goesOn };
+    await terminal.wait(stepMs);
+  }
+  return { goesOn: false };
 }
 
 /**
@@ -60,11 +89,12 @@ function exactText(box, sent) {
 }
 
 /**
- * "⎿  Interrupted · What should Claude do instead?", "⎿  Interrupted by user" — under a stopped answer or tool call.
+ * "⎿  Interrupted · What should Claude do instead?", "⎿  Interrupted by user" — under a stopped answer or tool call; under a
+ * prompt with no answer yet that is not given back, a message being in the queue, "∷ Interrupted · …".
  * @param {string} screen
  */
 function interruptMarks(screen) {
-  return screen.match(/⎿\s+Interrupted\b/g)?.length ?? 0;
+  return screen.match(/^\s*\S\s+Interrupted\b/gm)?.length ?? 0;
 }
 
 /**

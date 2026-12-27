@@ -95,6 +95,23 @@ test('The work of a subagent opens under the feed, in its own words', async (t) 
   assert.deepEqual(page.texts('.subagent .md.answer'), ['The clock is a real one.']);
 });
 
+test('What a command at work puts out shows in its row, read on from where it was read to', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  const task = { id: 'toolu_2', kind: 'shell', title: 'Start the shop', detail: 'npm start', startedAt: '2026-11-10T11:59:00.000Z', state: 'running', taskId: 'b2', hasOutput: true };
+  page.viewer.answers('GET /api/tasks', [task]);
+  page.viewer.answers('GET /api/tasks/output', { text: 'Listening', from: 0, size: 9 });
+  await page.open(checkout);
+
+  await page.press('Start the shop', { in: '.tasks-bar' });
+  await page.press('Start the shop', { in: '.tasks-list' });
+  page.viewer.answers('GET /api/tasks/output', { text: ' on 3000', from: 9, size: 17 }, { times: 1 });
+  await page.passes(1500);
+
+  assert.deepEqual(page.texts('.task-output'), ['Listening on 3000']);
+  const asked = page.viewer.asked('GET /api/tasks/output').map(({ query }) => query);
+  assert.deepEqual(asked.slice(0, 2), [{ session: checkout.id, task: 'toolu_2' }, { session: checkout.id, task: 'toolu_2', from: '9' }]);
+});
+
 test('What is kept of a session is asked for once as it opens', async (t) => {
   const page = await openPage(t, { sessions: [checkout] });
 
@@ -140,5 +157,5 @@ test('A conversation of agy is restarted with where it compacts, as the viewer k
   await page.press('Press again to restart');
 
   assert.deepEqual(page.viewer.asked('GET /api/agy-compact').map(({ query }) => query), [{ session: conversation.id }]);
-  assert.deepEqual(page.viewer.asked('POST /api/session/restart').map(({ body }) => body.compactAt), ['700000']);
+  assert.deepEqual(page.viewer.asked('POST /api/herdr/restartSession').map(({ body }) => body.compactAt), ['700000']);
 });

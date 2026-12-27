@@ -29,7 +29,7 @@ test('The lists narrowed to a folder show what is in it alone, tell how much is 
   assert.deepEqual(shown(), [[checkout.title, icons.title], []]);
 });
 
-test('A group of workspaces shown alone stays so as it is renamed, until every group is shown again', async (t) => {
+test('A group of workspaces shown alone stays so as it is renamed, over a reload too, until every group is shown again', async (t) => {
   const page = await openPage(t, knows);
 
   await page.press('Show only this group', { in: '[data-group="Work"]' });
@@ -38,12 +38,53 @@ test('A group of workspaces shown alone stays so as it is renamed, until every g
   await page.type('Office');
   await page.key('Enter');
   const renamed = [page.list(), page.texts('.lists-narrowed')];
+  await page.reload();
+  const reloaded = [page.list(), page.texts('.lists-narrowed')];
   await page.press('Show every group again', { in: '.lists-narrowed' });
 
   assert.deepEqual(alone, [checkout.title]);
-  assert.deepEqual(renamed, [[checkout.title], ['Office 1 hidden']]);
+  assert.deepEqual([renamed, reloaded], [[[checkout.title], ['Office 1 hidden']], [[checkout.title], ['Office 1 hidden']]]);
   assert.deepEqual(page.list().toSorted(), [icons.title, checkout.title]);
 });
+
+test('The lists narrowed or ordered in one window of the browser, or one shown there in place of the other, are so in the others at once', async (t) => {
+  const page = await openPage(t, knows);
+  const lists = () => [page.texts('.herdr-tab-title').length, page.texts('.lists-narrowed'), page.texts('.herdr-order')].flat();
+  const seen = [lists()];
+
+  for (const [key, value] of [['viewer.folderFilter', '/home/ann/shop'], ['viewer.groupFilter', '{"kind":"only","group":"Work"}'], ['viewer.sessionOrder', 'activity']]) {
+    await page.anotherWindowStores(String(key), String(value));
+    seen.push(lists());
+  }
+  await page.anotherWindowStores('viewer.sidebar', 'sessions');
+
+  assert.deepEqual(seen, [
+    [2, 'Lamps first'],
+    [1, 'shop 1 hidden', 'Lamps first'],
+    [1, 'Work 1 hidden', 'shop 1 hidden', 'Lamps first'],
+    [1, 'Work 1 hidden', 'shop 1 hidden', 'Latest first'],
+  ]);
+  assert.deepEqual([page.texts('.herdr-tab-title'), page.texts('.session-title')], [[], [checkout.title]]);
+});
+
+for (const { where, key, chosen, left } of [
+  { where: 'in a group that is not shown', key: 'viewer.groupFilter', chosen: '{"kind":"only","group":"Work"}', left: 'Work 1 hidden' },
+  { where: 'outside the folder the lists are narrowed to', key: 'viewer.folderFilter', chosen: '/home/ann/shop', left: 'shop 1 hidden' },
+]) {
+  test(`An agent ${where} is told of over the lists while it waits for its user, or has an answer not seen`, async (t) => {
+    const page = await openPage(t, knows, { kept: { localStorage: { [key]: chosen } } });
+    const told = [page.texts('.lists-narrowed')];
+
+    for (const status of /** @type {const} */ (['blocked', 'working', 'done'])) {
+      await page.viewer.tab('icons', { status });
+      told.push(page.texts('.lists-narrowed'));
+    }
+    await page.viewer.isSeenElsewhere('icons');
+    told.push(page.texts('.lists-narrowed'));
+
+    assert.deepEqual(told, [[left], [`${left} · 1 waiting`], [left], [`${left} · 1 waiting`], [left]]);
+  });
+}
 
 test('The search leaves in either list what it finds, until it is closed', async (t) => {
   const page = await openPage(t, knows);
