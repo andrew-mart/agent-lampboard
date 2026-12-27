@@ -25,14 +25,16 @@ const charWidth = 0.6;
 /** Why no more keys go to a terminal until its reader has looked at it. */
 const keysLost = 'The last keys may not have reached the terminal, and none go there now: look at it before you type on.';
 const nothingPasted = 'Nothing was pasted: the clipboard holds no words, or the browser keeps it from the page. No keys go to the terminal now: look at it before you type on.';
-/** What a page hears of its reader doing something. */
-const acts = /** @type {const} */ (['keydown', 'pointerdown']);
 
 /**
  * @typedef {object} TerminalOptions
  * @property {string} pane
  * @property {import('../model/herdr.js').PaneSize | undefined} size — unknown until the page has heard from herdr; the terminal
  *   takes it later through resize
+ *
+ * @typedef {object} TerminalPage
+ * @property {() => boolean} mayTakeCursor — asked as a terminal starts, whether it is to have the cursor. That may be long after it
+ *   was opened: xterm.js does not come while the viewer is out of reach
  *
  * @typedef {object} MountedTerminal
  * @property {HTMLElement} element
@@ -44,22 +46,23 @@ const acts = /** @type {const} */ (['keydown', 'pointerdown']);
 /**
  * The page's terminals, one of them shown at a time. What is typed into a pane has one order for as long as the page lives: its
  * terminal may be left while keys are on their way there, and be opened again before they have come.
+ * @param {TerminalPage} page
  * @returns {{ mount: (options: TerminalOptions) => MountedTerminal }}
  */
-export function createTerminals() {
+export function createTerminals(page) {
   /** Of each pane that was opened, by its id. @type {Map<string, KeySender>} */
   const senders = new Map();
   return {
     mount(options) {
       const keys = senders.get(options.pane) ?? createKeySender(options.pane);
       senders.set(options.pane, keys);
-      return mountTerminal(options, keys);
+      return mountTerminal(options, keys, page);
     },
   };
 }
 
-/** @param {TerminalOptions} options @param {KeySender} keys @returns {MountedTerminal} */
-function mountTerminal({ pane, size }, keys) {
+/** @param {TerminalOptions} options @param {KeySender} keys @param {TerminalPage} page @returns {MountedTerminal} */
+function mountTerminal({ pane, size }, keys, { mayTakeCursor }) {
   const host = h('div', { className: 'terminal-host' });
   const notice = createNotice();
   /** The terminal, once xterm.js has come. */
@@ -73,26 +76,16 @@ function mountTerminal({ pane, size }, keys) {
   let disposed = false;
   /** The pane's size as last told: the terminal starts at it. */
   let sized = size;
-  /**
-   * Whether the terminal takes the cursor as it starts: it was opened to be typed in. It may start long after that, for xterm.js
-   * does not come while the viewer is out of reach, and its reader may be typing elsewhere by then.
-   */
-  let isCursorDue = true;
-  /** Its reader does something, wherever on the page. @param {Event} event */
-  const onAct = ({ target }) => {
-    isCursorDue = target instanceof Node && element.contains(target);
-  };
   const start = async () => {
     const xterm = await loadXterm();
     if (disposed) return;
     notice.say(xterm === undefined ? `The terminal could not load: ${whyPartIsMissing}.` : '');
     if (xterm === undefined) return retry.later();
     running = startTerminal(xterm.Terminal, { pane, size: sized, host, view, say: notice.say, send: keys.send });
-    if (isCursorDue) running.focus();
+    if (mayTakeCursor()) running.focus();
   };
   const retry = createRetry(() => void start());
   window.addEventListener(viewerBackEvent, retry.now);
-  for (const act of acts) window.addEventListener(act, onAct, { capture: true });
   void start();
   return {
     element,
@@ -104,7 +97,6 @@ function mountTerminal({ pane, size }, keys) {
     dispose() {
       disposed = true;
       window.removeEventListener(viewerBackEvent, retry.now);
-      for (const act of acts) window.removeEventListener(act, onAct, { capture: true });
       retry.stop();
       running?.dispose();
       // a key on its way may be lost yet

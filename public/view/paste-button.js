@@ -6,6 +6,7 @@ import { isRecord, text as textOf } from '../model/narrow.js';
 import { tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { runsAsApp } from './page-address.js';
 
 /**
  * @param {{ onWords: (words: string) => void, onPictures: (pictures: readonly File[]) => void, onRefused: (why: string) => void }} parts
@@ -75,13 +76,12 @@ async function readClipboard() {
 function pageAsPressed(onScreenSince) {
   const now = performance.now();
   const activation = 'userActivation' in navigator ? { active: navigator.userActivation.isActive, ever: navigator.userActivation.hasBeenActive } : undefined;
-  const homeScreen = matchMedia('(display-mode: standalone)').matches || ('standalone' in navigator && navigator.standalone === true);
   return {
     at: now,
     activation,
     focus: document.hasFocus(),
     visible: document.visibilityState,
-    homeScreen,
+    homeScreen: runsAsApp(),
     ageMs: Math.round(now),
     shownMs: Math.round(now - onScreenSince),
   };

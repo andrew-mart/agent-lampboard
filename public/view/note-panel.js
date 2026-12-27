@@ -6,6 +6,7 @@
 // once ✓ confirms; and the button that saves it to a file, in the session's folder under its name unless another path
 // is typed — a file there already written over only once "Replace it" says so. The notes coming again — another device's change — show the note as it is now;
 // what is being typed stays. A note removed — here or elsewhere — is left at once.
+import { nameInList } from './desk-view.js';
 import { h, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 import { noteName, noteTitle } from '../model/notes.js';
@@ -178,9 +179,13 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
     const told = h('div', { className: 'note-desk-told', attrs: { role: 'status' } });
     const others = toDesk.others();
     const rows = others.map((desk) => {
-      const row = h('button', { className: 'note-desk-row', title: desk.path, attrs: { type: 'button' } }, [h('span', { className: 'note-desk-name', text: desk.name }), h('span', { className: 'note-desk-folder', text: desk.folder })]);
+      const row = h('button', { className: 'note-desk-row', title: desk.trouble ?? desk.path, attrs: { type: 'button' } }, [
+        h('span', { className: 'note-desk-name' }, nameInList(desk)),
+        h('span', { className: 'note-desk-folder', text: desk.folder }),
+      ]);
       row.addEventListener('click', () => {
-        told.textContent = '';
+        told.textContent = desk.trouble ?? '';
+        if (desk.trouble !== undefined) return;
         editor.save();
         void toDesk.move(desk.path).then((outcome) => {
           if (outcome !== 'moved') told.textContent = moveRefusals[outcome];

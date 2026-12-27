@@ -6,8 +6,16 @@ import { createNotesStore } from '../public/view/notes-store.js';
 import { unsavedEvent } from '../public/view/viewer-store.js';
 import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand.js';
 
-/** The files of two desks: the one the session is at, and another. */
-const [release, ideas] = ['/home/ann/shop/.desks/Release.json', '/home/ann/.desks/Ideas.json'];
+/**
+ * The files of two desks, the one that the session of a test is at, and another; and that of the first once it was moved. Each
+ * test has its own, as it has a session of its own: a change it leaves unanswered waits for the next store of the same ones.
+ * @param {import('node:test').TestContext} t
+ */
+const desksOf = (t) => ({
+  release: `/home/ann/${t.name}/.desks/Release.json`,
+  ideas: `/home/ann/${t.name}/.desks/Ideas.json`,
+  moved: `/home/ann/${t.name}/next/.desks/Release.json`,
+});
 
 /**
  * A store over a viewer that keeps these notes on the desk of the session, and the notes it shows each time, by their texts.
@@ -19,7 +27,7 @@ async function storeOver(t, notes, onDeskWrite = () => {}) {
   const viewer = createViewerByHand();
   /** @type {string[][]} */
   const shown = [];
-  // a session of its own: a change a test leaves unanswered waits for the next store of the same one
+  const { release } = desksOf(t);
   const store = createNotesStore(t.name, (notes) => shown.push(notes.map((note) => note.text)), onDeskWrite);
   let kept = { desk: release, notes };
   await viewer.next('GET /api/notes').answer(kept);
@@ -229,6 +237,7 @@ for (const [how, answer, outcome] of /** @type {const} */ ([
   ['not known to be moved, a login answering for the viewer', { json: { error: 'login' }, status: 200 }, 'no-answer'],
 ])) {
   test(`A note put on another desk is ${how}: the notes are read again whatever came of it`, async (t) => {
+    const { release, ideas } = desksOf(t);
     const { store, shown, viewer } = await storeOver(t, [note('# Plan', '1')]);
 
     const moving = store.toDesk('1', ideas);
@@ -245,6 +254,7 @@ for (const [how, answer, outcome] of /** @type {const} */ ([
 }
 
 test('A note is put on another desk only once the viewer has what was written in it', async (t) => {
+  const { ideas } = desksOf(t);
   const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1')]);
   typedOn(store, '1', '# Plan', '# Plan\n- more');
 
@@ -257,8 +267,15 @@ test('A note is put on another desk only once the viewer has what was written in
   assert.deepEqual([meanwhile, await moving], [['POST /api/notes'], 'moved']);
 });
 
+/**
+ * The changes told for a desk, in their order: those of two desks go each by themselves.
+ * @param {string} at @param {readonly { desk: unknown, change: Record<string, unknown> }[]} told
+ */
+const toldAt = (at, told) => told.filter(({ desk }) => desk === at).map(({ change }) => change);
+
 // Another session of the folder takes the other desk up, on another device, while the changes wait
 test('What is changed of the notes is told with the desk that shows them, and shows on no other', async (t) => {
+  const { release, ideas } = desksOf(t);
   const { store, shown, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')]);
   store.add('# Rent', 'inline', '');
   typedOn(store, '1', '# Plan', '# Plan\n- more');
@@ -270,12 +287,13 @@ test('What is changed of the notes is told with the desk that shows them, and sh
   store.setShown('2', 'panel');
   for (let left = 3; left > 0; left -= 1) told.push(await nextMade());
 
-  assert.deepEqual(told.map(({ desk, change }) => [desk, change.action]), [[release, 'add'], [release, 'edit'], [release, 'name'], [ideas, 'show']]);
+  assert.deepEqual([toldAt(release, told), toldAt(ideas, told)].map((made) => made.map(({ action }) => action)), [['add', 'edit', 'name'], ['show']]);
   assert.deepEqual([byThen, shown.at(-1)], [['# Theme'], ['# Theme']]);
 });
 
 // Over a slow line a note may be written before the notes are there, and be told once more after another desk was taken up
 test('A note written before the page was told any desk is told for the one that shows it, as soon as that is known', async (t) => {
+  const { release } = desksOf(t);
   openBarePage(t);
   const viewer = createViewerByHand();
   const store = createNotesStore(t.name, () => {}, () => {});
@@ -292,6 +310,7 @@ test('A note written before the page was told any desk is told for the one that 
 
 // The note leaves the list as another desk is told, and its editor, let go of, tells what was typed in it last
 test('The last words typed in a note that has left the list are told for the desk it was on', async (t) => {
+  const { release, ideas } = desksOf(t);
   const { store, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')]);
   const added = store.add('# Rent', 'inline', '');
   store.setShown('1', 'panel');
@@ -307,6 +326,7 @@ test('The last words typed in a note that has left the list are told for the des
 
 // The side panel has the note of a visit long over. On another device note and session have gone over to the other desk since
 test('Words written in a note by way of a list let go of are told for the desk that has the note by now', async (t) => {
+  const { ideas } = desksOf(t);
   const { store, viewer } = await storeOver(t, [note('# Plan', '1')]);
   store.dispose();
   createNotesStore(t.name, () => {}, () => {});
@@ -318,6 +338,7 @@ test('Words written in a note by way of a list let go of are told for the desk t
 });
 
 test('A note is put on another desk from the one it is on, though its session has left that by the time its words are saved', async (t) => {
+  const { release, ideas } = desksOf(t);
   const { store, viewer, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')]);
   typedOn(store, '1', '# Plan', '# Plan\n- more');
   isAtAnotherDesk(ideas, []);
@@ -330,6 +351,7 @@ test('A note is put on another desk from the one it is on, though its session ha
 
 // Its steps are those of the desk shown: undone at another one, a note removed would come back there
 test('The history is asked for of the desk that is shown, and a step of it is undone there', async (t) => {
+  const { release } = desksOf(t);
   const { store, viewer, nextMade } = await storeOver(t, [note('# Plan', '1')]);
 
   void store.history();
@@ -340,6 +362,7 @@ test('The history is asked for of the desk that is shown, and a step of it is un
 });
 
 test('Of a note on two desks, what waits to be told for the one is not lost in what is told for the other', async (t) => {
+  const { release, ideas } = desksOf(t);
   const { store, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')]);
   store.setShown('1', 'panel');
   store.rename('1', 'Week');
@@ -352,10 +375,11 @@ test('Of a note on two desks, what waits to be told for the one is not lost in w
   const told = [];
   for (let left = 4; left > 0; left -= 1) told.push(await nextMade());
 
-  assert.deepEqual(told.map(({ desk, change }) => [desk, change.name]), [[release, 'Week'], [release, undefined], [release, 'Week plan'], [ideas, 'Plan of the week']]);
+  assert.deepEqual([toldAt(release, told), toldAt(ideas, told)].map((made) => made.map(({ name }) => name)), [['Week', undefined, 'Week plan'], ['Plan of the week']]);
 });
 
 test('Told that a change is written, the page is told at which desk the session is by then', async (t) => {
+  const { release, ideas } = desksOf(t);
   /** @type {(string | undefined)[]} */
   const at = [];
   const { store, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')], (desk) => at.push(desk));
@@ -379,15 +403,14 @@ function saidOnPage(t) {
 }
 const left = 'What you wrote is on the desk “Release”, which this session has left.';
 const apart = 'The note was changed meanwhile: what you wrote is a note of its own.';
-const moved = '/home/ann/shop/next/.desks/Release.json';
 for (const { how, change, by, said } of /** @type {const} */ ([
-  { how: 'a note added at a desk that was left', change: 'add', by: { desk: ideas, notes: [] }, said: [left] },
-  { how: 'words written at a desk that was left', change: 'edit', by: { desk: ideas, notes: [] }, said: [left] },
-  { how: 'a name given at a desk that was left', change: 'name', by: { desk: ideas, notes: [] }, said: [] },
-  { how: 'a note added at a desk that was moved', change: 'add', by: { desk: moved, notes: ['itself', '1'] }, said: [] },
-  { how: 'words written at a desk that was moved', change: 'edit', by: { desk: moved, notes: ['1'] }, said: [] },
-  { how: 'words written in a note changed meanwhile', change: 'edit', by: { desk: release, notes: ['itself', '1'] }, said: [apart] },
-  { how: 'words written at a desk that is gone', change: 'edit', by: { desk: ideas, notes: ['itself'] }, said: [apart] },
+  { how: 'a note added at a desk that was left', change: 'add', by: { desk: 'ideas', notes: [] }, said: [left] },
+  { how: 'words written at a desk that was left', change: 'edit', by: { desk: 'ideas', notes: [] }, said: [left] },
+  { how: 'a name given at a desk that was left', change: 'name', by: { desk: 'ideas', notes: [] }, said: [] },
+  { how: 'a note added at a desk that was moved', change: 'add', by: { desk: 'moved', notes: ['itself', '1'] }, said: [] },
+  { how: 'words written at a desk that was moved', change: 'edit', by: { desk: 'moved', notes: ['1'] }, said: [] },
+  { how: 'words written in a note changed meanwhile', change: 'edit', by: { desk: 'release', notes: ['itself', '1'] }, said: [apart] },
+  { how: 'words written at a desk that is gone', change: 'edit', by: { desk: 'ideas', notes: ['itself'] }, said: [apart] },
 ])) {
   test(`Of ${how} the page is told ${said.length === 0 ? 'nothing' : 'where it is'}`, async (t) => {
     const { store, viewer } = await storeOver(t, [note('# Plan', '1')]);
@@ -400,7 +423,7 @@ for (const { how, change, by, said } of /** @type {const} */ ([
     /** The note that is told: itself is the one that the change brought. @param {string} id */
     const noteBy = (id) => ({ ...note('# Rent', '1'), id: id === 'itself' ? idOf(change === 'add' ? told.note : told.apart) : id });
 
-    await request.answer({ desk: by.desk, notes: by.notes.map(noteBy) });
+    await request.answer({ desk: desksOf(t)[by.desk], notes: by.notes.map(noteBy) });
 
     assert.deepEqual(where, said);
   });

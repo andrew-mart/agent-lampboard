@@ -103,15 +103,15 @@ export function placeOf(layout, opened) {
 
 /**
  * The agent of what the page shows whose lamp can be kept lit to come back to: a plain shell has none, nor has a tab with its
- * lamps turned off.
+ * lamps turned off. A session in two tabs may have one in the other.
  * @param {HerdrLayout} layout
  * @param {Opened} opened
  * @returns {HerdrPane | undefined}
  */
 export function agentToKeepLit(layout, opened) {
-  const place = placeOf(layout, opened);
-  if (place === undefined || place.tab.lamps === 'off') return undefined;
-  return opened.kind === 'pane' && place.pane.agent === undefined ? undefined : place.pane;
+  const workspaces = layout.workspaces.map((workspace) => ({ ...workspace, tabs: workspace.tabs.filter((tab) => tab.lamps !== 'off') }));
+  const pane = placeOf({ ...layout, workspaces }, opened)?.pane;
+  return opened.kind === 'pane' && pane?.agent === undefined ? undefined : pane;
 }
 
 /**

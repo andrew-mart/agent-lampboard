@@ -1,6 +1,7 @@
 // @ts-check
 // The page put together: what there is on it, what each part is given of the others, and who is told what. What a part does is
 // in its own file. The address names what is shown: a session, #/<id>, or the terminal of a herdr pane, #/pane/<id>.
+// A part that needs one made further down is given a function that looks for it, called only once that one is there.
 import { afterLook } from './model/after-look.js';
 import { parseSkills } from './model/command-suggest.js';
 import { askerNames } from './model/composer.js';
@@ -42,7 +43,7 @@ import { keepPageToOpen, openOfflineStore } from './view/offline-store.js';
 import { createOtherComputers } from './view/other-computers.js';
 import { createOutlines } from './view/outline-view.js';
 import { createOverlays } from './view/overlays.js';
-import { createPageAddress, isHomeScreenApp } from './view/page-address.js';
+import { createPageAddress, isHomeScreenApp, runsAsApp } from './view/page-address.js';
 import { createPageState } from './view/page-state.js';
 import { createPathOpener } from './view/path-opener.js';
 import { createPhrases } from './view/phrase-bar.js';
@@ -58,17 +59,15 @@ import { createSessionRelay } from './view/session-relay.js';
 import { mountSession, openSubagentTranscript } from './view/session-view.js';
 import { createSettings } from './view/settings.js';
 import { createSidebar } from './view/sidebar.js';
-import { createSystemMeters } from './view/system-meters.js';
+import { createSystemMeters, systemEveryMs } from './view/system-meters.js';
 import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
 import { createTasksView } from './view/tasks-view.js';
 import { createTerminals } from './view/terminal-view.js';
 import { createUsageRows } from './view/usage-rows.js';
-import { browsed, browsedProjectAt, projectAt } from './view/viewer-files.js';
+import { browsedProjectAt, lookAt, projectAt } from './view/viewer-files.js';
 import { createVoiceDock } from './view/voice.js';
 import { lockPageZoom } from './view/zoom-lock.js';
-
-/** @typedef {import('./model/herdr.js').Opened} Opened */
 
 /**
  * The sessions, herdr's workspaces and tabs, the answers seen and kept: the viewer tells the page over its stream when
@@ -84,8 +83,7 @@ const usageEveryMs = 60_000;
 const layout = byId('layout', HTMLElement);
 const main = byId('main', HTMLElement);
 const isFromHomeScreen = isHomeScreenApp();
-/** The page runs as an app, in a window of its own. */
-const isApp = isFromHomeScreen || matchMedia('(display-mode: standalone)').matches;
+const isApp = runsAsApp();
 /** What is open over the page, and in what order: Escape closes the one opened last. */
 const overlays = createOverlays();
 /** Of the view. One that resizes the feed keeps the reader at the message they were at. */
@@ -163,10 +161,10 @@ watchCloseSwipe(window, {
 
 /** What the viewer says of itself: whether it has an editor, whether it runs VS Code, how its computer parts a path. */
 const machine = askForMachine();
-/** That computer: how busy it is, what is opened there, its power. */
+/** That computer: what is opened there, its power. */
 const computer = createComputer(machine);
 /** How busy it is, in the corner of the tabs' row. */
-const systemMeters = createSystemMeters({ readProcesses: computer.load.readProcesses }, overlays);
+const systemMeters = createSystemMeters(overlays);
 /** The folders there to open a new workspace or a new tab in. */
 const folders = createFolders(machine, () => state.now().history);
 /** The others whose files open here. */
@@ -254,7 +252,7 @@ const boxes = createPromptBoxes({
 /** Those sent most, over whichever box is shown. */
 const phrases = createPhrases(settings);
 const voices = createVoiceDock(
-  (id) => whereItRuns({ kind: 'session', id }, state.now().layout) ?? `Codex · ${id.slice(0, 8)}`,
+  (id) => whereItRuns({ kind: 'session', id }, state.now().layout),
   (calls) => state.change({ calls }),
 );
 const rewindDialog = createRewindDialog({
@@ -323,12 +321,13 @@ document.body.append(tabSwitcher.element);
 const pathOpener = createPathOpener({
   folders: machine.then(({ browse }) => browse),
   foldersElsewhere: otherComputers.browse,
-  look: browsed,
+  look: lookAt,
   openFile: filePanel.open,
   openFolder: (path) => filePanel.showProject(browsedProjectAt(path)),
   iconOf,
 }, overlays);
 const sidebar = createSidebar({ layout, state, herdr, folders, address, pathButton: pathOpener.button }, overlays);
+// after the table of the open tabs (sidebar.js), which is after the switcher: open at once, the later one lies over the others
 document.body.append(pathOpener.element);
 const tabBar = createTabBar({
   carryOut: herdr.carryOut,
@@ -470,7 +469,7 @@ function openSession(id) {
   state.change({ shown: { kind: 'session', id, agent } });
 }
 
-const terminals = createTerminals();
+const terminals = createTerminals({ mayTakeCursor: address.mayTakeCursor });
 /** The terminal of a herdr pane — a shell, nvim, another agent — in place of a session. @param {string} id */
 function openTerminal(id) {
   if (terminal?.id === id) return;
@@ -500,7 +499,7 @@ function openTerminal(id) {
  * What is open, as the tab it is in has it: a Codex side conversation open in its thread's tab shows that tab's row, as the
  * thread does.
  * @param {Pick<import('./view/page-state.js').PageNow, 'lit' | 'opened'>} now
- * @returns {Opened | undefined}
+ * @returns {import('./model/herdr.js').Opened | undefined}
  */
 function openInTab({ lit, opened }) {
   const thread = opened?.kind === 'session' ? sideLinks(lit, opened.id, undefined).thread : undefined;
@@ -696,13 +695,7 @@ feedHub.onChanged((topics) => {
   herdr.changed(topics);
 });
 pollWhileShown(window, { ask: createUsageRows().refresh, everyMs: usageEveryMs, first: 'now' });
-pollWhileShown(window, {
-  // a phone's screen has no room for them there: it shows them in a session's details, asked for while those are open
-  ask: async (patience) => (isNarrow() ? undefined : computer.load.read(patience)),
-  told: systemMeters.show,
-  everyMs: computer.load.everyMs,
-  first: 'now',
-});
+pollWhileShown(window, { ask: systemMeters.read, told: systemMeters.show, everyMs: systemEveryMs, first: 'now' });
 keepPageToOpen(state);
 
 /**

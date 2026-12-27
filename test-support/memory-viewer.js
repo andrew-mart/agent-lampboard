@@ -144,6 +144,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     const folder = listed.get(id)?.cwd;
     return folder === undefined ? undefined : { folder, workspace: inWorkspaces().sessions[id] };
   };
+  const keptDesks = createMemoryDesks(desks, { placeOf, disk });
   const inWorkspaces = () => herdr.workspaces([...listed.values()]);
 
   /** What the page is told of as it changes, by the server's names. */
@@ -325,7 +326,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       stream.tell('ping', check);
       return { ok: true };
     },
-    ...createMemoryDesks(desks, { placeOf, disk }),
+    ...keptDesks.replies,
     ...herdr.replies,
   };
 
@@ -414,6 +415,11 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       /** On another device the agent of a tab, kept lit, is let go out. @param {string} tab */
       async isLetGoElsewhere(tab) {
         mark('kept', { pane: herdr.paneOf(tab).pane, count: null });
+        await changed();
+      },
+      /** The file of a desk that could not be read is put right. @param {string} desk */
+      async mendsDesk(desk) {
+        keptDesks.mend(desk);
         await changed();
       },
       /**

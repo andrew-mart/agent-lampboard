@@ -170,26 +170,33 @@ test('What is asked for in a drawer leads with that open still, or put away, and
   assert.deepEqual([isLedWith('sessions'), isLedWith(undefined), isLedWith('outline')], [true, true, false]);
 });
 
-test('What the page goes to by itself may take the cursor only with leave, and while its reader writes nothing; what its reader opens may', async (t) => {
+test('What the page goes to may take the cursor while its reader writes nothing: what they open, and with leave what the page goes to by itself', async (t) => {
   const { window, address, open, press } = pageAsking(t);
   /** @param {boolean} withCursor */
   const goesByItself = async (withCursor) => {
     address.goByItself('#/b', { withCursor });
     await arrival(window);
   };
-  const may = [address.mayTakeCursor()];
+  /** Whether it may, and does still once a letter was typed. */
+  const mayAtFirstAndThen = () => {
+    const atFirst = address.mayTakeCursor();
+    press(window.document.body, 'd');
+    return [atFirst, address.mayTakeCursor()];
+  };
+  const asThePageOpened = mayAtFirstAndThen();
 
   await goesByItself(false);
-  may.push(address.mayTakeCursor());
+  const withoutLeave = mayAtFirstAndThen();
   await open('#/a');
-  may.push(address.mayTakeCursor());
-  await open('#/b');
-  may.push(address.mayTakeCursor());
-  await open('#/a');
+  const opened = mayAtFirstAndThen();
   await goesByItself(true);
-  may.push(address.mayTakeCursor());
+  const withLeave = mayAtFirstAndThen();
+  // gone to by the page itself before, and opened by its reader now
+  await open('#/a');
   press(window.document.body, 'd');
-  may.push(address.mayTakeCursor());
+  await open('#/b');
+  const comeBackTo = mayAtFirstAndThen();
 
-  assert.deepEqual(may, [true, false, true, true, true, false]);
+  const whileNothingIsWritten = [true, false];
+  assert.deepEqual([asThePageOpened, withoutLeave, opened, withLeave, comeBackTo], [whileNothingIsWritten, [false, false], whileNothingIsWritten, whileNothingIsWritten, whileNothingIsWritten]);
 });

@@ -186,6 +186,7 @@ test('What is used rarely stands in the view menu with its words: VS Code, what 
   await settled();
 
   assert.deepEqual(names('.head-rare button'), ["Open the session's folder in VS Code", 'Clear the terminal', 'Put Desk to sleep…']);
+  assert.deepEqual(names('.head-rare [hidden], .head-rare [hidden] button'), [], 'none of them hidden');
   assert.deepEqual([...element.querySelectorAll('.head-rare .head-tool-label')].map((words) => words.textContent), names('.head-rare button'));
   assert.deepEqual(overTerminal('.head-rare button'), ["Open the session's folder in VS Code", 'Put Desk to sleep…']);
 });

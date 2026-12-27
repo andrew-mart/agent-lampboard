@@ -65,13 +65,18 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     });
     /** The first note, or file pinned, makes the desk, and another session may have taken up another. @param {string | undefined} at */
     const onWrite = (at) => {
-      if (desk.now().current?.path !== at) for (const kept of [desk, notes, pins]) kept.reload();
+      if (desk.now().current?.path === at) return;
+      desk.reload();
+      notes.reload(at);
+      pins.reload();
     };
     let areNotesRead = false;
     const notes = createNotesStore(sessionId, (list) => {
       areNotesRead = true;
       openAsked();
       notesView.show(list);
+      // the notes of a desk that could not be read have come, if they are not those written here: it is told anew
+      if (desk.now().current?.trouble !== undefined) desk.reload();
     }, onWrite);
     if (!told.has(sessionId)) {
       told.add(sessionId);
@@ -102,7 +107,12 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
         leave: () => panel().forgetDoc(`note:${id}`),
         toDesk: {
           others: () => desk.now().offered.filter(({ path }) => path !== desk.now().current?.path),
-          move: (path) => notes.toDesk(id, path),
+          async move(path) {
+            const outcome = await notes.toDesk(id, path);
+            // it may be at the desk of another session by now, and that be the one shown
+            if (shown?.sessionId !== sessionId) shown?.notes.reload();
+            return outcome;
+          },
         },
         editorOf: editing.editorIn('panel'),
       }, overlays);
@@ -128,14 +138,17 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
         const [hasNotes, hasPins] = await Promise.all([notes.flush(), pins.flush()]);
         if (!hasNotes || !hasPins) return 'unsaved';
         const outcome = await desk.change(what);
-        // whatever came of it: one the viewer did not answer may have been made all the same
-        notes.reload();
+        // whatever came of it: one the viewer did not answer may have been made all the same. Put in another folder, it has its notes
+        notes.reload(what.action === 'move' ? undefined : desk.now().current?.path);
         pins.reload();
         return outcome.ok ? undefined : deskRefusalOf(outcome.error);
       },
       foldersOnDisk: pathsOnDisk,
     }, overlays);
-    desk.onChange(deskView.show);
+    desk.onChange((now) => {
+      deskView.show(now);
+      notesView.show(notes.now());
+    });
     const notesView = createNotesView({
       desk: deskView,
       add: () => openNote(notes.add('', 'panel', '')).focus(),
@@ -169,6 +182,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     return {
       sessionId,
       elements: [notesView.element, pinsView.element],
+      notes,
       pins,
       openAsked,
       remakeEditors: notesView.remakeEditors,

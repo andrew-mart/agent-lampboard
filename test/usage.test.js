@@ -113,12 +113,12 @@ test('usageView_Should_MeterEachWindow_AndTellWhenItResets', () => {
   assert.deepEqual([usageView(usage, now), usageView(usage, now + 2 * 3_600_000).meters[0]], [
     {
       meters: [
-        { name: '5h', isCounted: true, percent: 22, elapsed: 67, gap: { from: 22, to: 67, kind: 'spare' } },
-        { name: '7d', isCounted: true, percent: 91, elapsed: 62, gap: { from: 62, to: 91, kind: 'over' } },
+        { name: '5h', isCounted: true, percent: 22, gap: { from: 22, to: 67, kind: 'spare' } },
+        { name: '7d', isCounted: true, percent: 91, gap: { from: 62, to: 91, kind: 'over' } },
       ],
       title: '5-hour window: 22% used, 67% of the 5 hours gone, resets in 1h 38m\nWeek: 91% used, 62% of the week gone, resets in 2d 15h\nRead 3m ago',
     },
-    { name: '5h', isCounted: true, percent: undefined, elapsed: undefined, gap: undefined },
+    { name: '5h', isCounted: true, percent: undefined, gap: undefined },
   ]);
 });
 

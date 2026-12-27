@@ -56,12 +56,11 @@ export function deskRefusalOf(error) {
 }
 
 /**
- * Whether what was changed at a desk is among what is told of a desk by now: its session may have left it since.
- * @param {string | undefined} madeAt — the desk's file; undefined: there was none yet, or it was not told, and the viewer makes
- *   the change at whichever the session is at
- * @param {string | undefined} told — that of the one told of now
+ * The file of the desk that a session is at, by what the viewer answers of what is on it. It is told, too, of a desk that
+ * cannot be read or changed. None: the session has no desk, or the answer is not the viewer's.
+ * @param {unknown} answer
  */
-export const isAtDesk = (madeAt, told) => madeAt === undefined || madeAt === told;
+export const deskIn = (answer) => (isRecord(answer) ? text(answer.desk) : undefined);
 
 /** Where something is that was changed at a desk which its session has left, for whoever looks for it. @param {string} desk */
 export const onDeskLeft = (desk) => `is on the desk “${desk.split(/[\\/]/).at(-1)?.replace(/\.json$/i, '')}”, which this session has left.`;

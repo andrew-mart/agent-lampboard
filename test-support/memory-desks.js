@@ -7,13 +7,14 @@ import { stepOf } from '../public/model/notes-history.js';
 import { changeNotes, changesFrom, parseNoteChange } from '../public/model/notes.js';
 import { changePins, parsePinChange, pinAsFound } from '../public/model/pins.js';
 import { home, wholePath } from './memory-disk.js';
-import { notFound, ofSession, refusal } from './memory-line.js';
+import { failed, notFound, ofSession, refusal } from './memory-line.js';
 
 /**
  * @typedef {import('./memory-line.js').Asked} Asked
  * @typedef {import('./memory-line.js').Reply} Reply
- * @typedef {{ name: string, folder: string, notes?: readonly string[], pins?: readonly string[] }} DeskKnown — notes: what is
- *   written in each; pins: the paths of the files, and of folders, those ending with a slash
+ * @typedef {{ name: string, folder: string, notes?: readonly string[], pins?: readonly string[], isBroken?: boolean }} DeskKnown —
+ *   notes: what is written in each; pins: the paths of the files, and of folders, those ending with a slash; isBroken: its file
+ *   is no JSON until it is mended, and none of what is on it can be read or changed
  * @typedef {{
  *   path: string,
  *   name: string,
@@ -21,6 +22,7 @@ import { notFound, ofSession, refusal } from './memory-line.js';
  *   notes: readonly import('../public/model/notes.js').Note[],
  *   steps: readonly import('../public/model/notes-history.js').NoteStep[],
  *   pins: readonly import('../public/model/pins.js').Pin[],
+ *   isBroken: boolean,
  * }} Desk — steps: the changes made of its notes, the latest first
  * @typedef {{ folder: string, workspace: string | undefined }} Place — the folder a session runs in, and its workspace
  */
@@ -28,7 +30,7 @@ import { notFound, ofSession, refusal } from './memory-line.js';
 const writtenAt = '2026-11-09T09:00:00.000Z';
 
 /** @param {DeskKnown} known @returns {Desk} */
-function deskOf({ name, folder, notes = [], pins = [] }) {
+function deskOf({ name, folder, notes = [], pins = [], isBroken = false }) {
   return {
     path: `${folder}/.desks/${name}.json`,
     name,
@@ -36,6 +38,7 @@ function deskOf({ name, folder, notes = [], pins = [] }) {
     notes: notes.map((text, at) => ({ id: `${name}-${at}`, text, at: writtenAt, shown: 'panel' })),
     steps: [],
     pins: pins.map((path) => (path.endsWith('/') ? { path: path.slice(0, -1), at: writtenAt, kind: 'folder' } : { path, at: writtenAt })),
+    isBroken,
   };
 }
 
@@ -56,7 +59,8 @@ function upward(folder) {
  * @param {readonly DeskKnown[]} known
  * @param {{ placeOf: (session: string) => Place | undefined, disk: ReturnType<typeof import('./memory-disk.js').createMemoryDisk> }} computer
  *   — placeOf: where a session runs, none for one not known
- * @returns {Record<string, Reply>} — the replies about desks, by the request
+ * @returns {{ replies: Record<string, Reply>, mend: (name: string) => void }} — replies: those about desks, by the request; mend:
+ *   the file of a broken desk is put right
  */
 export function createMemoryDesks(known, { placeOf, disk }) {
   /** @type {Desk[]} */
@@ -108,7 +112,12 @@ export function createMemoryDesks(known, { placeOf, disk }) {
   const byPath = (path) => desks.find((desk) => desk.path === path);
 
   /** What the page is told of a desk besides what is on it. @param {Desk} desk */
-  const told = ({ path, name, folder }) => ({ path, name, folder });
+  const told = ({ path, name, folder, isBroken }) => ({
+    path,
+    name,
+    folder,
+    ...(isBroken && { trouble: `Cannot read the desk in ${path}: it is not valid JSON; fix or remove the file` }),
+  });
   /** @param {string} session */
   const state = (session) => {
     const place = placeOf(session);
@@ -127,14 +136,19 @@ export function createMemoryDesks(known, { placeOf, disk }) {
     const { path, pins = [] } = at(session) ?? {};
     return { desk: path, home, folder: pins, session: ownPins.get(session) ?? [] };
   };
+  /** A reply about what is on a desk, the one the page names and the session's own: it fails where either cannot be read. */
+  /** @param {(session: string, asked: Asked) => unknown} reply */
+  const ofDesk = (reply) => ofSession((session, asked) => ([at(session), byPath(asked.body.desk ?? asked.query.desk)].some((desk) => desk?.isBroken) ? failed : reply(session, asked)));
 
-  return {
+  /** @type {Record<string, Reply>} */
+  const replies = {
     'GET /api/desk': ofSession(state),
     'POST /api/desk': ofSession((session, { body: { action, path, name } }) => {
       const place = placeOf(session);
       if (action === 'choose' && typeof path === 'string') {
         const chosen = byPath(path);
         if (place === undefined || chosen === undefined) return refusal('no-desk', 404);
+        if (chosen.isBroken) return failed;
         takeUp(place, chosen);
       } else if (action === 'create' && typeof name === 'string') {
         if (place === undefined) return refusal('no-folder', 404);
@@ -142,8 +156,8 @@ export function createMemoryDesks(known, { placeOf, disk }) {
       } else return undefined;
       return { ok: true, ...state(session) };
     }),
-    'GET /api/notes': ofSession((session, { query }) => notesOf(session, query)),
-    'POST /api/notes': ofSession((session, { query, body }) => {
+    'GET /api/notes': ofDesk((session, { query }) => notesOf(session, query)),
+    'POST /api/notes': ofDesk((session, { query, body }) => {
       const change = parseNoteChange(body.change);
       if (change === undefined) return undefined;
       const desk = byPath(body.desk) ?? toChange(session);
@@ -151,19 +165,20 @@ export function createMemoryDesks(known, { placeOf, disk }) {
       changeNotesOf(desk, change);
       return notesOf(session, query);
     }),
-    'POST /api/notes/move': ofSession((session, { body }) => {
+    'POST /api/notes/move': ofDesk((session, { body }) => {
       const from = byPath(body.desk) ?? at(session);
       const to = byPath(body.to);
       const now = from?.notes.filter(({ id }) => id === body.id) ?? [];
       if (from === undefined || to === undefined || to === from) return notFound;
+      if (to.isBroken) return failed;
       for (const change of changesFrom(to.notes, { before: [], now })) changeNotesOf(to, change);
       for (const { id } of now) changeNotesOf(from, { action: 'remove', id });
       // it may have been moved before
       return to.notes.some(({ id }) => id === body.id) ? from.notes : notFound;
     }),
-    'GET /api/notes/history': ofSession((session, { query }) => (byPath(query.desk) ?? at(session))?.steps ?? []),
-    'GET /api/pins': ofSession(pinsOf),
-    'POST /api/pins': ofSession((session, { body: { scope, desk: named, change: told } }) => {
+    'GET /api/notes/history': ofDesk((session, { query }) => (byPath(query.desk) ?? at(session))?.steps ?? []),
+    'GET /api/pins': ofDesk(pinsOf),
+    'POST /api/pins': ofDesk((session, { body: { scope, desk: named, change: told } }) => {
       const change = parsePinChange(told);
       if (change === undefined || (scope !== 'folder' && scope !== 'session')) return undefined;
       const found = change.action === 'add' ? disk.kindAt(change.pin.path) : undefined;
@@ -179,5 +194,11 @@ export function createMemoryDesks(known, { placeOf, disk }) {
       }
       return pinsOf(session);
     }),
+  };
+  return {
+    replies,
+    mend(name) {
+      for (const desk of desks) if (desk.name === name) desk.isBroken = false;
+    },
   };
 }

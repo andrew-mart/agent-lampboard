@@ -6,15 +6,17 @@
 // computer with no card shows none; nothing heard from the viewer, nothing at all; and they give way while the side
 // panel shows a document. A meter pressed lists the computer's processes under it, the busiest with its resource first,
 // asked for again every few seconds while the list shows; pressed again, Escape or a press elsewhere, the list goes.
-import { h } from './dom.js';
+import { parseSystemProcesses, parseSystemUsage } from '../model/system-usage.js';
+import { askViewer } from './ask-viewer.js';
+import { h, isNarrow } from './dom.js';
 import { pollWhileShown } from './polling.js';
 
 /** A share at or past this percent is nearly full. */
 const fullFrom = 90;
 const gib = 1024 ** 3;
 const mib = 1024 ** 2;
-/** The processes are asked for again this often while their list shows. */
-const processesEveryMs = 3000;
+/** How busy it is, and its processes, are asked for again this often while they show. */
+export const systemEveryMs = 3000;
 
 /** @param {number} bytes */
 const inGb = (bytes) => (bytes / gib).toFixed(1);
@@ -28,16 +30,11 @@ const memoryWords = (bytes) => (bytes >= gib ? `${inGb(bytes)} GB` : `${Math.rou
  * @typedef {import('../model/system-usage.js').ProcessUse} ProcessUse
  */
 
-/**
- * The computer's processes, the busiest with a resource first; nothing while the viewer does not tell.
- * @typedef {(by: Resource, patience: import('./ask-viewer.js').Patience) => Promise<ProcessUse[] | undefined>} ReadProcesses
- */
+/** Nothing while the viewer does not tell. @param {import('./ask-viewer.js').Patience} patience */
+const readUsage = async (patience) => parseSystemUsage(await askViewer('/api/system', {}, patience));
 
-/**
- * @param {{ readProcesses: ReadProcesses }} parts
- * @param {import('./overlays.js').Overlays} overlays
- */
-export function createSystemMeters({ readProcesses }, overlays) {
+/** @param {import('./overlays.js').Overlays} overlays */
+export function createSystemMeters(overlays) {
   /** @param {string} name @param {Resource} resource */
   const meter = (name, resource) => {
     const value = h('span', { className: 'system-meter-value' });
@@ -102,9 +99,10 @@ export function createSystemMeters({ readProcesses }, overlays) {
     if (again) return;
     list.replaceChildren(h('div', { className: 'system-processes-note', text: by === 'gpu' ? 'Reading the processes… the card takes a few seconds' : 'Reading the processes…' }));
     const poll = pollWhileShown(window, {
-      ask: (patience) => readProcesses(by, patience),
+      // the busiest with that resource first
+      ask: async (patience) => parseSystemProcesses(await askViewer('/api/system/processes', { by }, patience)),
       told: (processes) => draw(by, processes),
-      everyMs: processesEveryMs,
+      everyMs: systemEveryMs,
       first: 'now',
     });
     listedBy = by;
@@ -117,29 +115,37 @@ export function createSystemMeters({ readProcesses }, overlays) {
     });
   };
 
+  /** @param {import('../model/system-usage.js').SystemUsage | undefined} usage */
+  const show = (usage) => {
+    told = usage !== undefined;
+    place();
+    if (usage === undefined) return;
+    const busy = Math.round(usage.cpu);
+    cpu.show(busy, `${busy}%`, `Processors: ${busy}% busy`, busy);
+    const { used, total } = usage.memory;
+    const taken = total > 0 ? (used / total) * 100 : 0;
+    ram.show(taken, `${inGb(used)}/${inGb(total)} GB`, `Memory: ${inGb(used)} of ${inGb(total)} GB taken`, taken);
+    gpu.element.hidden = usage.gpu === undefined;
+    if (usage.gpu !== undefined) {
+      const { load, memoryUsed, memoryTotal } = usage.gpu;
+      gpu.show(memoryTotal > 0 ? (memoryUsed / memoryTotal) * 100 : 0, `${mibInGb(memoryUsed)}/${mibInGb(memoryTotal)} GB · ${Math.round(load)}%`, `Graphics card: ${Math.round(load)}% busy, ${mibInGb(memoryUsed)} of ${mibInGb(memoryTotal)} GB of its memory taken`, load);
+    }
+  };
+
   return {
     element,
+    show,
+    /**
+     * How busy the computer is now, for the corner: a phone's screen has no room for that there, and shows it in a session's details
+     * (createSystemRow).
+     * @param {import('./ask-viewer.js').Patience} patience
+     */
+    read: async (patience) => (isNarrow() ? undefined : readUsage(patience)),
     /** @param {boolean} documentShown — whether the side panel shows a document, which takes the corner's room */
     giveWay(documentShown) {
       away = documentShown;
       if (away) close();
       place();
-    },
-    /** @param {import('../model/system-usage.js').SystemUsage | undefined} usage */
-    show(usage) {
-      told = usage !== undefined;
-      place();
-      if (usage === undefined) return;
-      const busy = Math.round(usage.cpu);
-      cpu.show(busy, `${busy}%`, `Processors: ${busy}% busy`, busy);
-      const { used, total } = usage.memory;
-      const taken = total > 0 ? (used / total) * 100 : 0;
-      ram.show(taken, `${inGb(used)}/${inGb(total)} GB`, `Memory: ${inGb(used)} of ${inGb(total)} GB taken`, taken);
-      gpu.element.hidden = usage.gpu === undefined;
-      if (usage.gpu !== undefined) {
-        const { load, memoryUsed, memoryTotal } = usage.gpu;
-        gpu.show(memoryTotal > 0 ? (memoryUsed / memoryTotal) * 100 : 0, `${mibInGb(memoryUsed)}/${mibInGb(memoryTotal)} GB · ${Math.round(load)}%`, `Graphics card: ${Math.round(load)}% busy, ${mibInGb(memoryUsed)} of ${mibInGb(memoryTotal)} GB of its memory taken`, load);
-      }
     },
     /** The list of processes put away, its asking stopped: the meters let go of. */
     close,
@@ -159,25 +165,19 @@ export function createSystemMeters({ readProcesses }, overlays) {
  * The meters as a row of a session's details: on a phone, whose screen has no room for them in the tabs' row. The row asks the
  * viewer only while it is in view — the details open on a narrow screen; a wide one never shows it (style.css) — and the page
  * is in sight (polling.js).
- * @param {{
- *   page: SystemRowPage,
- *   read: import('./polling.js').Ask<import('../model/system-usage.js').SystemUsage>,
- *   readProcesses: ReadProcesses,
- *   everyMs: number,
- * }} parts — read: how busy the computer is now, nothing while the viewer does not tell; readProcesses: a meter pressed;
- *   everyMs: how often it is asked again while the row is in view
+ * @param {SystemRowPage} page
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ row: HTMLElement, dispose: () => void }}
  */
-export function createSystemRow({ page, read, readProcesses, everyMs }, overlays) {
-  const meters = createSystemMeters({ readProcesses }, overlays);
+export function createSystemRow(page, overlays) {
+  const meters = createSystemMeters(overlays);
   const name = h('dt', { text: 'Computer' });
   const row = h('div', { className: 'head-system' }, [name, h('dd', {}, [meters.element])]);
   /** @type {{ stop: () => void } | undefined} */
   let poll;
   const observer = new page.IntersectionObserver((entries) => {
     const inView = entries.some((entry) => entry.isIntersecting);
-    if (inView && poll === undefined) poll = pollWhileShown(page, { ask: read, told: meters.show, everyMs, first: 'now' });
+    if (inView && poll === undefined) poll = pollWhileShown(page, { ask: readUsage, told: meters.show, everyMs: systemEveryMs, first: 'now' });
     if (!inView && poll !== undefined) {
       poll.stop();
       poll = undefined;

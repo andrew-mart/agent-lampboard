@@ -200,6 +200,17 @@ test('Ctrl+Q over the terminal of a plain shell keeps nothing lit: it has no lam
   assert.deepEqual(page.viewer.asked('POST /api/kept'), []);
 });
 
+test('A session open in two tabs, the lamps of the first turned off, is kept lit in the other', async (t) => {
+  const tabs = { quiet: { session: checkout, lamps: /** @type {const} */ ('off') }, tests: { session: checkout } };
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: tabs } }, { at: `#/${checkout.id}` });
+
+  await page.press('Keep its lamp lit, to come back to later — again to let it go out (Ctrl+Q)');
+  const byTheButton = page.lamp(checkout);
+  await page.key('Ctrl+Q');
+
+  assert.deepEqual([byTheButton, page.lamp(checkout)], ['kept', 'idle']);
+});
+
 test('Ctrl+Q keeps no agent lit in a tab with its lamps turned off', async (t) => {
   const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout, lamps: 'off' } } } }, { at: `#/${checkout.id}` });
 

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 
@@ -11,9 +11,21 @@ const page = pageAround(window);
 
 const gib = 1024 ** 3;
 const mib = 1024 ** 2;
-/** Meters whose processes the tests do not ask for. */
-const noProcesses = { readProcesses: async () => undefined };
-/** Lets the processes asked for come. */
+/** What the viewer answers how busy its computer is, and with what, by the resource asked for: out of reach unless a test tells. */
+const viewer = {
+  /** @type {() => unknown} */
+  usage: () => undefined,
+  /** @type {(by: string | null) => unknown} */
+  processes: () => undefined,
+};
+beforeEach(() => void Object.assign(viewer, { usage: () => undefined, processes: () => undefined }));
+globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
+  const { pathname, searchParams } = new URL(String(address), 'http://localhost/');
+  const answer = pathname === '/api/system' ? viewer.usage() : viewer.processes(searchParams.get('by'));
+  if (answer === undefined) throw new TypeError('Failed to fetch');
+  return Response.json(answer);
+};
+/** Lets what was asked for come. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 // The viewer's reply read: how busy the processors are, the memory taken, the card's load and memory if it has one;
@@ -40,7 +52,7 @@ test('parseSystemUsage_Should_ReadProcessorsMemoryAndCard_OrNothing', () => {
 // alone — the card its load — for the tabs to have room; a computer with no card shows none, and nothing heard from the
 // viewer shows nothing at all
 test('systemMeters_Should_ShowProcessorsMemoryAndCard_DetailsOnHover', () => {
-  const meters = createSystemMeters(noProcesses, page.overlays);
+  const meters = createSystemMeters(page.overlays);
   /** @param {Element} meter @param {string} part */
   const said = (meter, part) => meter.querySelector(`.system-meter-${part}`)?.textContent;
   /** @param {HTMLElement} element */
@@ -72,7 +84,7 @@ test('systemMeters_Should_ShowProcessorsMemoryAndCard_DetailsOnHover', () => {
 // A document in the side panel takes the corner's room: the meters give way while it is shown — a reading meanwhile
 // leaves them away — and come back once it is put away or a list shows in its place
 test('systemMeters_Should_GiveWayToDocumentInSidePanel_AndComeBack', () => {
-  const meters = createSystemMeters(noProcesses, page.overlays);
+  const meters = createSystemMeters(page.overlays);
   const usage = { cpu: 31, memory: { used: 12 * gib, total: 32 * gib }, gpu: undefined };
   meters.show(usage);
 
@@ -103,17 +115,12 @@ test('parseSystemProcesses_Should_ReadEachProcess_OrNothing', () => {
 test('systemMeters_Should_ListTheProcessesByTheMetersResource_WhenPressed', async () => {
   /** @type {string[]} */
   const asked = [];
-  const meters = createSystemMeters({
-    readProcesses: async (by) => {
-      asked.push(by);
-      return by === 'cpu'
-        ? [
-            { pid: 41, name: 'node.exe', cpu: 50, memory: 1.5 * gib, gpu: undefined },
-            { pid: 77, name: 'chrome.exe', cpu: 10, memory: 300 * mib, gpu: undefined },
-          ]
-        : [{ pid: 77, name: 'chrome.exe', cpu: 10, memory: 300 * mib, gpu: undefined }];
-    },
-  }, page.overlays);
+  viewer.processes = (by) => {
+    asked.push(String(by));
+    const [node, chrome] = [{ pid: 41, name: 'node.exe', cpu: 50, memory: 1.5 * gib }, { pid: 77, name: 'chrome.exe', cpu: 10, memory: 300 * mib }];
+    return { by, processes: by === 'cpu' ? [node, chrome] : [chrome] };
+  };
+  const meters = createSystemMeters(page.overlays);
   window.document.body.append(meters.element);
   meters.show({ cpu: 31, memory: { used: 24 * gib, total: 32 * gib }, gpu: undefined });
   /** @param {string} name */
@@ -155,7 +162,8 @@ test('systemMeters_Should_ListTheProcessesByTheMetersResource_WhenPressed', asyn
 // Escape closes the list, the agent at work going on, and so does a press outside; one in the list leaves it open. The
 // meter pressed tells whether it is open
 test('Escape or a press outside closes the list of processes, the agent going on', async () => {
-  const meters = createSystemMeters({ readProcesses: async () => [{ pid: 41, name: 'node', cpu: 50, memory: gib, gpu: undefined }] }, page.overlays);
+  viewer.processes = (by) => ({ by, processes: [{ pid: 41, name: 'node', cpu: 50, memory: gib }] });
+  const meters = createSystemMeters(page.overlays);
   window.document.body.append(meters.element);
   meters.show({ cpu: 31, memory: { used: 24 * gib, total: 32 * gib }, gpu: undefined });
   const [cpu, ram] = meters.element.querySelectorAll('.system-meter');
@@ -248,15 +256,11 @@ test('systemRow_Should_AskHowBusyTheComputerIs_OnlyWhileInView_AndShowIt', async
   const shown = pageInView();
   /** @type {number[]} */
   const asked = [];
-  const { row } = createSystemRow({
-    page: shown.page,
-    read: async () => {
-      asked.push(shown.now());
-      return { cpu: 31, memory: { used: 12 * gib, total: 32 * gib }, gpu: undefined };
-    },
-    readProcesses: async () => undefined,
-    everyMs: 3000,
-  }, page.overlays);
+  viewer.usage = () => {
+    asked.push(shown.now());
+    return { cpu: 31, memory: { used: 12 * gib, total: 32 * gib } };
+  };
+  const { row } = createSystemRow(shown.page, page.overlays);
 
   shown.pass(6000);
   shown.view(true);
@@ -275,15 +279,8 @@ test('systemRow_Should_AskNoMore_OnceLetGo', async () => {
   const shown = pageInView();
   /** @type {number[]} */
   const asked = [];
-  const { dispose } = createSystemRow({
-    page: shown.page,
-    read: async () => {
-      asked.push(shown.now());
-      return undefined;
-    },
-    readProcesses: async () => undefined,
-    everyMs: 3000,
-  }, page.overlays);
+  viewer.usage = () => void asked.push(shown.now());
+  const { dispose } = createSystemRow(shown.page, page.overlays);
 
   shown.view(true);
   await settle();
