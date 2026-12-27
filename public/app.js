@@ -722,10 +722,10 @@ function createPage() {
   const tabBar = createTabBar({ carryOut, open: address.go, folders, lucideTags, toggleKept, corner: systemMeters.element }, overlays);
   /** What the prompt boxes of the sessions hold, whichever of them is shown. */
   const boxes = createPromptBoxes({
-    onTaken: (session, text) => {
+    onTaken: (session, text, sentAt) => {
       // it shows in the feed at once, as sent, until the agent writes it down
-      if (session === current?.id) current.expectPrompt(text);
-      else warm.get(session)?.view.expectPrompt(text);
+      if (session === current?.id) current.expectPrompt(text, sentAt);
+      else warm.get(session)?.view.expectPrompt(text, sentAt);
       // and may be among the phrases sent most now
       if (settings.get('phrases') === 'on') void phraseCount.reread();
     },
@@ -1131,7 +1131,7 @@ function createPage() {
    * @property {() => import('./view/session-view.js').ReadingPlace} place
    * @property {(change: () => void) => void} keepPlace
    * @property {() => boolean} stop
-   * @property {(text: string) => void} expectPrompt — one the terminal took shows in the feed until the agent writes it down
+   * @property {(text: string, sentAt: number) => void} expectPrompt — one the terminal took shows in the feed until the agent writes it down
    * @property {() => void} forgetSent
    */
 
@@ -1514,7 +1514,7 @@ function createPage() {
         if (target !== undefined) void view.scrollToAnchor(target);
       },
       stop: box.stop,
-      expectPrompt: (text) => view.expectPrompt(text),
+      expectPrompt: view.expectPrompt,
       answerPoint: (point) => composer.answerPoint(point),
       putCommand: (command) => composer.putCommand(command),
       forgetSent: () => view.forgetSent(),

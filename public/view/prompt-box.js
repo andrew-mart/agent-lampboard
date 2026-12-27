@@ -38,7 +38,8 @@ const saidMs = 4000;
 /**
  * What the page is told of its boxes, shown or not.
  * @typedef {object} BoxPage
- * @property {(session: string, text: string) => void} onTaken — the terminal of a session took a prompt
+ * @property {(session: string, text: string, sentAt: number) => void} onTaken — the terminal of a session took a prompt; sentAt:
+ *   when the reader sent it, ms
  * @property {(side: string) => void} onSideOpened — Codex answers a question in a side conversation, a session of its own
  */
 
@@ -165,10 +166,10 @@ function createPromptBox(session, page) {
   const outbox = createOutbox(session, {
     storage: browserStorage,
     locks: browserLocks(),
-    send: async ({ id, text }) => {
+    send: async ({ id, text, at }) => {
       const sent = await sendWords(session, { id, text });
       if (sent.kind === 'taken') {
-        page.onTaken(session, text);
+        page.onTaken(session, text, Date.parse(at));
         say('The prompt that waited went to the terminal.', 'ok');
       }
       return sent;
@@ -225,6 +226,7 @@ function createPromptBox(session, page) {
   const go = async (prompt, left) => {
     const { text, images } = prompt;
     const hasPictures = images.length > 0;
+    const sentAt = Date.now();
     signal('sending');
     set({ ...left, sending: { text, images, upload: undefined }, notice: undefined });
     const { sent, images: imagesNow } = await deliver(prompt);
@@ -232,7 +234,7 @@ function createPromptBox(session, page) {
     signal(sent.kind === 'taken' ? 'sent' : 'arrow');
     if (sent.kind === 'taken') {
       set({ sending: undefined, wasCut: false });
-      if (text !== '' || hasPictures) page.onTaken(session, text);
+      if (text !== '' || hasPictures) page.onTaken(session, text, sentAt);
     } else if (sent.kind === 'unanswered' && text !== '' && !hasPictures) {
       set({ sending: undefined });
       say('The viewer did not answer: the prompt waits here and goes once it answers again.', 'busy');

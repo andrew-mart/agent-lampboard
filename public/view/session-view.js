@@ -35,9 +35,9 @@ import { createToolRow } from './tool-view.js';
  * @typedef {{ anchor: (anchor: Anchor, content: HTMLElement, text: string) => HTMLElement, onPrompt: (prompt: Anchor) => void, loadEntry: import('./tool-view.js').LoadEntry, queue: FeedQueue | undefined, openFeed: OpenFeed, skills: Promise<ReadonlySet<string>> }} FeedHooks — queue:
  *   what can be done with what waits in Claude Code's queue; none where nothing can be done; openFeed: for a subagent's
  *   transcript; skills: the session's skills called by $ — Codex's — with it, as they come
- * @typedef {{ element: HTMLElement, dispose: () => void, scrollToAnchor: (id: string) => boolean, promptElements: () => readonly HTMLElement[], place: () => ReadingPlace, hasEarlier: () => boolean, loadEarlier: () => Promise<void>, keepPlace: (change: () => void) => void, expectPrompt: (text: string) => void, forgetSentCommands: () => void, agentAtPrompt: (at: boolean) => void, forgetSent: () => void, setLead: (lead: HTMLElement | undefined) => void, restore: (place: ReadingPlace) => void }} MountedSession
+ * @typedef {{ element: HTMLElement, dispose: () => void, scrollToAnchor: (id: string) => boolean, promptElements: () => readonly HTMLElement[], place: () => ReadingPlace, hasEarlier: () => boolean, loadEarlier: () => Promise<void>, keepPlace: (change: () => void) => void, expectPrompt: (text: string, sentAt: number) => void, forgetSentCommands: () => void, agentAtPrompt: (at: boolean) => void, forgetSent: () => void, setLead: (lead: HTMLElement | undefined) => void, restore: (place: ReadingPlace) => void }} MountedSession
  * restore — the reader taken back to the place they were at — the session shown again, its feed gone on out of sight;
- * expectPrompt — a prompt sent from the page: shown, as sent, until Claude Code writes it down; forgetSentCommands —
+ * expectPrompt — a prompt sent from the page, and when, ms: shown, as sent, until Claude Code writes it down; forgetSentCommands —
  * the slash commands among them let go of, a dialog having opened in the terminal; agentAtPrompt — whether the agent
  * is at its prompt: the calls still waiting shown cut short while it is, agy writing nothing when stopped;
  * forgetSent — those not written down let go of: the session's tab went on with another session — /clear, /new, /resume — they never will be;
@@ -80,6 +80,10 @@ const quickTails = { wide: 50, narrow: 20 };
  * tablet stood still for over a second at it, every fifteen seconds while an agent wrote.
  */
 const keepDelayMs = 120_000;
+/** The prompts written down that the page may yet be told it sent: so many, the latest. */
+const unheardOfKept = 20;
+/** The clocks of the reader's device and of the agent's computer are so far apart at most. */
+const clocksApartMs = 60_000;
 
 /**
  * @param {{ scroller: HTMLElement, sessionId: string, agentId: string | undefined, bookmarks: import('./bookmark-store.js').BookmarkStore | undefined, checks: import('./check-store.js').CheckStore | undefined, onRewind: ((prompt: Anchor) => void) | undefined, listener: SessionListener, startAt: ReadingPlace | undefined, keeping: Keeping | undefined, queue: FeedQueue | undefined, openFeed: OpenFeed, skills?: Promise<ReadonlySet<string>> }} options
@@ -595,9 +599,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     },
     hasEarlier: () => !earlier.hidden,
     loadEarlier,
-    expectPrompt(text) {
-      feed.expect(text);
-    },
+    expectPrompt: feed.expect,
     forgetSent() {
       feed.forgetSent();
     },
@@ -780,6 +782,12 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
   /** Prompts sent from the page that Claude Code has not written down yet: each goes once it does. */
   /** @type {string[]} */
   const sent = [];
+  /**
+   * The latest it wrote down that the page had not said were sent, and when: it may hear only now that the terminal took one,
+   * the answer to a page before it having been lost.
+   * @type {{ text: string, at: number }[]}
+   */
+  const unheardOf = [];
   /** The waiting prompts on screen, to redraw them only when they change — entries come every few seconds. */
   let shownWaiting = '[]';
   const showWaiting = () => {
@@ -805,14 +813,18 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
    * A prompt written down: the one sent as it was goes from the sent ones. A new one in their place — a sent one edited
    * in the terminal before it went, Esc having brought it back to the box — lets them all go: they will not come as
    * they were sent.
-   * @param {string} text @param {string} id
+   * @param {{ text: string, id: string, at: string }} prompt
    */
-  const written = (text, id) => {
+  const written = ({ text, id, at }) => {
     const isNew = !writtenIds.has(id);
     writtenIds.add(id);
-    const at = sent.findIndex((one) => spaced(one) === spaced(text));
-    if (at !== -1) sent.splice(at, 1);
-    else if (isNew) sent.length = 0;
+    const place = sent.findIndex((one) => spaced(one) === spaced(text));
+    if (place !== -1) sent.splice(place, 1);
+    else if (isNew) {
+      sent.length = 0;
+      unheardOf.push({ text: spaced(text), at: Date.parse(at) });
+      unheardOf.splice(0, unheardOf.length - unheardOfKept);
+    }
   };
   /** A call row and the group it sits in: the result arrives later and changes the group layout. */
   /** @type {Map<string, { row: import('./tool-view.js').ToolRow, group: ActivityGroup }>} */
@@ -882,14 +894,14 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
         const prompt = promptAnchor(event);
         top(hooks.anchor(prompt, promptBubble(event), event.text));
         hooks.onPrompt(prompt);
-        written(event.text, event.id);
+        written(event);
         working = true;
         break;
       }
       case 'command':
         top(h('div', { className: 'msg user' }, [h('div', { className: 'slash-command', text: event.text })]));
         // a shell command or a slash command sent from the page is written down as this, not as a prompt
-        written(event.text, event.id);
+        written(event);
         break;
       case 'command-output':
         if (event.chosen !== undefined) choose(event.chosen, event.at, meta);
@@ -1034,9 +1046,12 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
     dispose: () => rowsLife.abort(),
     isWorking: () => working,
     lastActivity: () => lastActivity,
-    /** A prompt sent from the page, shown until Claude Code writes it down. @param {string} text */
-    expect(text) {
-      sent.push(text);
+    /** A prompt sent from the page, shown until Claude Code writes it down. @param {string} text @param {number} sentAt — ms */
+    expect(text, sentAt) {
+      const place = unheardOf.findIndex((one) => one.text === spaced(text) && one.at > sentAt - clocksApartMs);
+      // written down since it was sent: it stands in the feed
+      if (place !== -1) unheardOf.splice(place, 1);
+      else sent.push(text);
       showWaiting();
     },
     /** The prompts sent from the page and not written down, let go of: they never will be. */

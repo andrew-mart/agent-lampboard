@@ -196,6 +196,23 @@ test('A prompt whose page was gone before it was answered goes again under its i
   assert.deepEqual([page.box().text, waiting(page), page.texts('.composer-status')], ['', [], ['The prompt that waited went to the terminal.']]);
 });
 
+test('A prompt that the agent has written down stands in the feed once, though the viewer says only after that that it was typed', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  /** How often the feed has it, written down or as sent. */
+  const times = () => page.feed().filter((words) => words.includes('Run the tests')).length;
+  page.viewer.hold('POST /api/send', { times: 1 });
+  await page.type('Run the tests');
+  await page.key('Enter');
+  await page.viewer.takes(checkout);
+
+  await page.reload();
+  const anew = times();
+  await page.type('Run the tests');
+  await page.key('Enter');
+
+  assert.deepEqual([anew, times()], [1, 2]);
+});
+
 test('A prompt taken after its session was left stands in the feed as the session is come back to', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   page.viewer.hold('POST /api/send');
