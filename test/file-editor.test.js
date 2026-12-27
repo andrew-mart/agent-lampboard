@@ -390,3 +390,18 @@ test('What is typed while the editor switched to is on its way is in it once it 
 
   assert.deepEqual([page.madeIn, page.editor()?.text, page.status()], [['live', 'blocks'], '- one\n- two\n', 'Unsaved changes']);
 });
+
+test('A text left unsaved, come back to and saved, is not put over the file again', async () => {
+  const page = editing({ 'D:/dev/shop/limits.ts': 'one\n' });
+  const open = () => page.files.open({ path: 'D:/dev/shop/limits.ts', line: undefined, endLine: undefined });
+  await open();
+  page.editor()?.typed('two\n');
+  await open();
+  page.press('Save');
+  await page.settle();
+  page.disk.set('D:/dev/shop/limits.ts', { text: 'three\n', version: 5 });
+
+  await open();
+
+  assert.equal(page.editor()?.text, 'three\n');
+});

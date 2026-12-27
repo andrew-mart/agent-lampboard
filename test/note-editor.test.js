@@ -33,6 +33,7 @@ function editorOver(text, { isThere } = { isThere: true }) {
   /** @type {string[]} */
   const undone = [];
   let doesEditorCome = isThere;
+  let onItsWay = Promise.resolve();
   /** @param {string[]} from @param {string[]} to */
   const step = (from, to) => {
     const back = from.pop();
@@ -50,6 +51,7 @@ function editorOver(text, { isThere } = { isThere: true }) {
     },
     onOpen: () => undefined,
     mount: async (host, given) => {
+      await onItsWay;
       if (!doesEditorCome) throw new TypeError('Failed to fetch dynamically imported module');
       options = given;
       mounted.push(`${given.shown}: ${given.text}`);
@@ -93,7 +95,13 @@ function editorOver(text, { isThere } = { isThere: true }) {
   const shown = () => box?.value;
   /** Whether the module comes from now on. @param {boolean} does */
   const editorComes = (does) => void (doesEditorCome = does);
-  return { editor, saved, writtenOver, mounted, type, leave, shown, editorComes };
+  /** The module of an editor made from now on is on its way until it is let come. @returns {() => void} */
+  const holdEditor = () => {
+    let letCome = () => {};
+    onItsWay = new Promise((resolve) => void (letCome = resolve));
+    return letCome;
+  };
+  return { editor, saved, writtenOver, mounted, type, leave, shown, editorComes, holdEditor };
 }
 
 /** The editor made: its making's promises settled — setImmediate, not the timers a test may have taken over. */
@@ -328,11 +336,25 @@ test('A note stays in the editor it is in, to be typed in, when the one switched
   type('# Plan\n- one');
   editorComes(false);
 
-  editor.remake();
+  editor.setShown('source');
   await mounting();
   type('# Plan\n- one\n- two');
   leave();
 
-  assert.deepEqual([shown(), saved], ['# Plan\n- one\n- two', ['# Plan\n- one', '# Plan\n- one\n- two']]);
+  assert.deepEqual([editor.shown(), shown(), saved], ['preview', '# Plan\n- one\n- two', ['# Plan\n- one', '# Plan\n- one\n- two']]);
   assert.ok(editor.element.querySelector('textarea')?.isConnected);
+});
+
+test('What is typed in a note while its other editor is on its way is in that once it has come', async () => {
+  const { editor, mounted, type, shown, holdEditor } = editorOver('# Plan');
+  await mounting();
+  const letCome = holdEditor();
+
+  editor.remake();
+  await mounting();
+  type('# Plan\n- one');
+  letCome();
+  await mounting();
+
+  assert.deepEqual([mounted, shown()], [['preview: # Plan', 'preview: # Plan'], '# Plan\n- one']);
 });
