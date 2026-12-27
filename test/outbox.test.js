@@ -382,7 +382,7 @@ test('waitingSessions_Should_TellSessionsWithPromptsWaiting', () => {
   assert.deepEqual(waitingSessions({ length: keys.length, key: (at) => keys[at] ?? null }), ['s1', 's2']);
 });
 
-test('One tab at a time has a lock of the browser, the others in turn, or not at all; where it has none, each goes on', async (t) => {
+test('One tab at a time has a lock of the browser, the others in turn, or not at all; where it has none, or gives none, each goes on', async (t) => {
   /** Three at once, the first of them done only after the others had their chance to begin. */
   const order = async () => {
     /** @type {string[]} */
@@ -399,12 +399,27 @@ test('One tab at a time has a lock of the browser, the others in turn, or not at
     const done = await Promise.all([work('inTurn', 'one'), work('ifFree', 'a hasty one'), work('inTurn', 'another')]);
     return { seen, done };
   };
+  const refuse = async () => Promise.reject(new DOMException('The request was denied.'));
 
   const withLocks = await order();
-  t.mock.getter(globalThis, 'navigator', () => ({}));
+  const navigator = t.mock.getter(globalThis, 'navigator', () => ({}));
   const withNone = await order();
+  navigator.mock.mockImplementation(() => ({ locks: { request: refuse } }));
+  const refused = await order();
 
   assert.deepEqual(withLocks, { seen: ['one begins', 'one ends', 'another begins', 'another ends'], done: ['one', undefined, 'another'] });
   const allAtOnce = { seen: ['one', 'a hasty one', 'another'].flatMap((name) => [`${name} begins`]).concat(['one ends', 'a hasty one ends', 'another ends']), done: ['one', 'a hasty one', 'another'] };
-  assert.deepEqual(withNone, allAtOnce);
+  assert.deepEqual([withNone, refused], [allAtOnce, allAtOnce]);
+});
+
+test('Work that fails under a lock is not done again', async () => {
+  let times = 0;
+  const work = async () => {
+    times += 1;
+    throw new Error('no room');
+  };
+
+  await assert.rejects(browserLocks().ifFree('viewer.outbox.s1', work), /no room/);
+
+  assert.equal(times, 1);
 });

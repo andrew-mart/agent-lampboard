@@ -231,15 +231,33 @@ export const browserStorage = {
 };
 
 /**
- * The browser's locks; one without them — the page is not served securely — has each tab go on alone, the viewer typing a
- * prompt sent twice under its id once.
+ * The browser's locks. Where it has none, the page not served securely, or refuses them along with its storage, all cookies
+ * blocked, each tab goes on alone: the viewer types a prompt sent twice under its id once.
  * @returns {Locks}
  */
 export function browserLocks() {
-  if (!('locks' in navigator)) return { inTurn: (_name, work) => work(), ifFree: (_name, work) => work() };
-  const { locks } = navigator;
   return {
-    inTurn: async (name, work) => await locks.request(name, work),
-    ifFree: async (name, work) => await locks.request(name, { ifAvailable: true }, (lock) => (lock === null ? undefined : work())),
+    inTurn: (name, work) => orAlone(work, async (begin) => await navigator.locks.request(name, begin)),
+    ifFree: (name, work) => orAlone(work, async (begin) => await navigator.locks.request(name, { ifAvailable: true }, (lock) => (lock === null ? undefined : begin()))),
   };
+}
+
+/**
+ * Work begun under a lock — or without it, where the browser gives none.
+ * @template Done, Outcome
+ * @param {() => Promise<Done>} work
+ * @param {(begin: () => Promise<Done>) => Promise<Outcome>} underLock
+ * @returns {Promise<Done | Outcome>}
+ */
+async function orAlone(work, underLock) {
+  let isBegun = false;
+  try {
+    return await underLock(() => {
+      isBegun = true;
+      return work();
+    });
+  } catch (error) {
+    if (isBegun) throw error;
+    return work();
+  }
 }
