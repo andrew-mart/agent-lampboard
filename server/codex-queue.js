@@ -15,7 +15,7 @@ import { boxHolds } from './prompt-box.js';
  * the follow-up in the place of a draft.
  * @param {string | undefined} screen
  * @param {'main' | 'side'} column
- * @returns {{ ok: true, last: string, others: number } | { ok: false, error: import('../public/model/composer.js').SendRefusal }} —
+ * @returns {{ ok: true, last: string, others: number } | { ok: false, error: 'asking' | 'subagent' | 'side' | 'box-not-empty' | 'empty' }}
  *   last: as the queue shows it; others: how many stay in it
  */
 function lastQueued(screen, column) {

@@ -20,7 +20,7 @@ function fieldOver({ text = '', sending, isTouch = false } = {}) {
     box = { ...box, ...change };
     field.show(box);
   };
-  const field = createPromptField({ placeholder: '', isTouch, onType: (typed) => holds({ text: typed }) });
+  const field = createPromptField({ agent: 'claude', isTouch, onType: (typed) => holds({ text: typed }) });
   window.document.querySelector('textarea')?.remove();
   window.document.body.append(field.input);
   field.show(box);

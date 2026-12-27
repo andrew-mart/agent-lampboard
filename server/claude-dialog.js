@@ -7,7 +7,7 @@
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js). Each answer comes with the keys Claude Code takes for it.
 import { endsInDialogKeys, isBoxCutAbove, rowsInView, showsTranscript, shownInBox } from './claude-screen.js';
-import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, isOutOfView, labelAndDetail, onRow, rowsOver, toNext, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
+import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, isOutOfView, labelAndDetail, onRow, rowsOver, toNext, toNextRow, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { rewindDialog } from './rewind.js';
 
 /**
@@ -30,7 +30,7 @@ const escBack = /Esc to (?:go )?back/i;
 const previewFrame = /(?<=\s{3})[┌│└]/;
 /** A numbered answer: under the cursor ❯, or at the edge beyond which there are more, ↑ or ↓; with its box, in a question of several. */
 const optionLine = /^\s*(?:(❯)|[↑↓])?\s*(\d+)\.\s+(?:\[([ ✔])\]\s+)?(.*\S)\s*$/;
-/** How many of a question's answers are out of view, over those in it and under them. */
+/** How many of a question's answers are out of view, over those in it and under them together. */
 const optionsOutOfView = /^\s*\+(\d+) more options?\b/;
 /** The line over a question of AskUserQuestion: what it is about, in Claude Code 2.1.358 after "Ask", before that after a box. */
 const questionHead = /^(?:Ask|←|[☐☒✔])\s/;
@@ -38,7 +38,7 @@ const questionHead = /^(?:Ask|←|[☐☒✔])\s/;
 const questionTabs = /^(?:←|Ask\s{2,}\S)/;
 /** What stands on a question's line for one's own words with none on it yet; and on a plan's, for what to change in it. */
 const emptyLine = /^Type something/;
-const emptyPlanLine = /^Tell Claude what to change/;
+const onPlanLine = 'Tell Claude what to change';
 /** The key told under a plan's line: what is typed there turns the plan down, or goes along with it. */
 const feedbackKey = /shift\+tab to approve with this feedback/i;
 /** A list with no digits — /mcp's, /cd's yes or no — goes along with the arrows; its footer tells them, or Enter alone. */
@@ -53,8 +53,8 @@ const inUse = '✔';
 const switchKeys = /space to toggle/i;
 /** A key told under a dialog, with what it does there. */
 const keyTold = /(?:\b(?:enter|esc|tab|space|(?:ctrl|shift)\+\w+)|[↑←]\/[↓→]) to\b/i;
-/** All that is told while the cursor is on a row of a permission with words to change, or on one beside it: elsewhere there is a key for a note. */
-const escAlone = /^esc to cancel$/i;
+/** The keys told under a permission while the cursor is on no words to change: Tab opens a note there, or no answer has any. */
+const offWords = /\btab to\b|\benter to (?:confirm|select)\b/i;
 /** A screen with nothing to choose — a tool opened in /mcp — has this alone under it. */
 const backOnly = /^\s*Esc to go back\s*$/i;
 /** How far from the terminal's edge a line may end and still have been broken there: a word that did not fit. */
@@ -87,33 +87,31 @@ function numberedDialog(screen) {
   const { end, keys } = endOf(lines);
   const top = end < 0 ? -1 : topOf(lines, end);
   if (top < 0) return undefined;
-  const body = lines.slice(top + 1, end);
-  const { said, answers, outOfView, under, isBesidePreviews } = rowsIn(body);
-  if (answers.length === 0) return undefined;
+  const { over, said, list, under, isBesidePreviews } = rowsIn(lines.slice(top + 1, end));
+  if (list.length === 0) return undefined;
   const isOneOfSeveral = said.some((line) => questionTabs.test(line));
-  const above = rowsOver(answers);
-  const list = wholeList(answers, { above, below: Math.max(0, outOfView - above) });
-  const hasLine = hasLineForWords(said, answers);
+  const hasLine = hasLineForWords(said, list);
   const line = hasLine ? list.length - 1 : Number.POSITIVE_INFINITY;
   const rows = [...list, ...under];
-  const takesDigits = !isBesidePreviews && said[0] !== 'Switch model?' && (hasLine || !escAlone.test(keys));
-  const { options, ways } = answers.some((answer) => answer.checked !== undefined)
+  const takesDigits = !isBesidePreviews && said[0] !== 'Switch model?' && (hasLine || offWords.test(keys));
+  const { options, ways } = list.some((answer) => answer.checked !== undefined)
     ? tickedAnswers(rows, { line, isOneOfSeveral })
     : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits });
-  const firstAnswer = top + 1 + body.findIndex((line) => optionLine.test(line));
+  // of what to do with a plan a very low terminal shows the row under the cursor alone, with no word of the others
+  const goesOn = !hasLine && options.length === 1;
   return {
     lines: said,
-    question: isOneOfSeveral ? said.at(-1) : lines.slice(beginningOf(lines, top), firstAnswer).join('\n'),
+    question: isOneOfSeveral ? said.at(-1) : [...lines.slice(beginningOf(lines, top), top + 1), ...over].join('\n'),
     options,
     rows,
-    ways: [...toRowsOutOfView(rows, list.length), ...ways, wayOut(keys)],
+    ways: [...toRowsOutOfView(rows, list.length), ...(goesOn ? [toNextRow(rows)] : []), ...ways, wayOut(keys)],
   };
 }
 
 /**
- * What stands between a dialog's edge and its end: what it says; its answers, and how many are out of view; the rows under them — the
- * one that goes on from a question of several, which has no number, and what a rule sets apart; and whether they are drawn beside
- * previews.
+ * What stands between a dialog's edge and its end: the lines over its answers, and what they say; the list of its answers, those out of view
+ * among them; the rows under them — the one that goes on from a question of several, which has no number, and what a rule sets apart; and
+ * whether they are drawn beside previews.
  * @param {readonly string[]} body
  */
 function rowsIn(body) {
@@ -125,14 +123,16 @@ function rowsIn(body) {
   let end;
   /** Once there is a rule under the answers, what comes unnumbered after it ("Chat about this" beside previews) is no answer. */
   let isRuled = false;
-  const boxColumn = body.find(hasBox)?.indexOf('[') ?? -1;
-  // answers drawn beside previews: the column the previews' frame starts in, which no description reaches
-  const frames = body.flatMap((line) => (optionLine.test(line) && previewFrame.test(line) ? [line.search(previewFrame)] : []));
-  const previewColumn = Math.min(Number.POSITIVE_INFINITY, ...frames);
   const outOfView = body.map((line) => Number(optionsOutOfView.exec(line)?.[1] ?? 0)).find((count) => count > 0) ?? 0;
-  for (const line of body.filter((line) => !optionsOutOfView.test(line))) {
+  const { inView, below } = rowsInView(body.filter((line) => !optionsOutOfView.test(line)));
+  const isAnswer = answersAmong(inView);
+  const boxColumn = inView.find((line) => isAnswer(line) && hasBox(line))?.indexOf('[') ?? -1;
+  // answers drawn beside previews: the column the previews' frame starts in, which no description reaches
+  const frames = inView.flatMap((line) => (isAnswer(line) && previewFrame.test(line) ? [line.search(previewFrame)] : []));
+  const previewColumn = Math.min(Number.POSITIVE_INFINITY, ...frames);
+  for (const line of inView) {
     const text = line.trim();
-    const option = optionLine.exec(line);
+    const option = isAnswer(line) ? optionLine.exec(line) : null;
     const onward = rowGoingOn(line, boxColumn);
     const last = rows.at(-1);
     if (rule.test(line)) isRuled = last !== undefined;
@@ -145,18 +145,50 @@ function rowsIn(body) {
     // a line far in is the previews' column — their frame, the note on notes — not a description
     else if (!isRuled && indentOf(line) < previewColumn) rows[rows.length - 1] = { ...last, detail: last.detail === undefined ? text : `${last.detail} ${text}` };
   }
-  return { said, answers: rows.slice(0, end), outOfView, under: end === undefined ? [] : rows.slice(end), isBesidePreviews: frames.length > 0 };
+  const answers = rows.slice(0, end);
+  const above = rowsOver(answers);
+  return {
+    over: inView.slice(0, inView.findIndex(isAnswer)),
+    said,
+    // one line tells of all that are out of view, or one of those over the others and one of those under them
+    list: answers.length === 0 ? [] : wholeList(answers, { above, below: below + Math.max(0, outOfView - above) }),
+    under: rows.slice(answers.length),
+    isBesidePreviews: frames.length > 0,
+  };
+}
+
+/**
+ * Which numbered lines are answers: those with their number in the column of the one under the cursor or, the cursor being on a row without
+ * a number, of one with a box. What is asked may begin with a number, too, but is set in less, and what is told of an answer further.
+ * With no cursor in view none is one: nobody knows what a key would come to.
+ * @param {readonly string[]} body
+ * @returns {(line: string) => boolean}
+ */
+function answersAmong(body) {
+  const numbered = body.filter((line) => optionLine.test(line));
+  const known = numbered.findLast((line) => optionLine.exec(line)?.[1] !== undefined) ?? numbered.findLast(hasBox);
+  const columnOf = (/** @type {string} */ line) => line.search(/\d/);
+  return (line) => known !== undefined && optionLine.test(line) && columnOf(line) === columnOf(known);
 }
 
 /**
  * Whether the last answer is the line for one's own words, as it is in a question, and in what to do with a plan. With the cursor
  * there, or under it, digits are typed into the words or do nothing, and so are ← and →: the arrows ↑ and ↓ go off it first.
  * @param {readonly string[]} said
- * @param {readonly ScreenOption[]} answers
+ * @param {readonly ScreenOption[]} list
  */
-function hasLineForWords(said, answers) {
-  const { label = '', detail = '' } = answers.at(-1) ?? {};
-  return questionHead.test(said[0] ?? '') || emptyLine.test(label) || feedbackKey.test(detail);
+function hasLineForWords(said, list) {
+  const { label = '', detail = '' } = list.at(-1) ?? {};
+  return questionHead.test(said[0] ?? '') || emptyLine.test(label) || isEmptyPlanLine({ label, detail }) || feedbackKey.test(detail);
+}
+
+/**
+ * Whether an answer is a plan's line for what to change, with nothing typed there. In a narrow terminal it goes on in the line under it or,
+ * under the cursor, is cut.
+ * @param {Pick<ScreenOption, 'label' | 'detail'>} answer
+ */
+function isEmptyPlanLine({ label, detail = '' }) {
+  return `${label} ${detail}`.startsWith(onPlanLine) || (label.endsWith('…') && onPlanLine.startsWith(label.slice(0, -1)));
 }
 
 /**
@@ -171,7 +203,7 @@ function hasLineForWords(said, answers) {
 function pickedAnswers(rows, { line, isOneOfSeveral, takesDigits }) {
   const isOnLine = rows.findIndex((row) => row.current) >= line;
   /** @param {ScreenOption} row @param {number} at */
-  const takesWords = ({ label, current }, at) => at === line && (emptyLine.test(label) || (current && emptyPlanLine.test(label)));
+  const takesWords = (row, at) => at === line && (emptyLine.test(row.label) || (row.current && isEmptyPlanLine(row)));
   const given = takesDigits && !isOnLine ? byDigits(rows, takesWords) : byArrows(rows, { pick: (row, at) => (takesWords(row, at) ? ['words', 'enter'] : ['enter']) });
   const options = given.filter((row) => row.number !== undefined);
   if (!isOneOfSeveral) return { options, ways: [] };
@@ -374,8 +406,8 @@ function wayOut(footer) {
 }
 
 /**
- * Where the dialog ends: at the keys told under it, or — the review of the answers has none — with its last choice, ending the screen.
- * In a narrow terminal the keys take several lines, set in alike.
+ * Where the dialog ends: at the keys told under it, or — the review of the answers has none, and there is no room for them in a very low
+ * terminal — with its last choice, ending the screen. In a narrow terminal the keys take several lines, set in alike.
  * @param {readonly string[]} lines
  * @returns {{ end: number, keys: string }} — end: the line after the dialog; -1 when the screen ends in no dialog
  */
@@ -383,7 +415,8 @@ function endOf(lines) {
   const footer = lines.findLastIndex((_, at) => footerLine.test(withNext(lines, at)));
   if (footer < 0) {
     const last = lines.findLastIndex((line) => line.trim() !== '');
-    return { end: last >= 0 && optionLine.test(lines[last] ?? '') ? last + 1 : -1, keys: '' };
+    const isChoice = optionLine.test(lines[last] ?? '') || feedbackKey.test(lines[last] ?? '');
+    return { end: isChoice ? last + 1 : -1, keys: '' };
   }
   const isBroken = (line = '') => line.trim() !== '' && !optionLine.test(line) && indentOf(line) === indentOf(lines[footer] ?? '');
   let end = footer;
@@ -417,6 +450,23 @@ function beginningOf(lines, top) {
   return lines.findLastIndex((line, at) => at < top && ownEdge.test(line)) + 1;
 }
 
+/** The row under the cursor, up to the words on it. */
+const beforeWords = /^\s*❯\s+(?:\d+\.\s+)?(?:\[[ ✔]\]\s+)?/;
+/** What stands under one's own words on their line: how much is out of view, the row that goes on, a rule, or a plan's key for them. */
+const underWords = /^\s*(?:↑ \d+ more lines?\b|(?:Next|Submit)\s*$|[─▔]{4,}\s*$|shift\+tab to approve\b)/i;
+
+/**
+ * One's own words where they are typed, as many of them as are in view though their question may not be: from the row under the cursor
+ * or, that one out of view as well, from the screen's first line, down to what stands under them, or to its last.
+ * @param {string} screen
+ */
+function ownWordsIn(screen) {
+  const lines = screen.split('\n');
+  const [first = '', ...rest] = lines.slice(Math.max(0, lines.findLastIndex((line) => cursorRow.test(line))));
+  const under = rest.findIndex((line) => underWords.test(line));
+  return [first.replace(beforeWords, ''), ...rest.slice(0, under === -1 ? undefined : under)].join('\n');
+}
+
 /** Claude Code's prompt box, or what it asks in the box's place. @type {import('./agent-terminal.js').PromptBox} */
 export const claudeBox = {
   textIn: shownInBox,
@@ -424,6 +474,7 @@ export const claudeBox = {
   dialogOf: choiceDialog,
   // the transcript asks nothing, but takes the keys all the same
   asks: (screen) => choiceDialog(screen) !== undefined || (shownInBox(screen) === undefined && (endsInDialogKeys(screen) || showsTranscript(screen))),
+  ownWordsIn,
 };
 
 /** @param {string} line */

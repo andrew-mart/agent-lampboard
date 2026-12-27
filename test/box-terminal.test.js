@@ -41,6 +41,26 @@ for (const [command, request, answer, tone, words] of outcomes) {
   });
 }
 
+test('What comes of a command is said in the name of the agent whose session it is', async (t) => {
+  const page = openPage(t, { agent: 'agy' });
+  await page.open(busy);
+  const said = () => page.shown().notice?.text ?? '';
+
+  page.box.stop();
+  await page.viewer.next('POST /api/interrupt').answer({ ...taken, prompt: 'Run the tests' });
+  const stopped = said();
+  page.box.type('/btw Which clock?');
+  page.box.send();
+  await page.viewer.next('POST /api/btw').answer({ ok: false, error: 'screen-unreadable' });
+  const askedAside = said();
+  page.box.reopen();
+  await page.viewer.next('POST /api/herdr/reopenSession').answer({ ok: true, target: '#/s1' });
+
+  assert.match(stopped, /before agy started on it/);
+  assert.match(askedAside, /^Antigravity CLI shows a menu/);
+  assert.match(said(), /Antigravity CLI is resuming/);
+});
+
 test('One thing at a time is done in the terminal: none while a prompt goes, or a side question is answered, or another is done', async (t) => {
   const page = openPage(t);
   await page.open(busy);

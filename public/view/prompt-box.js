@@ -355,7 +355,7 @@ function createPromptBox(session, page) {
       if ('side' in reply) page.onSideOpened(reply.side);
       return;
     }
-    const why = reply === undefined ? noAnswer : btwMessage(reply.error);
+    const why = reply === undefined ? noAnswer : btwMessage(reply.error, agent);
     if (held.text.trim() !== '' || held.images.length > 0) return side.leaveRefused(question, why);
     set({ text: `/btw ${question}` });
     say(`${why} The question is back in the box.`, 'error');

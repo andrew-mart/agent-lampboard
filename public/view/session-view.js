@@ -32,7 +32,7 @@ import { createToolRow } from './tool-view.js';
  *   taken back out of its terminal into the page's box
  * @typedef {(wanted: import('./feed-hub.js').Wanted) => import('./feed-hub.js').FeedSource} OpenFeed — a session's feed from
  *   the viewer, over the page's stream (feed-hub.js)
- * @typedef {{ anchor: (anchor: Anchor, content: HTMLElement, text: string) => HTMLElement, onPrompt: (prompt: Anchor) => void, loadEntry: import('./tool-view.js').LoadEntry, queue: FeedQueue | undefined, openFeed: OpenFeed, skills: Promise<ReadonlySet<string>> }} FeedHooks — queue:
+ * @typedef {{ anchor: (anchor: Anchor, content: HTMLElement, text: string) => HTMLElement, onPrompt: (prompt: Anchor) => void, loadEntry: import('./tool-view.js').LoadEntry, queue: FeedQueue | undefined, openFeed: OpenFeed, skills: Promise<ReadonlySet<string>>, program: string }} FeedHooks — program: that writes the session down, by name; queue:
  *   what can be done with what waits in Claude Code's queue; none where nothing can be done; openFeed: for a subagent's
  *   transcript; skills: the session's skills called by $ — Codex's — with it, as they come
  * @typedef {{ element: HTMLElement, dispose: () => void, scrollToAnchor: (id: string) => boolean, promptElements: () => readonly HTMLElement[], place: () => ReadingPlace, hasEarlier: () => boolean, loadEarlier: () => Promise<void>, keepPlace: (change: () => void) => void, expectPrompt: (text: string, sentAt: number) => void, forgetSentCommands: () => void, agentAtPrompt: (at: boolean) => void, forgetSent: () => void, setLead: (lead: HTMLElement | undefined) => void, restore: (place: ReadingPlace) => void }} MountedSession
@@ -86,15 +86,16 @@ const unheardOfKept = 20;
 const clocksApartMs = 60_000;
 
 /**
- * @param {{ scroller: HTMLElement, sessionId: string, agentId: string | undefined, bookmarks: import('./bookmark-store.js').BookmarkStore | undefined, checks: import('./check-store.js').CheckStore | undefined, onRewind: ((prompt: Anchor) => void) | undefined, listener: SessionListener, startAt: ReadingPlace | undefined, keeping: Keeping | undefined, queue: FeedQueue | undefined, openFeed: OpenFeed, skills?: Promise<ReadonlySet<string>> }} options
- * — bookmarks: undefined for a nested subagent feed, which has no bookmarks; checks: the green checks on messages, likewise;
+ * @param {{ scroller: HTMLElement, sessionId: string, agentId: string | undefined, program: string, bookmarks: import('./bookmark-store.js').BookmarkStore | undefined, checks: import('./check-store.js').CheckStore | undefined, onRewind: ((prompt: Anchor) => void) | undefined, listener: SessionListener, startAt: ReadingPlace | undefined, keeping: Keeping | undefined, queue: FeedQueue | undefined, openFeed: OpenFeed, skills?: Promise<ReadonlySet<string>> }} options
+ * — program: that writes the session down, by name;
+ *   bookmarks: undefined for a nested subagent feed, which has no bookmarks; checks: the green checks on messages, likewise;
  *   onRewind: likewise, a subagent cannot be rewound;
  * startAt — where the reader left the session last time; undefined — at the bottom; keeping — the copy kept to read
  * offline and to go on from, undefined for a nested subagent feed; openFeed: the session's feed from the viewer;
  * skills — the session's skills called by $ (Codex's), with it, as the viewer tells them; none: a session with none
  * @returns {MountedSession}
  */
-export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, onRewind, listener, startAt, keeping, queue, openFeed, skills = Promise.resolve(new Set()) }) {
+export function mountSession({ scroller, sessionId, agentId, program, bookmarks, checks, onRewind, listener, startAt, keeping, queue, openFeed, skills = Promise.resolve(new Set()) }) {
   // The history arrives in batches of a thousand entries: laid out after each, a long session would be laid out again
   // and again as it grows. It stays hidden until the whole history is in, then is shown once, at the bottom.
   const thread = h('div', { className: 'thread', attrs: { hidden: '' } });
@@ -139,6 +140,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     queue,
     openFeed,
     skills,
+    program,
     anchor: anchors.decorate,
     onPrompt(prompt) {
       const promptElement = anchors.find(prompt.id);
@@ -429,7 +431,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       }
       return;
     }
-    keptFeed = createFeed({ thread: keptThread, waitingBox: h('div') }, sessionId, { loadEntry, queue: undefined, anchor: (_, content) => content, onPrompt: () => {}, openFeed, skills });
+    keptFeed = createFeed({ thread: keptThread, waitingBox: h('div') }, sessionId, { loadEntry, queue: undefined, anchor: (_, content) => content, onPrompt: () => {}, openFeed, skills, program });
     const update = keptFeed.apply(saved.entries);
     if (Object.keys(update).length > 0) listener.onMeta(metaWithStatus({ ...update, ...meta }, sessionStatus));
     keptThread.after(updating);
@@ -803,7 +805,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
     const key = JSON.stringify([waiting, unwritten]);
     if (key === shownWaiting) return;
     shownWaiting = key;
-    waitingBox.replaceChildren(...waiting.map((prompt) => waitingBubble(prompt, hooks.queue)), ...unwritten.map(sentBubble));
+    waitingBox.replaceChildren(...waiting.map((prompt) => waitingBubble(prompt, hooks.queue)), ...unwritten.map((text) => sentBubble(text, hooks.program)));
     waitingBox.hidden = waiting.length + unwritten.length === 0;
   };
   /** The prompts written down, by their ids — kept as the feed is laid out anew: a prompt coming again is no new one. */
@@ -928,7 +930,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       case 'tool-call': {
         const { signal } = rowsLife;
         const row = createToolRow(event, {
-          openSubagent: (toolUseId, holder) => void openSubagentTranscript({ sessionId, toolUseId, holder, openFeed: hooks.openFeed, signal }),
+          openSubagent: (toolUseId, holder) => void openSubagentTranscript({ sessionId, program: hooks.program, toolUseId, holder, openFeed: hooks.openFeed, signal }),
           loadEntry: hooks.loadEntry,
         });
         const group = currentActivity();
@@ -965,7 +967,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
         top(card('Summary of the earlier conversation (after compaction)', event.text, 'summary'));
         break;
       case 'meta':
-        top(card('Claude Code service message', event.text, 'meta'));
+        top(card(`${hooks.program} service message`, event.text, 'meta'));
         break;
       case 'notice':
         top(notice(event.text, event.tone));
@@ -1303,9 +1305,9 @@ function card(title, body, variant) {
 /**
  * A subagent's transcript where its reader asked for it — in the row of its call, in its task's: found by the call's id
  * and followed as a session is, until the signal tells that the place it was opened in is gone.
- * @param {{ sessionId: string, toolUseId: string, holder: HTMLElement, openFeed: OpenFeed, signal: AbortSignal }} opening
+ * @param {{ sessionId: string, program: string, toolUseId: string, holder: HTMLElement, openFeed: OpenFeed, signal: AbortSignal }} opening
  */
-export async function openSubagentTranscript({ sessionId, toolUseId, holder, openFeed, signal }) {
+export async function openSubagentTranscript({ sessionId, program, toolUseId, holder, openFeed, signal }) {
   const agents = await fetchSubagents(sessionId);
   if (signal.aborted) return;
   const agentId = text(agents?.find((agent) => agent.toolUseId === toolUseId)?.agentId);
@@ -1319,6 +1321,7 @@ export async function openSubagentTranscript({ sessionId, toolUseId, holder, ope
     scroller,
     sessionId,
     agentId,
+    program,
     startAt: undefined,
     keeping: undefined,
     bookmarks: undefined,

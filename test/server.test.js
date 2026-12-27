@@ -134,7 +134,7 @@ function fakeComposer(takenBack, refused) {
         calls.push(['resumeBtw', id, question]);
         return { ok: true, answer: 'In src/config.ts.' };
       },
-      /** @param {string} id @param {import('../server/composer.js').RewindRequest} request @returns {Promise<import('../server/composer.js').RewindReply>} */
+      /** @param {string} id @param {import('../server/composer.js').RewindRequest} request @returns {Promise<import('../server/rewind.js').RewindOutcome>} */
       rewind: async (id, request) => {
         calls.push(['rewind', id, JSON.stringify(request)]);
         return { ok: true, restoredPrompt: true };
@@ -631,6 +631,37 @@ test('dialog_Should_PassAnswerFromViewerPage_And_RefuseKeys', async (t) => {
     { answered: [200, { ok: true }], refused: [400, 400, 400, 400, 400], calls: [['answer', sessionId, JSON.stringify(own)], ['answer', sessionId, JSON.stringify(onward)]] },
   );
 });
+
+// Of a long command the terminal may show a part alone, and the next one be alike in that. The agent writes nothing down while it waits
+// for an answer: what it wrote last tells the two apart. One shown whole tells itself: an agent may ask it while it works on
+for (const { shown, isPart, late } of [
+  { shown: 'in part', isPart: true, late: { ok: false, error: 'no-dialog' } },
+  { shown: 'whole', isPart: undefined, late: { ok: true } },
+]) {
+  test(`An answer to a question shown ${shown} is ${late.ok ? 'taken' : 'refused'} once the transcript went on`, async (t) => {
+    /** @type {string[]} */
+    const given = [];
+    const asked = { id: 'of-what-is-asked', lines: ['$ python3 -'], options: [{ label: 'Yes', current: true, takesWords: false }], effort: undefined, ways: [], sessionOnly: false, isPart };
+    const { file, base, port } = await withServer(t, {
+      terminal: {
+        liveState: async () => ({ state: 'live', status: 'busy', pane: 'w1:p1', dialog: asked, queued: [] }),
+        answer: async (_session, { dialog }) => {
+          given.push(dialog);
+          return { ok: true };
+        },
+      },
+    });
+    const idNow = async () => (await (await fetch(`${base}/api/live?session=${sessionId}`)).json()).dialog.id;
+    const answer = async (/** @type {string} */ dialog) => JSON.parse((await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, dialog, pressed: { option: 0 }, words: '' }))).body);
+
+    const [first, again] = [await idNow(), await idNow()];
+    await appendFile(file, promptLine('u2', 'The first command ran'));
+    await utimes(file, new Date(), new Date(Date.now() + 1000));
+    const outcomes = [await answer(first), await answer(await idNow())];
+
+    assert.deepEqual({ isSame: first === again, outcomes, given }, { isSame: true, outcomes: [late, { ok: true }], given: outcomes.filter(({ ok }) => ok).map(() => 'of-what-is-asked') });
+  });
+}
 
 // The page learns where sessions ran in herdr, closed ones included, to find them and open them again
 test('history_Should_TellWhereSessionsRanInHerdr', async (t) => {

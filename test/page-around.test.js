@@ -82,17 +82,18 @@ test('The outline marks the prompt being read', async (t) => {
   assert.deepEqual(page.texts('.outline-item.current .outline-label'), ['Question 3']);
 });
 
-test('The work of a subagent opens under the feed, in its own words', async (t) => {
-  const page = await openPage(t, { sessions: [checkout], subagents: { looking: [answer('The clock is a real one.')] } });
+test('The work of a subagent opens under the feed, in its own words, and what its program says in the name of that', async (t) => {
+  const inAgy = session({ title: 'Asked in agy', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'agy' });
+  const page = await openPage(t, { sessions: [inAgy], subagents: { looking: [{ ...prompt('A task has ended'), isMeta: true }, answer('The clock is a real one.')] } });
   const task = { id: 'toolu_1', kind: 'agent', title: 'Look for the clock', startedAt: '2026-11-10T11:59:00.000Z', state: 'running' };
   page.viewer.answers('GET /api/tasks', [task]);
   page.viewer.answers('GET /api/subagents', [{ toolUseId: 'toolu_1', agentId: 'looking' }]);
-  await page.open(checkout);
+  await page.open(inAgy);
 
   await page.press('Look for the clock', { in: '.tasks-bar' });
   await page.press('Look for the clock', { in: '.tasks-list' });
 
-  assert.deepEqual(page.texts('.subagent .md.answer'), ['The clock is a real one.']);
+  assert.deepEqual(page.texts('.subagent .card.meta summary, .subagent .md.answer'), ['Antigravity CLI service message', 'The clock is a real one.']);
 });
 
 test('What a command at work puts out shows in its row, read on from where it was read to', async (t) => {

@@ -54,7 +54,7 @@ const maxScrolls = 200;
  * unwrap wrapped prose lines, and dismiss the overlay with Enter so the terminal is left clean.
  * @param {import('./agent-terminal.js').AgentTerminal & import('./agent-terminal.js').StyledTerminal} terminal
  * @param {string} asked — on one line
- * @returns {Promise<import('./btw.js').BtwOutcome>}
+ * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
 export async function driveAgyBtw(terminal, asked) {
   const screen = await withAgyBtwClosed(terminal);
@@ -71,7 +71,7 @@ export async function driveAgyBtw(terminal, asked) {
  * typed, and nothing is pressed if no overlay for that question is open.
  * @param {import('./agent-terminal.js').StyledTerminal} terminal
  * @param {string} asked — on one line
- * @returns {Promise<import('./btw.js').BtwOutcome>}
+ * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
 export async function readAgyBtw(terminal, asked) {
   const screen = await terminal.read();
@@ -97,7 +97,7 @@ export async function withAgyBtwClosed(terminal) {
  * the viewport, dismiss with Enter, and return the unwrapped (and Markdown-recovered) text.
  * @param {import('./agent-terminal.js').StyledTerminal} terminal
  * @param {string} asked
- * @returns {Promise<import('./btw.js').BtwOutcome>}
+ * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
 async function answerOf(terminal, asked) {
   const first = await answerShown(terminal, asked);

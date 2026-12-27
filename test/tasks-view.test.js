@@ -185,6 +185,19 @@ test('What a task shows is followed until its row goes, or the view of the tasks
   assert.deepEqual({ opened, rewound, readOn, disposed: letGo() }, { opened: [], rewound: { rows: 1, letGo: ['toolu_routes'] }, readOn: 0, disposed: ['toolu_routes', 'toolu_tests'] });
 });
 
+// agy runs commands in the background as well, and an output of its own may be gone, too
+test('Of a command whose output is gone it is told that it is, and no agent named for it', async () => {
+  const [unread, unkept] = [{ ...dev, id: 'toolu_unread', title: 'Build' }, { ...dev, id: 'toolu_unkept', title: 'Lint', hasOutput: false }];
+  const view = createTasksView({ ...noOutput, askForTasks: async () => [unread, unkept], openSubagent: () => undefined });
+  await settle();
+  for (const { title } of [unread, unkept]) openRow(view.element, title);
+  await settle();
+  view.dispose();
+
+  const told = 'The output is no longer kept: it is cleared after a while.';
+  assert.deepEqual([...view.element.querySelectorAll('.task-note')].map((note) => note.textContent), [told, told]);
+});
+
 // A row out of its place is taken out of the list and put back, and a browser shows what was scrolled in it from its
 // beginning then; jsdom does not, so the transcripts here do it themselves
 test("What is read in a task's row stays at its place as tasks start and end around it", async () => {

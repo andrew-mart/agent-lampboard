@@ -9,7 +9,7 @@ import { inputBox } from './claude-screen.js';
 import { clearBox } from './rewind.js';
 
 /**
- * @typedef {{ ok: true, prompt: string | undefined } | { ok: false, error: 'asking' | 'send-failed' | 'box-not-cleared' }} StopOutcome
+ * @typedef {{ ok: true, prompt: string | undefined } | import('../public/model/refusals.js').Refused<'interrupt'>} StopOutcome
  *   asking: something else would take the Esc, or took it
  */
 

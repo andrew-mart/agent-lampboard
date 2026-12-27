@@ -7,7 +7,7 @@
 // skills offered over the box (command-menu.js).
 import { boxOffers } from '../model/box-offers.js';
 import { completeCommand, parseCommands } from '../model/command-suggest.js';
-import { askerNames, isAtPrompt, messagePlaceholder, withCommand, withPasted, withPoint } from '../model/composer.js';
+import { askerNames, isAtPrompt, withCommand, withPasted, withPoint } from '../model/composer.js';
 import { askViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createCommandMenu } from './command-menu.js';
@@ -48,7 +48,7 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
   const isTouch = matchMedia('(pointer: coarse)').matches;
   const offers = boxOffers[agent];
 
-  const field = createPromptField({ placeholder: messagePlaceholder(agent), isTouch, onType: box.type });
+  const field = createPromptField({ agent, isTouch, onType: box.type });
   const { input } = field;
   const caret = () => input.selectionStart;
   /** Words pressed elsewhere on the page — a command an answer names, a phrase sent often — put where the cursor is. @param {string} words */

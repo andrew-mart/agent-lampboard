@@ -35,8 +35,9 @@ const marks = { claude: '❯', codex: '›', agy: '>' };
 const moved = (sent, ahead, back) => sent.filter((key) => key === ahead).length - sent.filter((key) => key === back).length;
 
 /**
- * The screen of a question that the arrows go along: its rows are the numbered ones, those that go on from it, and those a button is
- * named after. The digit of the line for one's own words takes the cursor there, and agy's Enter opens a line for them.
+ * The screen of a question that the arrows go along: its rows are the numbered ones, from the first that a button is named after, those
+ * that go on from it, and those a button is named after. The digit of the line for one's own words takes the cursor there, and agy's
+ * Enter opens a line for them.
  * @param {Question} question
  * @returns {Drawn}
  */
@@ -44,10 +45,10 @@ const goneAlong = ({ agent, screen, keys: buttons }) => (sent) => {
   if (typeof screen === 'function') return screen(sent);
   const mark = marks[agent];
   const names = Object.keys(buttons).map((name) => name.replace(/^[☐☑] /, ''));
-  const rows = screen.flatMap((line, at) => {
-    const text = line.trimStart().replace(mark, ' ').trim();
-    return /^\d+\. |^(?:Next|Submit)$/.test(text) || names.some((name) => text.startsWith(name)) ? [at] : [];
-  });
+  const texts = screen.map((line) => line.trimStart().replace(mark, ' ').trim());
+  const isNamed = (/** @type {string} */ text) => names.some((name) => text.replace(/^\d+\. (?:\[.\] )?/, '').startsWith(name));
+  const first = texts.findIndex(isNamed);
+  const rows = texts.flatMap((text, at) => (at >= first && (/^\d+\. |^(?:Next|Submit)$/.test(text) || isNamed(text)) ? [at] : []));
   const start = rows.findIndex((at) => screen[at]?.trimStart().startsWith(mark));
   const number = sent.findLast((key) => /^\d$/.test(key));
   const cursor = number === undefined ? start + moved(sent, 'down', 'up') : rows.findIndex((at) => screen[at]?.trimStart().startsWith(`${number}.`));
@@ -123,12 +124,13 @@ const edge = '▔'.repeat(60);
 const colourOnLine = (header, line, under) => [rule, `  ${header}`, '', '  Which colour do you prefer?', '    1. Red', '       Warm', '    2. Green', `  ❯ 3. ${line}`, ...under];
 
 /**
- * Claude Code's question whether to run a command, as 2.1.358 draws it with the cursor on a row that has words to change.
- * @param {{ rows: readonly string[], cursor: number }} answers
+ * Claude Code's question whether to run a command, as 2.1.358 draws it.
+ * @param {{ rows: readonly string[], cursor: number, from?: string, keys?: string }} asked — from: the agent that is to run it; keys: told
+ *   under it, as they are while the cursor is on a row that has words to change
  */
-const permission = ({ rows, cursor }) => [
+const permission = ({ rows, cursor, from = '', keys = 'esc to cancel' }) => [
   rule,
-  ' Bash command',
+  ` Bash command${from}`,
   ' Run the tests',
   '',
   '╌'.repeat(60),
@@ -138,14 +140,37 @@ const permission = ({ rows, cursor }) => [
   ' Do you want to proceed?',
   ...rows.map((row, at) => ` ${at === cursor ? '❯' : ' '} ${row}`),
   '',
-  ' esc to cancel',
+  ` ${keys}`,
 ];
 
 /**
- * Claude Code's plan, and what to do with it, as 2.1.358 draws them.
- * @param {{ cursor: string, keys?: string }} at — cursor: the row it is on; keys: told under it
+ * The same in a narrow terminal, where the words not to ask about again stand beside their row while the cursor is on it. Only on a plain
+ * yes or no is Tab told, and cut.
+ * @param {number} start — the row the cursor is on at first
+ * @returns {Drawn}
  */
-const plan = ({ cursor, keys = 'ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel' }) => [
+const narrowPermission = (start) => (sent) => {
+  const cursor = start + moved(sent, 'down', 'up');
+  const command = cursor === 1 ? ['2. Yes, and don’t   npm te…', '   ask again for:'] : ['2. Yes, and don’t ask', '   again for: npm test *'];
+  const rows = [['1. Yes'], command, ['3. Yes, and switch to auto', '   mode'], ['4. No']];
+  return [
+    '─'.repeat(30),
+    ' Bash command',
+    ' npm test',
+    '',
+    ' Do you want to proceed?',
+    ...rows.flatMap((row, at) => row.map((line, part) => ` ${at === cursor && part === 0 ? '❯' : ' '} ${line}`)),
+    '',
+    cursor === 0 || cursor === 3 ? ' tab to amen… · esc to cancel' : ' esc to cancel',
+  ];
+};
+
+/**
+ * Claude Code's plan, and what to do with it, as 2.1.358 draws them.
+ * @param {{ cursor: string, last?: readonly string[], keys?: string }} at — cursor: the row it is on; last: the line for what to change,
+ *   while the cursor is on another; keys: told under it
+ */
+const plan = ({ cursor, last = ['3. Tell Claude what to change', '   shift+tab to approve with this feedback'], keys = 'ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel' }) => [
   edge,
   '   Ready to code?',
   "   Here is Claude's plan:",
@@ -161,8 +186,7 @@ const plan = ({ cursor, keys = 'ctrl+g to edit in VS Code · ~/.claude/plans/wat
   '   Would you like to proceed?',
   '',
   ...['1. Yes, and use auto mode', '2. Yes, manually approve edits'].map((row) => `   ${row === cursor ? '❯' : ' '} ${row}`),
-  `   ${cursor.startsWith('3.') ? `❯ ${cursor}` : '  3. Tell Claude what to change'}`,
-  '        shift+tab to approve with this feedback',
+  ...(cursor.startsWith('3.') ? [`   ❯ ${cursor}`, '        shift+tab to approve with this feedback'] : last.map((line) => `     ${line}`)),
   '',
   `   ${keys}`,
 ];
@@ -237,6 +261,23 @@ const lowList = (rows, { room, cursor }, sent) => {
     ...(below > 0 ? [`    ↓ ${below} more`] : []),
   ];
 };
+
+/**
+ * The same where each answer takes several lines: how many are out of view over the others, and under them, stands in a line of its own for
+ * either.
+ * @param {{ header: string, answers: readonly string[], onward?: string, room: number, cursor: number }} question
+ * @returns {Drawn}
+ */
+const lowQuestionOfLongAnswers = ({ header, answers, onward, room, cursor }) => (sent) => [
+  rule,
+  `  ${header}`,
+  '',
+  '  Which of these should I do this week?',
+  ...lowList(answers.map((answer, at) => `${at + 1}. ${answer}`), { room, cursor }, sent).flatMap((row) => (/ more$/.test(row) ? [row] : [row, '           and take the old hose', '           off its hook by the door'])),
+  ...(onward === undefined ? [] : [`  ${inView({ count: answers.length, room, cursor }, sent).at === answers.length ? '❯' : ' '}    ${onward}`]),
+  '',
+  '  ↑/↓ to navigate · space to toggle · esc to cancel',
+];
 
 /** A question of one answer as 2.1.296 draws it, one more choice apart from them. @param {{ cursor: string }} at — the row it is on */
 const colourAndChat = ({ cursor }) => [
@@ -349,7 +390,71 @@ const manyMessages = (sent) => {
   ];
 };
 
+/**
+ * The same in a very low terminal, where the messages stand one right under another, without what rewinding them does to the code, and
+ * the keys take two lines of a narrow one.
+ * @param {number} start — the message the cursor is on at first
+ * @returns {Drawn}
+ */
+const messagesInLines = (start) => (sent) => [
+  edge,
+  '  Rewind',
+  '',
+  '  Restore the code and/or conversation to',
+  '  the point before…',
+  '',
+  ...lowList(['Water the tomatoes', 'Water the beans', 'Water the peas', '(current)'], { room: 2, cursor: start }, sent),
+  '',
+  '  enter to continue · esc to',
+  '  cancel',
+];
+
+/**
+ * What to do with a plan in a very low terminal: the row under the cursor alone, with no word of the others.
+ * @param {number} start — the row the cursor is on at first
+ * @returns {Drawn}
+ */
+const lowPlan = (start) => (sent) => {
+  const cursor = start + moved(sent, 'down', 'up');
+  const row = ['1. Yes, and use auto mode', '2. Yes, manually approve edits', sent.length > 0 && start === 2 ? '3. Purple' : '3. Tell Claude what to change'][cursor];
+  // under the last one there is no room for the keys
+  const under = cursor === 2 ? ['        shift+tab to approve with this feedback'] : ['', '   ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel'];
+  return ['● Here is my plan.', edge, '   Ready to code?                       ↓', `  ${'─'.repeat(56)}`, '   Would you like to proceed?', '', `   ❯ ${row}`, ...under];
+};
+
 const beds = ['Tomatoes', 'Beans', 'Peas', 'Carrots', 'Onions', 'Beets', 'Leeks', 'Chard', 'Kale', 'Basil'];
+
+/**
+ * Codex's question in a low terminal, with room for four of its answers: that there are more, the number of the chosen one tells.
+ * @param {number} start — the answer the cursor is on at first
+ * @returns {Drawn}
+ */
+const lowBeds = (start) => (sent) => {
+  const answers = [...beds, 'Other'];
+  const { first, at } = inView({ count: answers.length, room: 4, cursor: start }, sent);
+  return [
+    '',
+    '  Which bed?',
+    '',
+    ...answers.slice(first, first + 4).map((answer, place) => `  ${first + place === at ? '›' : ' '} ${first + place + 1}. ${answer}`),
+    '',
+    `  enter submit   ^] skip   option ${at + 1}/${answers.length}`,
+    '  shift+→ main prompt',
+  ];
+};
+
+/**
+ * Rows of a list of Codex's in a low terminal, between arrows that tell that there are more, but not how many. Those after the ninth have
+ * no number.
+ * @param {readonly string[]} names
+ * @param {{ room: number, cursor: number }} list
+ * @param {readonly string[]} sent
+ */
+const lowCodexList = (names, { room, cursor }, sent) => {
+  const { first, at, below } = inView({ count: names.length, room, cursor }, sent);
+  const rows = names.slice(first, first + room).map((name, place) => `${first + place === at ? '›' : ' '} ${first + place < 9 ? `${first + place + 1}. ` : '    '}${name}`);
+  return [first > 0 ? '↑' : '', ...rows, below > 0 ? '↓' : ''];
+};
 
 const agyRule = ['      Antigravity CLI 1.5.8', '', rule];
 /** agy's prompt box, and a panel under it. @param {readonly string[]} panel */
@@ -402,6 +507,61 @@ const questions = [
     ],
     keys: { Yes: '1', 'Yes, and don’t ask again': '2', No: '3', 'Cancel (Esc)': 'esc' },
   },
+  // what is asked may begin with a number as its answers do, but not where theirs stand
+  {
+    what: 'Claude Code: whether to run a command told of by the number of its step',
+    agent: 'claude',
+    screen: [
+      rule,
+      ' Bash command',
+      ' 1. Commit the move',
+      '',
+      '╌'.repeat(60),
+      " git commit -m 'Move the shop' -m '1. Copy the data'",
+      '╌'.repeat(60),
+      '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No',
+      '',
+      ' tab to amend · esc to cancel',
+    ],
+    keys: { Yes: '1', No: '2', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a question that begins with a number',
+    agent: 'claude',
+    screen: [
+      rule,
+      '  Ask · Beds',
+      '',
+      '  2. And which bed after that?',
+      '  ❯ 1. Sunny',
+      '       about Sunny',
+      '    2. Shady',
+      '       about Shady',
+      '    3. Type something else',
+      '',
+      '  ↑/↓ to navigate · enter to select · esc to cancel',
+    ],
+    keys: { Sunny: '1', Shady: '2', Answer: '3 "Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a question of several answers that begins with a number, the cursor on the row that goes on',
+    agent: 'claude',
+    screen: [
+      rule,
+      '  Ask  Colour ✔   Beds   Submit',
+      '',
+      '  2. Which beds need water?',
+      '    1. [✔] Sunny',
+      '    2. [ ] Type something else',
+      '  ❯    Next',
+      '',
+      '  ↑/↓ to navigate · enter to confirm · esc to cancel',
+    ],
+    keys: { '☑ Sunny': 'up up space', Add: 'up "Purple" up', '← Previous': 'up up left', 'Next →': 'enter', 'Cancel (Esc)': 'esc' },
+  },
   // on a row with words of its own to change, digits are typed into them: what is not to be asked about again, a note to the answer
   {
     what: 'Claude Code: whether to run a command, the cursor on what not to ask about again',
@@ -419,22 +579,14 @@ const questions = [
   {
     what: 'Claude Code: whether to run a command in a narrow terminal, the cursor under what not to ask about again',
     agent: 'claude',
-    screen: (sent) => {
-      const cursor = 2 + moved(sent, 'down', 'up');
-      const command = cursor === 1 ? ['2. Yes, and don’t   npm te…', '   ask again for:'] : ['2. Yes, and don’t ask', '   again for: npm test *'];
-      const rows = [['1. Yes'], command, ['3. Yes, and switch to auto', '   mode'], ['4. No']];
-      return [
-        '─'.repeat(30),
-        ' Bash command',
-        ' npm test',
-        '',
-        ' Do you want to proceed?',
-        ...rows.flatMap((row, at) => row.map((line, part) => ` ${at === cursor && part === 0 ? '❯' : ' '} ${line}`)),
-        '',
-        ' esc to cancel',
-      ];
-    },
+    screen: narrowPermission(2),
     keys: { Yes: 'up up enter', 'Yes, and don’t ask': 'no-dialog after up', 'Yes, and switch to auto': 'enter', No: 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: whether to run a command in a narrow terminal, the cursor on a plain answer',
+    agent: 'claude',
+    screen: narrowPermission(0),
+    keys: { Yes: '1', 'Yes, and don’t ask': '2', 'Yes, and switch to auto': '3', No: '4', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: whether to run a command, a note to the answer open',
@@ -446,6 +598,53 @@ const questions = [
       No: 'down down enter',
       'Cancel (Esc)': 'esc',
     },
+  },
+  // while agents work in the background the key that stops them is told as well, wherever the cursor is
+  {
+    what: 'Claude Code: whether an agent may run a command, the cursor on what not to ask about again',
+    agent: 'claude',
+    screen: permission({
+      rows: ['1. Yes', '2. Yes, and don’t ask again for: npm test *', '3. Yes, and switch to auto mode', '4. No'],
+      cursor: 1,
+      from: ' · from the general-purpose agent',
+      keys: 'ctrl+x ctrl+k twice to stop background agents · esc to cancel',
+    }),
+    keys: {
+      Yes: 'up enter',
+      'Yes, and don’t ask again for: npm test *': 'enter',
+      'Yes, and switch to auto mode': 'down enter',
+      No: 'down down enter',
+      'Cancel (Esc)': 'esc',
+    },
+  },
+  {
+    what: 'Claude Code: whether an agent may run a command, the cursor on a plain answer',
+    agent: 'claude',
+    screen: permission({
+      rows: ['1. Yes', '2. Yes, and don’t ask again for: npm test *', '3. No'],
+      cursor: 0,
+      from: ' · from the general-purpose agent',
+      keys: 'tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel',
+    }),
+    keys: { Yes: '1', 'Yes, and don’t ask again for: npm test *': '2', No: '3', 'Cancel (Esc)': 'esc' },
+  },
+  // where no answer has words to change, Enter alone is told
+  {
+    what: 'Claude Code: whether to fetch a page',
+    agent: 'claude',
+    screen: [
+      rule,
+      ' Fetch',
+      ' Claude wants to fetch content from example.com',
+      '',
+      ' Do you want to allow Claude to fetch this content?',
+      '   1. Yes',
+      "   2. Yes, and don't ask again for example.com",
+      ' ❯ 3. No, and tell Claude what to do differently',
+      '',
+      ' enter to confirm · esc to cancel',
+    ],
+    keys: { Yes: '1', "Yes, and don't ask again for example.com": '2', 'No, and tell Claude what to do differently': '3', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: one of several questions',
@@ -534,6 +733,31 @@ const questions = [
     agent: 'claude',
     screen: plan({ cursor: '3. Tell Claude what to change' }),
     keys: { 'Yes, and use auto mode': 'up up enter', 'Yes, manually approve edits': 'up enter', Answer: '"Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a plan to approve in a very low terminal, the cursor on its first row',
+    agent: 'claude',
+    screen: lowPlan(0),
+    keys: { 'Yes, and use auto mode': 'enter', '↓ more': 'down', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a plan to approve in a very low terminal, the cursor on the line for what to change',
+    agent: 'claude',
+    screen: lowPlan(2),
+    keys: { Answer: '"Purple" enter', '↑ 2 more': 'up', 'Cancel (Esc)': 'esc' },
+  },
+  // in a narrow terminal what stands there is cut
+  {
+    what: 'Claude Code: a plan to approve in a narrow terminal, the cursor on the line for what to change',
+    agent: 'claude',
+    screen: plan({ cursor: '3. Tell Claude what to cha…' }),
+    keys: { 'Yes, and use auto mode': 'up up enter', 'Yes, manually approve edits': 'up enter', Answer: '"Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a plan to approve in a narrow terminal, with no key for what is typed',
+    agent: 'claude',
+    screen: plan({ cursor: '1. Yes, and use auto mode', last: ['3. Tell Claude what to', '   change'] }),
+    keys: { 'Yes, and use auto mode': '1', 'Yes, manually approve edits': '2', 'Tell Claude what to': '3', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: a plan to approve, what to change typed',
@@ -721,6 +945,31 @@ const questions = [
     agent: 'claude',
     screen: lowQuestion({ header: 'Ask  Colour   When   Submit', answers: ['Red', 'Green', 'Blue', 'Type something else'], room: 1, cursor: 3 }),
     keys: { Answer: '"Purple" enter', '↑ 3 more': 'up', '← Previous': 'up up up left', 'Next →': 'up up up right', 'Cancel (Esc)': 'esc' },
+  },
+  // answers that take several lines each: the lines that tell how many are out of view are no part of the question, nor of an answer
+  {
+    what: 'Claude Code: several long answers in a low terminal, one in view, the cursor on it',
+    agent: 'claude',
+    screen: lowQuestionOfLongAnswers({ header: 'Ask · Week', answers: ['[ ] Mend the tap', '[ ] Lay the pipe', '[ ] Type something else'], onward: 'Submit', room: 1, cursor: 0 }),
+    keys: { '☐ Mend the tap': '1', '↓ 2 more': 'down', Submit: 'down down down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: several long answers in a low terminal, more of them over those in view and under them',
+    agent: 'claude',
+    screen: lowQuestionOfLongAnswers({
+      header: 'Ask  Week   When   Submit',
+      answers: ['[ ] Mend the tap', '[✔] Lay the pipe', '[ ] Water by hand', '[ ] Ask the neighbour', '[ ] Type something else'],
+      onward: 'Next',
+      room: 2,
+      cursor: 3,
+    }),
+    keys: { '☐ Water by hand': '3', '☐ Ask the neighbour': '4', '↑ 2 more': 'up up up', '↓ 1 more': 'down', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: one of several long answers in a low terminal, the cursor on the line for one’s own words',
+    agent: 'claude',
+    screen: lowQuestionOfLongAnswers({ header: 'Ask · Week', answers: ['Mend the tap', 'Lay the pipe', 'Water by hand', 'Type something else'], room: 2, cursor: 3 }),
+    keys: { 'Water by hand': 'up enter', Answer: '"Purple" enter', '↑ 2 more': 'up up up', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: the review of the answers',
@@ -1078,6 +1327,18 @@ const questions = [
     keys: { 'Water the beans': 'up enter', 'Water the peas': 'enter', '↑ 1 more': 'up up', '↓ 2 more': 'down down', 'Cancel (Esc)': 'esc' },
   },
   {
+    what: 'Claude Code: the messages of /rewind in a very low terminal, the cursor on the last',
+    agent: 'claude',
+    screen: messagesInLines(3),
+    keys: { 'Water the peas': 'up enter', '(current)': 'enter', '↑ 2 more': 'up up up', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: the messages of /rewind in a very low terminal, the cursor on the second',
+    agent: 'claude',
+    screen: messagesInLines(1),
+    keys: { 'Water the tomatoes': 'up enter', 'Water the beans': 'enter', '↓ 2 more': 'down down', 'Cancel (Esc)': 'esc' },
+  },
+  {
     what: 'Claude Code: a message of /rewind',
     agent: 'claude',
     screen: [
@@ -1152,6 +1413,38 @@ const questions = [
       'Cancel (Esc)': 'esc',
     },
   },
+  // in a low terminal an arrow stands where there are more answers, and is no part of what is asked, nor an answer
+  {
+    what: 'Codex: whether to run a command in a low terminal, the cursor on the first answer',
+    agent: 'codex',
+    screen: (sent) => [
+      '  Would you like to run the following command?',
+      '',
+      '  $ npm test',
+      ...lowCodexList(['Yes, proceed (y)', 'Yes, and don’t ask again (p)', 'No, and tell Codex what to do differently (esc)'], { room: 2, cursor: 0 }, sent),
+      '  Press enter to confirm or esc to cancel',
+    ],
+    keys: { 'Yes, proceed (y)': 'enter', 'Yes, and don’t ask again (p)': 'down enter', '↓ more': 'down down', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Codex: /model in a low terminal, the cursor on a model without a number',
+    agent: 'codex',
+    screen: (sent) => [
+      '  Select Model and Effort',
+      '',
+      ...lowCodexList(['GPT-6.3-Astra (current)', ...beds.slice(0, 7), 'GPT-5.6-Sol   Legacy model', 'GPT-5.6-Terra   Legacy balanced model', 'GPT-5.6-Luna   Legacy fast model', 'GPT-5.5'], { room: 4, cursor: 10 }, sent),
+      '  enter select · esc back',
+    ],
+    keys: {
+      Leeks: 'up up up enter',
+      'GPT-5.6-Sol': 'up up enter',
+      'GPT-5.6-Terra': 'up enter',
+      'GPT-5.6-Luna': 'enter',
+      '↑ 7 more': 'up up up up up up up',
+      '↓ more': 'down',
+      'Cancel (Esc)': 'esc',
+    },
+  },
   // its plan mode draws a question set in, what each answer means beside it; a note can be added to one, whichever it is
   {
     what: 'Codex: one of several questions of its plan mode',
@@ -1200,6 +1493,65 @@ const questions = [
     },
     keys: { Tomatoes: 'up enter', Beans: 'enter', 'None of the above': 'down enter', 'Cancel (Esc)': 'esc' },
   },
+  // in a narrow terminal each key told under it takes a line, and in a low one the last of them have none
+  {
+    what: 'Codex: a question of its plan mode in a narrow terminal',
+    agent: 'codex',
+    screen: [
+      '› Water the beds',
+      '',
+      '  Question 1/2 (2 unanswered)',
+      '  Which bed?',
+      '',
+      '  › 1. Tomatoes           The sunny one.',
+      '    2. None of the above  Optionally,',
+      '                          add details in',
+      '                          notes (tab)',
+      '',
+      '  tab to add notes',
+      '  enter to submit answer',
+      '  ←/→ to navigate questions',
+      '  esc to interrupt',
+    ],
+    keys: { Tomatoes: 'enter', 'None of the above': 'down enter', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
+  },
+  // with one of them left out it asks once more
+  {
+    what: 'Codex: whether to send the answers of its plan mode with one left out',
+    agent: 'codex',
+    screen: [
+      '› Water the beds',
+      '',
+      '  Submit with unanswered questions?',
+      '  1 unanswered question',
+      '',
+      '  › 1. Proceed  Submit with 1 unanswered question',
+      '    2. Go back  Return to the first unanswered question',
+      '',
+      '  Press enter to confirm or esc to go back',
+    ],
+    keys: { Proceed: 'enter', 'Go back': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Codex: whether a tool of an MCP server may run',
+    agent: 'codex',
+    screen: [
+      '› Water the beds',
+      '',
+      '    ▸ Calling garden.water_bed',
+      '',
+      '  Field 1/1',
+      '  Allow the garden MCP server to run tool "water_bed"?',
+      '',
+      '  bed: sunny',
+      '',
+      '  › 1. Allow                   Run the tool and continue',
+      '    2. Allow for this session  Run the tool and remember this choice for this session',
+      '    3. Cancel                  Cancel this tool call',
+      '  enter to submit | esc to cancel',
+    ],
+    keys: { Allow: 'enter', 'Allow for this session': 'down enter', Cancel: 'down down enter', 'Cancel (Esc)': 'esc' },
+  },
   {
     what: 'Codex: /permissions',
     agent: 'codex',
@@ -1215,6 +1567,55 @@ const questions = [
       '  enter select · esc back',
     ],
     keys: { 'Ask for approval (current)': 'enter', 'Approve for me': 'down enter', 'Full Access': 'down down enter', 'Cancel (Esc)': 'esc' },
+  },
+  // over the conversation, its box still drawn under it, and in a narrow terminal something of the conversation beside it
+  {
+    what: 'Codex: whether to give it full access',
+    agent: 'codex',
+    screen: [
+      '› Water the beds',
+      '',
+      '• Done.',
+      '',
+      '                 Enable full access?',
+      '                 When Codex runs with full access, it can edit any file on your',
+      '                 computer and run commands with network, without your approval.',
+      '',
+      '',
+      '               › 1. Yes, continue anyway  Apply full access for this session',
+      '                 2. Cancel                Go back without enabling full access',
+      '',
+      '                 enter select · esc back',
+      '',
+      '',
+      rule,
+      '› Ask Codex to do anything',
+      rule,
+      '  GPT-6.3-Astra default · ~/garden · Water the beds',
+    ],
+    keys: { 'Yes, continue anyway': 'enter', Cancel: 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Codex: whether to give it full access, in a narrow terminal',
+    agent: 'codex',
+    screen: [
+      '›   Enable full access?',
+      '    When Codex runs with full access, it can edit any',
+      '•   file on your computer.',
+      '',
+      '',
+      '    1. Yes, continue anyway  Apply full access for this',
+      '                             session',
+      '  › 2. Cancel                Go back without enabling full',
+      '                             access',
+      '',
+      '    enter select · esc back',
+      rule,
+      '› Ask Codex to do anything',
+      rule,
+      '  GPT-6.3-Astra default · ~/garden · Water the beds',
+    ],
+    keys: { 'Yes, continue anyway': 'up enter', Cancel: 'enter', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Codex: a question without choices',
@@ -1257,6 +1658,12 @@ const questions = [
     agent: 'codex',
     screen: ['', '  Which file?', '', '  Type your answer', '', '  enter submit   ^] skip   shift+→ main prompt'],
     keys: { Answer: '"Purple" enter', Skip: 'ctrl+]' },
+  },
+  {
+    what: 'Codex: a question asked while it works, words typed in answer to it',
+    agent: 'codex',
+    screen: ['', '  2 of 3', '', '  Which file?', '', '  config.js, and the one', '  beside it', '', '  enter submit   ^] skip   shift+→ prev question'],
+    keys: { 'config.js, and the one beside it': 'enter', '← Previous': 'shift+right', Skip: 'ctrl+]' },
   },
   {
     what: 'Codex: answers called as other agents call the line for one’s own words',
@@ -1306,6 +1713,32 @@ const questions = [
       Kale: 'up enter',
       Basil: 'enter',
       Answer: 'down "Purple" enter',
+      Skip: 'ctrl+]',
+    },
+  },
+  {
+    what: 'Codex: a question in a low terminal, the cursor on the first answer',
+    agent: 'codex',
+    screen: lowBeds(0),
+    keys: {
+      Tomatoes: 'enter',
+      Beans: 'down enter',
+      Peas: 'down down enter',
+      Carrots: 'down down down enter',
+      '↓ 7 more': 'down down down down down down down',
+      Skip: 'ctrl+]',
+    },
+  },
+  {
+    what: 'Codex: a question in a low terminal, the cursor on the last answer',
+    agent: 'codex',
+    screen: lowBeds(10),
+    keys: {
+      Chard: 'up up up enter',
+      Kale: 'up up enter',
+      Basil: 'up enter',
+      Answer: '"Purple" enter',
+      '↑ 7 more': 'up up up up up up up',
       Skip: 'ctrl+]',
     },
   },

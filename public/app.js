@@ -559,7 +559,7 @@ function createPage() {
     // like the terminal, the message rewound to comes back into the box of its session, to be edited and sent again
     onDone: (session, reply) => {
       const box = boxes.of(session);
-      box.say(rewindMessage(reply), 'ok');
+      box.say(rewindMessage(reply, agentOf(session)), 'ok');
       if (reply.prompt !== undefined) box.giveBack(reply.prompt);
       box.poke();
     },
@@ -1083,6 +1083,7 @@ function createPage() {
       scroller,
       sessionId: id,
       agentId: undefined,
+      program: askerNames[agent],
       bookmarks,
       // the check beside each bookmark flag hidden, as its user asked: the checks kept stay on the viewer (/api/checks),
       // shown again once the feed is given their store (check-store.js)
@@ -1410,7 +1411,7 @@ function createPage() {
       // the same list again comes back with nothing in it
       askForTasks: revalidatedPoll(`/api/tasks?session=${id}`, (tasks) => tasks),
       askForOutput: (task, from) => askViewer('/api/tasks/output', { session: id, task, from }),
-      openSubagent: (toolUseId, holder, signal) => void openSubagentTranscript({ sessionId: id, toolUseId, holder, openFeed: feedHub.open, signal }),
+      openSubagent: (toolUseId, holder, signal) => void openSubagentTranscript({ sessionId: id, program: askerNames[agent], toolUseId, holder, openFeed: feedHub.open, signal }),
     });
     followedTo = undefined;
     const outlineResizer = createResizer({
