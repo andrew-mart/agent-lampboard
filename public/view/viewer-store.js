@@ -473,12 +473,11 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
     // refused, it may be taken as it was before the latest change was joined to it
     const before = error === undefined ? undefined : first.before;
     waiting = before === undefined ? waiting.slice(1) : [before, ...waiting.slice(1)];
+    // made, it is in this list, though the answer comes too late, or has another one
+    if (error === undefined) told = withMade(told, [first]);
     const isTaken = first.holder.hear(answered) === list;
-    if (error === undefined) {
-      made = [...made, { change: first.change, turn: turns }];
-      // the answer comes too late, or has another list: what was changed is in this one all the same
-      if (!isTaken) told = withMade(told, [first]);
-    } else show();
+    if (error === undefined) made = [...made, { change: first.change, turn: turns }];
+    else show();
     if (before === undefined) first.answered(error === undefined ? { ok: true } : { ok: false, error });
     tellPage(first.change, answered.answer);
     if (waiting.length > 0) return void tellFirst();
@@ -525,18 +524,22 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
     look,
     tellsNextAs: (holder) => waiting[0]?.holder === holder,
     add(holder, along) {
-      waiting = [...waiting, ...along];
-      show();
+      if (along.length > 0) {
+        waiting = [...waiting, ...along];
+        show();
+        holdOn();
+      }
       holders.add(holder);
-      holdOn();
     },
     remove(holder) {
       holders.delete(holder);
       const along = waiting.filter((one) => name === undefined || (one.holder === holder && goesAlong?.(one.change) === true));
-      waiting = waiting.filter((one) => !along.includes(one));
-      show();
-      if (along.length > 0) tellAsking(false);
-      holdOn();
+      if (along.length > 0) {
+        waiting = waiting.filter((one) => !along.includes(one));
+        tellAsking(false);
+        show();
+        holdOn();
+      }
       return along;
     },
   };

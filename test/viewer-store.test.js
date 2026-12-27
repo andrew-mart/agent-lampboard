@@ -978,6 +978,23 @@ test('What was changed in a list stays with it, and is told as of it, though its
   assert.deepEqual(reading().query, { session: ann }, 'the list is read as that of the one shown, for nobody has told it since');
 });
 
+// Another desk was taken up elsewhere, and the answer to the change is the first to say so
+test('What was changed in a list stays in sight of all who are shown it, though its session goes over to another one with the answer', async (t) => {
+  const { ann, ben, openAt, reading, change, desk, another } = storesOfTwo(t);
+  const [first, second] = [await openAt(ann, wordsOf(desk, 'A')), await openAt(ben, wordsOf(desk, 'A'))];
+  /** @type {(readonly string[])[]} */
+  const shown = [];
+  first.onChange((list) => void shown.push(list));
+  for (const add of ['B', 'C']) void second.change({ add });
+
+  await change().answer(wordsOf(another, 'Z'));
+  await change().answer(wordsOf(another, 'Z'));
+  await reading().answer(wordsOf(desk, 'A', 'B', 'C'));
+
+  assert.equal(second.name(), another);
+  assert.deepEqual(shown.filter((list) => !list.includes('B') || !list.includes('C')), [['A', 'B']], 'but for C not made yet');
+});
+
 // The viewer has several requests at once, and answers a question before it has made the change that was told first
 test('A change made beside one session is not taken away by an answer to what was asked beside another before it was made', async (t) => {
   const { ann, ben, openAt, reading, change, desk } = storesOfTwo(t);
