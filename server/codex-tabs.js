@@ -11,22 +11,16 @@ import { paneShell, shellLooks, shellStepMs } from './pane-shell.js';
  * @typedef {import('./codex-live.js').LiveThread} LiveThread
  */
 
-/**
- * @typedef {object} CodexTabsDeps
- * @property {import('./composer.js').RunHerdr} herdr
- * @property {() => Promise<readonly LiveThread[]>} threads — those Codex has open now
- * @property {string} command
- * @property {() => Promise<import('../public/model/history.js').History>} history
- * @property {import('./herdr-view.js').Restarting} restart
- */
-
 const program = 'codex';
 
 /**
- * @param {CodexTabsDeps} deps
+ * @param {object} codex
+ * @param {string} codex.command
+ * @param {() => Promise<readonly LiveThread[]>} codex.threads — those it has open now
+ * @param {import('./herdr-view.js').TabAgentDeps} deps
  * @returns {import('./herdr-view.js').TabAgent}
  */
-export function codexInTabs({ herdr, threads, command, history, restart }) {
+export function codexInTabs({ command, threads }, { herdr, state, restart }) {
   /**
    * When the page started Codex in a terminal, ms: before its first message Codex's thread names no folder, and the pane runs
    * the first one made after it started (codex-live.js).
@@ -84,7 +78,7 @@ export function codexInTabs({ herdr, threads, command, history, restart }) {
       }
       // Codex's threads are looked at only while a pane runs Codex
       const open = codexOnes.length > 0 ? await threads() : [];
-      const sessions = open.length > 0 ? codexPanes(panes, open, { started, resumed, history: await history() }) : new Map();
+      const sessions = open.length > 0 ? codexPanes(panes, open, { started, resumed, history: await state.history.all() }) : new Map();
       const atRest = codexOnes.filter((pane) => pane.status !== 'working' && pane.status !== 'blocked').map((pane) => pane.paneId);
       return { sessions, sides: sidesIn(sessions, open), working: await workingAmong(atRest), done: doneAmong(atRest, sessions, open) };
     },

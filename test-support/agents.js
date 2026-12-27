@@ -51,12 +51,14 @@ export function herdrViewOver({
   trust = { looks: 1, stepMs: 1 },
   restart = { env: [], shell: 'posix', endProcess: async () => false },
 }) {
-  const history = state.history.all;
+  /** @type {import('../server/sessions.js').SessionIndex['find']} */
+  const find = async (session) => ((await hasTranscript(session)) ? { agent: 'claude', parts: [{ path: `${session}.jsonl`, end: undefined }] } : undefined);
   /** @param {string} pane */
   const trustFolder = (pane) => void acceptTrust(herdr, pane, trust).catch(() => undefined);
-  const claude = claudeInTabs({ readRecords, command: claudeCommand, gptCommand: claudeGptCommand, answerOf: claudeModelOf, hasTranscript, history, restart, trustFolder });
-  const agy = agyInTabs({ herdr, runs: agyRuns, seen: agySeen, command: agyCommand, compact: state.agyCompact, restart, trustFolder });
-  const codex = codexInTabs({ herdr, threads: codexThreads, command: codexCommand, history, restart });
+  const shared = { herdr, state, sessions: { find, claudeModelOf }, restart, trustFolder };
+  const claude = claudeInTabs({ command: claudeCommand, gptCommand: claudeGptCommand, readRecords }, shared);
+  const agy = agyInTabs({ command: agyCommand, runs: agyRuns, seen: agySeen }, shared);
+  const codex = codexInTabs({ command: codexCommand, threads: codexThreads }, shared);
   const agents = { claude: { inTabs: claude }, agy: { inTabs: agy }, codex: { inTabs: codex } };
   return { ...createHerdrView({ herdr, agents, state, sessions, refreshMs, restart }), forkedFrom: claude.forkedFrom };
 }

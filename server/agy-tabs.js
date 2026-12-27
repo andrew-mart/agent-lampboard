@@ -11,26 +11,19 @@ import { paneShell, shellStepMs } from './pane-shell.js';
  * @typedef {import('./agy-live.js').AgyRun} AgyRun
  */
 
-/**
- * @typedef {object} AgyTabsDeps
- * @property {import('./composer.js').RunHerdr} herdr
- * @property {() => Promise<readonly AgyRun[]>} runs — agy's processes alive now
- * @property {(pids: readonly number[]) => void} seen — told the processes herdr names agy in agy panes: they are agy's,
- *   though the system's list of processes has not said so yet (agy-live.js createAgyCheck)
- * @property {string | undefined} command — none: the viewer starts no agy
- * @property {import('./viewer-state.js').ViewerState['agyCompact']} compact — where each conversation compacts, set in the page
- * @property {import('./herdr-view.js').Restarting} restart
- * @property {(pane: string) => void} trustFolder — the question whether to trust the folder answered yes, if it is asked
- */
-
 /** The variable agy reads where to compact a conversation at (agy 1.5.15). */
 const compactVariable = 'AGY_CLI_AUTO_COMPACT_OVERRIDE';
 
 /**
- * @param {AgyTabsDeps} deps
+ * @param {object} agy
+ * @param {string | undefined} agy.command — none: the viewer starts no agy
+ * @param {() => Promise<readonly AgyRun[]>} agy.runs — its processes alive now
+ * @param {(pids: readonly number[]) => void} agy.seen — told the processes herdr names agy in agy panes: they are agy's, though
+ *   the system's list of processes has not said so yet (agy-live.js createAgyCheck)
+ * @param {import('./herdr-view.js').TabAgentDeps} deps
  * @returns {import('./herdr-view.js').TabAgent}
  */
-export function agyInTabs({ herdr, runs, seen, command, compact, restart, trustFolder }) {
+export function agyInTabs({ command, runs, seen }, { herdr, state, restart, trustFolder }) {
   /** agy's runs open at the last look, each by its process and when it started. @type {ReadonlySet<string>} */
   let runsSeen = new Set();
   /** The panes agy was ended in since the last look, by their ids. @type {Set<string>} */
@@ -96,7 +89,7 @@ export function agyInTabs({ herdr, runs, seen, command, compact, restart, trustF
       if (command === undefined) return undefined;
       const conversation = goOn === undefined ? undefined : await conversationOf(goOn.session);
       const line = conversation === undefined ? command : `${command} --conversation ${conversation}`;
-      const compactAt = conversation === undefined ? undefined : await compact.get(conversation);
+      const compactAt = conversation === undefined ? undefined : await state.agyCompact.get(conversation);
       return { line: compactAt === undefined ? line : compactingAt(compactAt, line, restart.shell), started: trustFolder };
     },
     async end(pane) {

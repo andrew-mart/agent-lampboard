@@ -33,7 +33,7 @@ const agents = [
 ];
 
 /**
- * The viewer over herdr as server/viewer.js puts it together: what the page types into sessions and what it is told of the tabs.
+ * The viewer over herdr: what the page types into sessions, and what it is told of the tabs.
  * What the agents keep themselves — Claude Code's records, Codex's threads, agy's logs — tells of those that live.
  * @param {Pick<SimulatedHerdr, 'run' | 'living' | 'end'>} herdr
  * @param {object} [viewer]

@@ -61,6 +61,14 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  *   before its first message, of which nothing is kept to go on with, is started anew
  * @property {(pane: string, session: string) => Promise<boolean>} end — the session's agent ended in its pane, the shell
  *   there back to take a command
+ *
+ * What each agent's adapter works with, but for what is that agent's own.
+ * @typedef {object} TabAgentDeps
+ * @property {import('./composer.js').RunHerdr} herdr
+ * @property {import('./viewer-state.js').ViewerState} state
+ * @property {Pick<import('./sessions.js').SessionIndex, 'find' | 'claudeModelOf'>} sessions
+ * @property {Restarting} restart
+ * @property {(pane: string) => void} trustFolder — the question whether to trust the folder answered yes, if it is asked
  */
 
 /**

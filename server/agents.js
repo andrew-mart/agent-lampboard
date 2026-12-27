@@ -72,6 +72,9 @@ import { readAgyUsage, readChatGptUsage, readCodexUsage, readUsage } from './usa
  * @property {import('./viewer-state.js').ViewerState} state
  * @property {Pick<import('./this-computer.js').ThisComputer, 'isAlive' | 'bootedAt' | 'agyAmong' | 'agyModels' | 'isLockHeld'>} computer
  * @property {import('./herdr-view.js').Restarting} restart
+ *
+ * What they have in common: that, and their sessions.
+ * @typedef {AgentsDeps & import('./herdr-view.js').TabAgentDeps & { sessions: import('./sessions.js').SessionIndex }} Shared
  */
 
 /** An agent started from the page is watched this long for the question whether to trust its folder: 30 s. */
@@ -95,10 +98,11 @@ export async function createAgents(settings, deps) {
     // those open with no transcript yet: Claude Code's, and agy's runs before their first message
     started: async () => [...(await claude.started()), ...(await agy.started())],
   });
-  const claude = claudeCode(settings.claude, sessions, deps);
-  const agy = await antigravity(settings.agy, agyHome, deps);
+  const shared = { ...deps, sessions, trustFolder: trustingIn(deps.herdr) };
+  const claude = claudeCode(settings.claude, shared);
+  const agy = await antigravity(settings.agy, agyHome, shared);
   return {
-    agents: { claude: claude.agent, agy: agy.agent, codex: codex(settings.codex, sessions, deps) },
+    agents: { claude: claude.agent, agy: agy.agent, codex: codex(settings.codex, shared) },
     sessions,
     transcripts: createTranscripts({ index: sessions, forkedFrom: claude.forkedFrom, agyRewound: agy.rewound }),
   };
@@ -107,22 +111,13 @@ export async function createAgents(settings, deps) {
 /**
  * Claude Code tells of its open sessions in a registry of its own (registry.js).
  * @param {ClaudeSettings} settings
- * @param {import('./sessions.js').SessionIndex} sessions
- * @param {AgentsDeps} deps
+ * @param {Shared} shared
  */
-function claudeCode({ folder, stateFile, command, gptCommand }, sessions, { herdr, state, computer, restart }) {
+function claudeCode({ folder, stateFile, command, gptCommand }, shared) {
+  const { state, computer } = shared;
   // a record left behind by a Claude Code ended with the computer, or killed, is no session open
   const readRecords = async () => runningRecords(await readSessionRecords(join(folder, 'sessions')), { alive: computer.isAlive, bootedAt: computer.bootedAt });
-  const inTabs = claudeInTabs({
-    readRecords,
-    command,
-    gptCommand,
-    answerOf: sessions.claudeModelOf,
-    hasTranscript: async (session) => (await sessions.find(session)) !== undefined,
-    history: state.history.all,
-    restart,
-    trustFolder: trustingIn(herdr),
-  });
+  const inTabs = claudeInTabs({ command, gptCommand, readRecords }, shared);
   /** @type {Agent} */
   const agent = {
     inTabs,
@@ -139,9 +134,10 @@ function claudeCode({ folder, stateFile, command, gptCommand }, sessions, { herd
  * with it.
  * @param {AgySettings} settings
  * @param {string} home — the folder agy keeps its own files in
- * @param {AgentsDeps} deps
+ * @param {Shared} shared
  */
-async function antigravity({ folder, command }, home, { herdr, state, computer, restart }) {
+async function antigravity({ folder, command }, home, shared) {
+  const { state, computer } = shared;
   const isInstalled = await stat(home).then((info) => info.isDirectory(), () => false);
   const check = createAgyCheck({ alive: computer.isAlive, agyAmong: computer.agyAmong, now: Date.now });
   const processes = createAgyProcesses({ home, agyOnes: check.agyOnes });
@@ -152,15 +148,7 @@ async function antigravity({ folder, command }, home, { herdr, state, computer, 
   void models?.list().catch(() => undefined);
   /** @type {Agent} */
   const agent = {
-    inTabs: agyInTabs({
-      herdr,
-      runs: processes.open,
-      seen: check.vouch,
-      command: isInstalled ? command : undefined,
-      compact: state.agyCompact,
-      restart,
-      trustFolder: trustingIn(herdr),
-    }),
+    inTabs: agyInTabs({ command: isInstalled ? command : undefined, runs: processes.open, seen: check.vouch }, shared),
     inPane: agySessions(() => readAgyQueuedMode(home)),
     holds: processes.holds,
     statusOf: processes.statusOf,
@@ -174,11 +162,11 @@ async function antigravity({ folder, command }, home, { herdr, state, computer, 
 /**
  * Codex locks the threads it has open (codex-live.js).
  * @param {CodexSettings} settings
- * @param {import('./sessions.js').SessionIndex} sessions
- * @param {AgentsDeps} deps
+ * @param {Shared} shared
  * @returns {Agent}
  */
-function codex({ folder, command, chatgptUsageFile }, sessions, { herdr, seenIn, state, computer, restart }) {
+function codex({ folder, command, chatgptUsageFile }, shared) {
+  const { herdr, seenIn, sessions, computer } = shared;
   const threads = createCodexThreads({ home: folder, summaryOf: sessions.summaryOf, held: computer.isLockHeld });
   const models = createCodexModels(join(folder, 'models_cache.json'));
   /** What the terminal of a session shows. @param {string} session */
@@ -189,7 +177,7 @@ function codex({ folder, command, chatgptUsageFile }, sessions, { herdr, seenIn,
     return reply.ok ? reply.text : undefined;
   };
   return {
-    inTabs: codexInTabs({ herdr, threads: threads.open, command, history: state.history.all, restart }),
+    inTabs: codexInTabs({ command, threads: threads.open }, shared),
     inPane: codexSessions(),
     holds: threads.holds,
     // read off its screen: a new model is told there at once, and in the transcript with the next turn
