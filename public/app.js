@@ -221,33 +221,6 @@ const historyView = createHistoryView({
   now: () => Date.now(),
 });
 
-// ---------- The sidebar and the tabs
-
-const tabSwitcher = createTabSwitcher({
-  entries: () => switcherEntries(state.now().recentTabs, state.now().lit),
-  open: ({ kind, id }) => address.go(kind === 'session' ? `#/${id}` : `#/pane/${id}`),
-  rowOf: (entry) => sidebar.rowOf(paneFacts(entry, state.now().seen)),
-}, overlays);
-/** A file or folder opened by its path, in the folders the viewer was given for it (--browse). */
-const pathOpener = createPathOpener({
-  folders: machine.then((known) => known?.browse ?? []),
-  foldersElsewhere: otherComputers.browse,
-  look: browsed,
-  openFile: filePanel.open,
-  openFolder: (path) => filePanel.showProject(browsedProjectAt(path)),
-  iconOf,
-  byTouch: isByTouch,
-}, overlays);
-document.body.append(tabSwitcher.element, pathOpener.element);
-const sidebar = createSidebar({ layout, state, herdr, folders, go: address.go, pathButton: pathOpener.button }, overlays);
-const tabBar = createTabBar({
-  carryOut: herdr.carryOut,
-  open: address.go,
-  folders,
-  toggleKept: herdr.toggleKept,
-  corner: systemMeters.element,
-}, overlays);
-
 // ---------- What a session is shown by
 
 /** What stands over a session, and over a terminal. */
@@ -309,6 +282,7 @@ function mountFeed(id, agent, startAt) {
     // the check beside each bookmark flag hidden, as its user asked: the checks kept stay on the viewer (/api/checks),
     // shown again once the feed is given their store (check-store.js)
     checks: undefined,
+    // Antigravity CLI is rewound in its terminal alone
     onRewind: (prompt) => rewindDialog.open(id, prompt, agent),
     queue: { sendNow: sendQueue, takeBack: takeBackQueue },
     startAt,
@@ -331,6 +305,36 @@ function mountFeed(id, agent, startAt) {
   };
   return { scroller, view, bookmarks, relay, agent, dispose };
 }
+
+// ---------- The sidebar and the tabs
+
+const tabSwitcher = createTabSwitcher({
+  entries: () => switcherEntries(state.now().recentTabs, state.now().lit),
+  open: ({ kind, id }) => address.go(kind === 'session' ? `#/${id}` : `#/pane/${id}`),
+  rowOf: (entry) => sidebar.rowOf(paneFacts(entry, state.now().seen)),
+}, overlays);
+/** A file or folder opened by its path, in the folders the viewer was given for it (--browse). */
+const pathOpener = createPathOpener({
+  folders: machine.then((known) => known?.browse ?? []),
+  foldersElsewhere: otherComputers.browse,
+  look: browsed,
+  openFile: filePanel.open,
+  openFolder: (path) => filePanel.showProject(browsedProjectAt(path)),
+  iconOf,
+  byTouch: isByTouch,
+}, overlays);
+document.body.append(tabSwitcher.element, pathOpener.element);
+const sidebar = createSidebar({ layout, state, herdr, folders, go: address.go, pathButton: pathOpener.button }, overlays);
+const tabBar = createTabBar({
+  carryOut: herdr.carryOut,
+  open: address.go,
+  folders,
+  toggleKept: herdr.toggleKept,
+  corner: systemMeters.element,
+}, overlays);
+
+// ---------- What is open
+
 /** Where a feed, or a terminal, is shown. */
 const column = createFeedColumn({
   main,
@@ -343,8 +347,6 @@ const column = createFeedColumn({
   canSwipe: swipeOpens,
   isApp,
 });
-
-// ---------- What is open
 
 /**
  * The session open, and what the keys and the presses on the page do in it; none while a terminal is open, or nothing yet.
