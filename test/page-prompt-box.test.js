@@ -217,6 +217,18 @@ test('A prompt that the agent has written down stands in the feed once, though t
   assert.deepEqual([anew, times()], [1, 2]);
 });
 
+test('A prompt that the agent has written down stands in the feed once, though the viewer does not answer for minutes after that', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  page.viewer.hold('POST /api/send', { times: 2 });
+  await page.type('Run the tests');
+  await page.key('Enter');
+  await page.viewer.takes(checkout);
+
+  await page.passes(3 * 60_000);
+
+  assert.deepEqual([page.feed().filter((words) => words.includes('Run the tests')).length, waiting(page)], [1, []]);
+});
+
 test('A prompt taken after its session was left stands in the feed as the session is come back to', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   page.viewer.hold('POST /api/send');
