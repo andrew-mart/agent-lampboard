@@ -97,6 +97,8 @@ export async function startServer({ host, port, publicAddresses, palette, comput
     });
   });
   server.on('upgrade', (request, socket, head) => {
+    // Node has let go of the socket: an error on it that nobody hears, as when the browser resets it, would end the viewer
+    socket.on('error', () => socket.destroy());
     joinSocket(request, socket, head).catch(() => socket.destroy());
   });
   await new Promise((done) => server.listen(port, host, () => done(undefined)));

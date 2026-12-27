@@ -1132,6 +1132,22 @@ test('A socket is refused at a host that is not the viewer\'s, though it says th
   assert.deepEqual([await statusAt(`127.0.0.1:${port}`), await statusAt('evil.example:80')], [404, 403]);
 });
 
+// A browser lets go of its connections so when the page that opened them is left. That of another site could end the viewer
+test('A socket asked for and let go of ends nothing but itself', async (t) => {
+  const { base, port } = await withServer(t);
+  /** @param {string} path @param {string} origin */
+  const letGoAt = (path, origin) =>
+    new Promise((done) => {
+      const socket = net.connect(port, '127.0.0.1');
+      socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+      socket.once('data', () => socket.resetAndDestroy()).once('close', done);
+    });
+
+  for (const path of ['/', '/api/voice', '/vscode/socket']) for (const origin of [base, 'https://evil.example']) await letGoAt(path, origin);
+
+  assert.equal((await fetch(`${base}/api/health`)).status, 200);
+});
+
 // Behind a tunnel (Cloudflare Tunnel, say) the page is opened at a public address: its requests carry that Host and Origin
 test('server_Should_ServePageOpenedAtPublicAddress_And_TakeItsPrompts', async (t) => {
   const { port, calls } = await withServer(t, { publicAddresses: [{ origin: 'https://viewer.example.com', host: 'viewer.example.com' }] });
@@ -3794,6 +3810,17 @@ async function voiceViewer(t, {meeting = false, trigger = 'manual', frames = fal
   const loseDaemon = () => { for (const client of daemon.clients) client.terminate(); };
   return { call, stopped, methods, base, images, loseDaemon, watchUrl: base.replace('http:', 'ws:') + '/api/voice?session=' + emptyThread + '&watch=1' };
 }
+
+// There is no call to follow, so it is closed at once; what it had sent by then is more than the line takes
+test('A reader of a voice call that is turned away ends nothing but itself', { timeout: 5000 }, async (t) => {
+  const { base } = await withServer(t, { paneFolder: 'D:/shop' });
+  const reader = new WebSocket(`${base.replace('http:', 'ws:')}/api/voice?session=${emptyThread}&watch=1`, { origin: base });
+  reader.on('open', () => reader.send('x'.repeat(70 * 1024)));
+
+  await new Promise((done) => reader.on('close', done));
+
+  assert.equal((await fetch(`${base}/api/health`)).status, 200);
+});
 
 test('Voice readers follow existing captions without owning the microphone or stopping its call', { timeout: 5000 }, async (t) => {
   const viewer = await voiceViewer(t);

@@ -347,6 +347,8 @@ export function createVoiceGateway(connect, store, projectFolder) {
       const params = new URL(request.url ?? '/', 'http://localhost').searchParams;
       const transport = params.get('meeting') === '1' && !params.has('watch') ? meetings : sockets;
       transport.handleUpgrade(request, socket, head, (browser) => {
+        // also from one that is turned away below: an error that nobody hears would end the viewer
+        browser.on('error', () => browser.terminate());
         if (new URL(request.url ?? '/', 'http://localhost').searchParams.get('watch') === '1') {
           const owner = calls.get(threadId);
           if (!owner) browser.close(4004, 'No active call in this session.');
