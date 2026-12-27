@@ -22,6 +22,8 @@ export function createFileIcons({ light }) {
   const read = () => {
     reading ??= askViewer(new URL('theme.json', base).href).then((json) => {
       theme = parseIconTheme(json);
+      // out of the viewer's reach: asked for again with the next icon
+      if (json === undefined) reading = undefined;
     });
     return reading;
   };
