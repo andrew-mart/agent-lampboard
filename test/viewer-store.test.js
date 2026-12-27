@@ -599,6 +599,23 @@ test('A list asked for in vain is asked for again soon, until the viewer tells i
   assert.deepEqual([atOnce, told, viewer.waiting()], [[], [['A'], []], []]);
 });
 
+test('A change told in vain is told again soon, however long the one before it was told', async (t) => {
+  const { viewer, store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  void store.change({ add: 'A' });
+  void store.change({ add: 'B' });
+  for (const wait of [2000, 4000, 8000]) {
+    await change().fail();
+    t.mock.timers.tick(wait);
+  }
+  await change().answer(['A']);
+
+  await change().fail();
+  t.mock.timers.tick(2000);
+
+  assert.deepEqual(viewer.waiting(), ['POST /api/words']);
+});
+
 test('A list asked for in vain is asked for again once the viewer is back; one it told is not, nor one let go of', async (t) => {
   const { viewer, store, reading } = storeOpened(t);
   await reading().fail();

@@ -480,7 +480,7 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
     else show();
     if (before === undefined) first.answered(error === undefined ? { ok: true } : { ok: false, error });
     tellPage(first.change, answered.answer);
-    if (waiting.length > 0) return void tellFirst();
+    if (waiting.length > 0) return look();
     if (!isTaken) void [...holders].find((holder) => holder.isFollowed())?.read();
     tellAsking(true);
     holdOn();
