@@ -5,7 +5,7 @@
 // there later gets it too.
 import { recordOf, text } from '../public/model/narrow.js';
 import { splitTabIcon, workspaceIcons } from '../public/model/tab-icon.js';
-import { folderKey } from './folders.js';
+import { folderKey, withOlderKeysOf } from './folders.js';
 import { createStateFile } from './state-file.js';
 
 /**
@@ -93,7 +93,10 @@ export function createWorkspaceIcons(file, { random, startsOver }) {
      */
     async setIcon(folder, icon) {
       const key = folderKey(folder);
-      await kept.change(({ [key]: _before, ...others }) => (icon === undefined ? others : { ...others, [key]: icon }));
+      await kept.change(async (held) => {
+        const { [key]: _before, ...others } = await withOlderKeysOf(held, [folder]);
+        return icon === undefined ? others : { ...others, [key]: icon };
+      });
       picked.delete(key);
     },
     /**
@@ -101,11 +104,12 @@ export function createWorkspaceIcons(file, { random, startsOver }) {
      * @returns {Promise<Map<string, string>>} — each workspace's icon, by its id, in their order
      */
     async iconsOf(workspaces) {
-      const held = await kept.tryRead();
+      const folders = workspaces.flatMap(({ folder }) => folder ?? []);
+      const held = await withOlderKeysOf(await kept.tryRead(), folders);
       const byFolder = new Map([...picked, ...Object.entries(held)]);
       const icons = give(workspaces, byFolder);
       const news = [...byFolder].filter(([folder, icon]) => held[folder] !== icon);
-      if (news.length > 0) await kept.tryChange((now) => withNews(now, news));
+      if (news.length > 0) await kept.tryChange(async (now) => withNews(await withOlderKeysOf(now, folders), news));
       return icons;
     },
   };
