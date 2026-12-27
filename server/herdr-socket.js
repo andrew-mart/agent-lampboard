@@ -7,7 +7,7 @@
 import { connect } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord } from '../public/model/narrow.js';
-import { createHerdrRunner, pasteAsTyped } from './herdr.js';
+import { createHerdrRunner, withPaste } from './herdr.js';
 
 /**
  * A request that has not been answered by then is given up: herdr answers in milliseconds. One that waited for its turn that
@@ -39,8 +39,7 @@ export function socketAddress(socketPath) {
  * @returns {ReachedHerdr}
  */
 export function reachHerdr(target) {
-  // the program pastes nothing: without the socket a text to paste goes in typed
-  const program = pasteAsTyped(createHerdrRunner(target));
+  const program = withPaste(createHerdrRunner(target));
   if (target.socketPath === undefined) return { run: program, isQuick: false };
   return { run: socketRunner(createHerdrSocket(target.socketPath), program), isQuick: true };
 }
@@ -192,7 +191,7 @@ function socketCall(args) {
     case 'send-text':
       return pane !== undefined && more.length === 1 ? { method: 'pane.send_text', params: { pane_id: pane, text: more[0] } } : undefined;
     // the viewer's own: herdr pastes the text as the terminal would — marked as a paste, if the program in the pane asked
-    // for pastes so; its program has no such command (pasteAsTyped, herdr.js)
+    // for pastes so; its program has no such command (withPaste, herdr.js)
     case 'paste-text':
       return pane !== undefined && more.length === 1 ? { method: 'pane.send_input', params: { pane_id: pane, text: more[0] } } : undefined;
     case 'send-keys':

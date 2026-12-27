@@ -1,6 +1,7 @@
 import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { withPaste } from '../server/herdr.js';
 import { composerOver as createComposer } from '../test-support/agents.js';
 import { pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
@@ -287,6 +288,17 @@ for (const [agent, prompt, expected] of promptsIntoQuestions) {
     assert.deepEqual({ told, answered: terminal.answer() }, { told: expected, answered: undefined });
   });
 }
+
+// herdr's program, all there is where its socket is not known, has no paste of its own
+test('A prompt that comes into a question answers nothing, though herdr is reached by its program alone', async () => {
+  const outcomes = await Promise.all(promptsIntoQuestions.map(async ([agent, prompt]) => {
+    const terminal = atWork[agent].starts({ trouble: { at: 1, what: 'asked before' } });
+    const told = await atWork[agent].over({ ...terminal, run: withPaste(terminal.run) }).send(session, prompt);
+    return [agent, prompt, told, terminal.answer()];
+  }));
+
+  assert.deepEqual(outcomes, promptsIntoQuestions.map((row) => [...row, undefined]));
+});
 
 // An agent asks about one command after another, each with the same answers: the page's card of the first, tapped once more
 // or after that was answered in the terminal, is no answer to the next, which the page has not shown yet

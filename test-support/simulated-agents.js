@@ -115,7 +115,9 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
       if (command === 'read') return { ok: true, json: undefined, text: earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open()) };
       if (command === 'send-keys') return take(counted(rest), () => { for (const key of rest) press(key, open()); });
       const text = rest.join(' ');
-      return take(text, () => (command === 'paste-text' ? paste : type)(text, open()));
+      // what comes within the marks of a paste is one, whoever put them there
+      const marked = /^\u001b\[200~([^]*?)\u001b\[201~$/.exec(text)?.[1];
+      return take(marked ?? text, () => (command === 'paste-text' || marked !== undefined ? paste : type)(marked ?? text, open()));
     },
   };
 }

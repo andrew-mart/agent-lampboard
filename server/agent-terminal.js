@@ -46,7 +46,7 @@ export const briefLooks = 8;
  * A pane's terminal through herdr: what an agent's is made of. Which of its screens is read, and whether a text is typed or
  * pasted, is up to the agent. styled — what is in view, with its styles; lastLines — its last lines in text, though the
  * pane is scrolled up in herdr; recent — what it showed lately, lines scrolled off the screen included; paste — a text that
- * comes in whole; typed all the same where herdr is reached by its program alone (herdr.js).
+ * comes in whole.
  * @param {import('./composer.js').RunHerdr} herdr
  * @param {import('./pane-turns.js').HeldPane} held — nothing is typed there once it is not; told to give up, nothing is read, either
  * @param {AgentTerminal['status']} status
