@@ -34,7 +34,7 @@ function editing(files, { tools = 'code', isSlow = false } = {}) {
   const madeIn = [];
   /** @type {Map<string, { text: string, version: number }>} */
   const disk = new Map(Object.entries(files).map(([path, text]) => [path, { text, version: 1 }]));
-  /** @type {unknown[]} */
+  /** @type {{ body: { path: string, content: string, version: string }, headers: HeadersInit | undefined }[]} */
   const saves = [];
   /** @type {FakeEditor | undefined} */
   let editor;
@@ -77,12 +77,13 @@ function editing(files, { tools = 'code', isSlow = false } = {}) {
     },
     makeEditor: async (host, { text, line, onChange, onLook }) => {
       madeIn.push(notes);
-      // as the markdown's editor does, before it is there itself
+      // as the markdown's editor does, before it is there itself: once its own module has come, and that may be slow too
       const box = document.createElement('div');
       box.className = 'editor-box';
       box.dataset.nth = String(madeIn.length - 1);
       host.replaceChildren(box);
       if (isSlow) await new Promise((come, fail) => void loading.push({ letIn: () => come(undefined), lose: () => fail(new TypeError('Failed to fetch dynamically imported module')) }));
+      host.replaceChildren(box);
       const made = {
         text,
         line,
@@ -211,7 +212,7 @@ test('fileEditor_Should_MakeProseAnewInNotesEditorSwitchedTo_KeepingWhatIsTypedA
   await untouched.settle();
 
   assert.deepEqual(
-    { switched, saved: typedInto.saves.map((one) => (one instanceof Object && 'body' in one ? one.body : one)), untouched: { text: untouched.editor()?.text, status: untouched.status(), isToSave: isToSave(untouched) } },
+    { switched, saved: typedInto.saves.map(({ body }) => body), untouched: { text: untouched.editor()?.text, status: untouched.status(), isToSave: isToSave(untouched) } },
     {
       switched: { madeIn: ['live', 'blocks'], firstLetGo: true, text: '* one\n* two\n', status: 'Unsaved changes' },
       saved: [{ path: 'D:/dev/shop/plan.md', content: '* one\n* two\n', version: 'v1' }],
@@ -235,27 +236,28 @@ test('Typed back to what the file says, a text has nothing to save once the typi
 });
 
 // Each save goes over the version of the file that the one before it made: sent before that is known, it would be refused
-test('Saved again before the viewer has answered, a file is written once that save is over, with what is typed by then', async () => {
+test('Saved again before the viewer has answered, a file is written as it was at the press once that save is over, not with what is typed since', async () => {
   const path = 'D:/dev/shop/limits.ts';
   const page = editing({ [path]: 'one' });
   await page.files.open({ path, line: undefined, endLine: undefined });
-  /** @param {string} text */
-  const save = async (text) => {
+  /** @param {string} text @param {string} since — what is typed after the press */
+  const save = async (text, since) => {
     page.editor()?.typed(text);
     page.press('Save');
+    page.editor()?.typed(since);
     await page.settle();
-    return page.saves.length;
   };
 
   const letFirst = page.hold('writes');
-  const sent = [await save('one, two'), await save('one, two, three')];
+  await save('one, two', 'one, two, th');
+  await save('one, two, three', 'one, two, three, fo');
   const letSecond = page.hold('writes');
   await letFirst();
-  sent.push(await save('one, two, three, four'));
+  await save('one, two, three, four', 'one, two, three, four, fi');
   await letSecond();
 
-  assert.deepEqual([sent, page.saves.length, page.disk.get(path)?.text], [[1, 1, 2], 3, 'one, two, three, four']);
-  assert.deepEqual([page.status(), page.files.element.querySelector('.code-edit-note')?.textContent], ['Saved', '']);
+  assert.deepEqual(page.saves.map(({ body }) => body.content), ['one, two', 'one, two, three', 'one, two, three, four']);
+  assert.deepEqual([page.files.text(), page.status(), isToSave(page), page.says()], ['one, two, three, four, fi', 'Unsaved changes', true, '']);
 });
 
 test('A file saved and left is read anew as it is opened again', async () => {
@@ -462,6 +464,20 @@ test('A file opened after the editor of another was switched is in the place of 
   await page.letIn(2);
 
   assert.deepEqual(page.inSight(), [2]);
+});
+
+test('An editor that comes once another file is opened leaves the editor of that one in its place', async () => {
+  const page = editing({ 'D:/dev/shop/plan.md': '# Plan', 'D:/dev/shop/clock.ts': 'now' }, { isSlow: true });
+  for (const path of ['D:/dev/shop/plan.md', 'D:/dev/shop/clock.ts']) {
+    void page.files.open({ path, line: undefined, endLine: undefined });
+    await page.settle();
+  }
+  await page.letIn(1);
+  const before = page.inSight();
+
+  await page.letIn(0);
+
+  assert.deepEqual([before, page.inSight()], [[1], [1]]);
 });
 
 test('An editor that does not come once another file is opened is nothing to say over that one', async () => {

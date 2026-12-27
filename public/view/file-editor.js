@@ -188,15 +188,13 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
 
   /** The file's text in an editor made for it, at a line. @param {FileEdited} file @param {number | undefined} line */
   const edit = async (file, line) => {
-    // the editor it is in stays before its reader until this one has come
-    const place = file.words.editor() === undefined ? host : h('div', { className: 'code-edit-host' });
+    // in a place of its own until it has come: the reader goes on in the editor the file is in, or by then in another file
+    const place = h('div', { className: 'code-edit-host' });
     const making = file.words.editIn((text) => makeEditor(place, { text, path: file.path, line, onChange: typed, onSave: () => void saveNow(), onLook: lookUp }));
     const editor = await making.catch(() => goOnWithout(file));
     if (editor === undefined) return;
-    if (place !== host) {
-      host.replaceWith(place);
-      host = place;
-    }
+    host.replaceWith(place);
+    host = place;
     dressFor(editor);
     status.textContent = '';
     showChanged();
@@ -227,14 +225,18 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     if (editing?.words.editor()?.tools === 'prose') await edit(editing, undefined);
   };
 
-  /** The file in the editor saved, once what was sent of it before is answered: each save goes over the version of the last. */
+  /**
+   * The file in the editor saved as it is now, once what was sent of it before is answered: each save goes over the version of
+   * the last. What is typed meanwhile nobody has asked to save.
+   */
   const saveNow = async () => {
     const file = editing;
     if (file === undefined) return;
+    const content = file.words.now();
     const before = file.saving;
     const saving = (async () => {
       await before;
-      await write(file);
+      await write(file, content);
     })();
     file.saving = saving;
     await saving;
@@ -242,9 +244,8 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     file.saving = undefined;
     letGoOnceSaved(file);
   };
-  /** @param {FileEdited} file */
-  const write = async (file) => {
-    const content = file.words.now();
+  /** @param {FileEdited} file @param {string} content */
+  const write = async (file, content) => {
     if (content === file.saved) return;
     if (file === editing) {
       clearTimeout(comparing);

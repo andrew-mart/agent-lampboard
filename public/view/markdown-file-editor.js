@@ -24,7 +24,7 @@ export async function mountMarkdownFileEditor(host, { text, onChange, onSave }, 
     onSave();
   });
   host.replaceChildren(box);
-  const mounted = await mount(place, { text, shown: 'preview', placeholder: emptyNoteSays, onChange, onBlur: () => undefined, onOpen });
+  const mounted = await mount(place, { text, shown: 'preview', placeholder: emptyNoteSays, onChange, onOpen });
   return {
     tools: 'prose',
     text: mounted.text,

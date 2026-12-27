@@ -139,6 +139,46 @@ const cellToEdit = StateField.define({
 });
 
 /**
+ * The change that the cell being edited is to make to the note, none while its words are as before. They stand in the cell's box
+ * alone until it is left: whoever asks for the note as it is by now has them from here.
+ * @typedef {{ from: number, to: number, insert: string }} CellChange
+ */
+/** @type {import('@codemirror/state').StateEffectType<CellChange | undefined>} */
+const cellWritten = StateEffect.define();
+const cellChange = StateField.define({
+  create: /** @returns {CellChange | undefined} */ () => undefined,
+  update(change, transaction) {
+    const told = transaction.effects.find((effect) => effect.is(cellWritten));
+    if (told !== undefined) return told.value;
+    return change && { ...change, from: transaction.changes.mapPos(change.from), to: transaction.changes.mapPos(change.to) };
+  },
+});
+
+/** The note as it is by now, the words of a cell being edited among it. @param {EditorState} state */
+export function noteByNow(state) {
+  const change = state.field(cellChange, false);
+  return change === undefined ? state.doc : state.changes(change).apply(state.doc);
+}
+
+/**
+ * The words of the cell being edited put into the note, as they are once it is left.
+ * @param {EditorView} view
+ * @param {StateEffect<unknown>[]} [goOn] - the cell that the editing goes on in
+ */
+export function keepCell(view, goOn = []) {
+  const change = view.state.field(cellChange, false);
+  if (change !== undefined) view.dispatch({ changes: change, effects: [cellWritten.of(undefined), ...goOn] });
+}
+
+/**
+ * A table scrolled far out of sight is taken off the page, the box of its cell with it, and not every browser tells that the
+ * cursor has left that: the words go into the note, by which the table is drawn as it is come back to.
+ */
+const keepCellGone = EditorView.updateListener.of(({ view }) => {
+  if (view.dom.querySelector('.cm-lp-cell-box') === null) keepCell(view);
+});
+
+/**
  * The change a cell edited in place makes to its row: the text between its pipes, its new words padded with a space
  * each side, a pipe in them escaped, a line break a space. None for a row with no pipe at its start, or a cell it does
  * not have.
@@ -205,11 +245,20 @@ class TableWidget extends WidgetType {
     const edit = (at) => {
       const target = cells[at];
       if (target === undefined) return;
-      const line = view.state.doc.lineAt(view.posAtDOM(wrap)).number + target.row;
-      if (line > view.state.doc.lines) return;
-      const row = view.state.doc.line(line);
-      const before = cellWords(row.text, target.cell);
+      /** The cell's row where it is by now: what is over the table may be undone while the cell is open. */
+      const rowNow = () => {
+        const line = view.state.doc.lineAt(view.posAtDOM(wrap)).number + target.row;
+        return line > view.state.doc.lines ? undefined : view.state.doc.line(line);
+      };
+      const before = cellWords(rowNow()?.text ?? '', target.cell);
       if (before === undefined) return;
+      /** What the words in the box make of the note: nothing while they are as before. @returns {CellChange | undefined} */
+      const written = () => {
+        const row = rowNow();
+        if (row === undefined || box.value === before) return undefined;
+        const change = tableCellChange(row.text, target.cell, box.value);
+        return change && { from: row.from + change.from, to: row.from + change.to, insert: change.insert };
+      };
       const drawn = [...target.element.childNodes];
       const box = document.createElement('input');
       box.className = 'cm-lp-cell-box';
@@ -224,17 +273,13 @@ class TableWidget extends WidgetType {
       /** @param {number | undefined} next — the cell to go on in */
       const keep = (next) => {
         if (over) return;
-        const change = box.value === before ? undefined : tableCellChange(row.text, target.cell, box.value);
         close();
-        if (change === undefined) {
+        if (view.state.field(cellChange, false) === undefined) {
           if (next !== undefined) edit(next);
           return;
         }
         const nextCell = next === undefined ? undefined : cells[next];
-        view.dispatch({
-          changes: { from: row.from + change.from, to: row.from + change.to, insert: change.insert },
-          effects: nextCell === undefined ? [] : [editCellNext.of({ from: view.posAtDOM(wrap), row: nextCell.row, cell: nextCell.cell })],
-        });
+        keepCell(view, nextCell === undefined ? [] : [editCellNext.of({ from: view.posAtDOM(wrap), row: nextCell.row, cell: nextCell.cell })]);
       };
       box.addEventListener('keydown', (event) => {
         if (isEnterMeant(event)) {
@@ -248,9 +293,12 @@ class TableWidget extends WidgetType {
           event.preventDefault();
           event.stopPropagation();
           close();
+          view.dispatch({ effects: cellWritten.of(undefined) });
         }
       });
-      box.addEventListener('blur', () => keep(undefined));
+      box.addEventListener('input', () => view.dispatch({ effects: cellWritten.of(written()) }));
+      // taken off the page the box may lose the cursor while the editor draws, which takes no change until it is done
+      box.addEventListener('blur', () => queueMicrotask(() => keep(undefined)));
       open = { keep };
       box.focus();
       // a box the page could not give the focus to — the window left meanwhile — would stay open, no blur to close it
@@ -526,4 +574,4 @@ const tables = StateField.define({
 });
 
 /** The live preview, as an editor's extension. */
-export const livePreview = [trackFocus, inlinePreview, tables, cellToEdit];
+export const livePreview = [trackFocus, inlinePreview, tables, cellToEdit, cellChange, keepCellGone];
