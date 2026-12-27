@@ -1,6 +1,6 @@
 // @ts-check
 // A text as it is typed for Claude Code to take it for its user's own words, whatever it does as the text comes.
-import { asPaste } from './herdr.js';
+import { asPaste, withoutCharacters } from './herdr.js';
 
 /**
  * What comes at once with no key in it is a paste once it is longer than this, in UTF-16 units. Claude Code hands a paste to the
@@ -44,9 +44,16 @@ export function backspacesFor(text) {
   return [...new Intl.Segmenter().segment(wordsOf(text).replace(markLike, '\u25aa'))].length;
 }
 
+/**
+ * What nobody sees and Claude Code gives the model nowhere: a soft hyphen, blanks with no width, fillers, marks that turn the direction of
+ * the writing. With such a mark in a prompt, or any of these in a command, the key that sends takes them out of the box and does no
+ * more. Others that nobody sees stay where they belong to an emoji, or to a word of some languages.
+ */
+const leftOut = /[\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb]/g;
+
 /** The words that a text is typed as, and that stand there for it. @param {string} text */
 export function wordsOf(text) {
-  return text.replaceAll('\t', '    ').replace(/\\$/, '\\ ');
+  return withoutCharacters(text, leftOut).replaceAll('\t', '    ').replace(/\\$/, '\\ ');
 }
 
 /** Whether a line of it is a single character. @param {string} text */

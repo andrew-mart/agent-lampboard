@@ -87,6 +87,36 @@ test('A prompt that quotes the tags about a pasted text is known by what was wri
   assert.deepEqual(done, [['cut', { text: quoting, cut: whatIsGone }], 'cut stopped']);
 });
 
+// The viewer types no control characters (server/herdr.js). Claude Code writes down none of the others that nobody sees, but for those in an
+// emoji, and of a letter and its accent the one letter that they make
+/** @type {readonly [what: string, sent: string, written: string][]} */
+const unseen = [
+  ['the colours of a log', '\u001b[31mfailed\u001b[0m', '[31mfailed[0m'],
+  ['a form feed', 'dry\fbeds', 'drybeds'],
+  ['a byte order mark', 'dry\ufeffbeds', 'drybeds'],
+  ['a zero-width space', 'dry\u200bbeds', 'drybeds'],
+  ['a soft hyphen', 'wa\u00adter', 'water'],
+  ['marks of direction', '\u2066bed 5\u2069 \u200fand 6', 'bed 5 and 6'],
+  ['a filler', 'dry\u3164beds', 'drybeds'],
+  ['marks of an annotation', 'dry \ufff9beds\ufffaof 5\ufffb', 'dry bedsof 5'],
+  ['line ends of other kinds', 'dry\u0085beds\u2028and\u2029pots\rby the wall', 'dry\nbeds\nand\npots\nby the wall'],
+  ['an emoji of several', 'ask the \u{1f469}\u200d\u{1f33e} \u2764\ufe0f', 'ask the \u{1f469}\u200d\u{1f33e} \u2764\ufe0f'],
+  ['a letter and its accent', 'cafe\u0301', 'caf\u00e9'],
+];
+for (const [what, said, written] of unseen) {
+  test(`A prompt with ${what} in it is known by what was written down of it: whole, given back, or cut short`, async () => {
+    const [whole, short] = [`${written}\n${sent}`, `${written}\n${cut}`];
+    const prompt = `${said}\n${sent}`;
+    const { watch, givenBack, done } = watched({ whole: [[whole]], back: [[], [short]], cut: [[short]] });
+
+    const watching = ['whole', 'back', 'cut'].map((session) => watch(session, prompt, 0));
+    givenBack('back', whole);
+    await Promise.all(watching);
+
+    assert.deepEqual(done, [['cut', { text: prompt, cut: whatIsGone }], 'cut stopped']);
+  });
+}
+
 test('A prompt given back and sent again, which then comes cut short, is held once', async () => {
   const { watch, givenBack, done } = watched({ s1: [[], [], [cut]] });
   const watching = watch('s1', sent, 0);

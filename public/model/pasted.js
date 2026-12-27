@@ -19,13 +19,21 @@ export function withoutPasteTags(written) {
   return written.replace(paste, (_, id, words, at) => (at === 0 ? words : `\n${words}`)).replace(spokenOf, '<');
 }
 
+/** What ends a line, however it is written. */
+export const lineEnds = /\r\n?|[\u0085\u2028\u2029]/g;
 /**
- * A prompt as it is compared with what withoutPasteTags read of it: of a \ in a tag that it speaks of nothing tells there whether its
- * writer had put it.
+ * What nobody sees: control characters, as those that tell the colours in a log, marks of direction, fillers. They are not typed
+ * (server/herdr.js), or Claude Code leaves them out, but for those in an emoji.
+ */
+const unseen = /(?![\t\n])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
+/**
+ * A prompt as it is compared with what an agent shows or wrote down of it: what nobody sees may be gone there, a letter and its accent
+ * are one, and of a \ in a tag that it speaks of nothing tells whether its writer had put it.
  * @param {string} prompt
  */
 export function asCompared(prompt) {
-  return prompt.replace(/<\\+(?=\/?\s*pasted_content\b)/gi, '<');
+  return prompt.replace(lineEnds, '\n').replace(unseen, '').normalize('NFC').replace(/<\\+(?=\/?\s*pasted_content\b)/gi, '<');
 }
 
 /**

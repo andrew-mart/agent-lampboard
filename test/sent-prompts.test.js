@@ -16,6 +16,7 @@ const looks = [
   ['the same words before its place are another prompt', [['Go on', 'u1']], { u1: 'Go on' }, ['Go on']],
   ['spaces, line breaks and one after a "!" are as the terminal has them', [['Check the  limits\nagain ', 'u1'], ['!git status', 'u1']], { u1: 'Question', u2: 'Check the limits again', u3: '! git status' }, []],
   ['a \\ in a tag of a pasted text that it speaks of may be gone', [['Why <\\pasted_content>?', 'u1'], ['Then commit', 'u1']], { u1: 'Question', u2: 'Why <pasted_content>?' }, ['Then commit']],
+  ['what nobody sees is not written down, and a letter and its accent are one there', [['Wa\u00adter\u200b the cafe\u0301', 'u1'], ['Then commit', 'u1']], { u1: 'Question', u2: 'Water the caf\u00e9' }, ['Then commit']],
   ['of the same words sent twice one is found, the other one waited for', [['Go on', 'u1'], ['Go on', 'u1']], { u1: 'Question', u2: 'Go on' }, ['Go on']],
   ['another prompt written in their place lets all go: edited in the terminal, one does not come as it was sent', [['Check', 'u1'], ['Then commit', 'u1']], { u1: 'Question', u2: 'Check it all' }, []],
   ['but one that was sent too does not', [['Check', 'u1'], ['Then commit', 'u1']], { u1: 'Question', u2: 'Then commit' }, ['Check']],

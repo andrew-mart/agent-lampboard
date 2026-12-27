@@ -3,6 +3,7 @@
 // commands in its terminal. Here a session's terminal is given one command at a time, and the prompts the page sent are
 // remembered. Where the session runs is told by session-panes.js; how a command is carried out is each agent's own
 // (agents.js): claude-terminal.js, codex-terminal.js, agy-terminal.js.
+import { oneSpaced } from '../public/model/composer.js';
 import { onOneLine } from '../public/model/herdr.js';
 import { paneTerminal } from './agent-terminal.js';
 import { toldOf } from './dialog-answer.js';
@@ -188,7 +189,7 @@ export function createComposer({ herdr, panes, agents }) {
      * @returns {Promise<SendOutcome>}
      */
     async send(sessionId, text) {
-      const prompt = toTerminalInput(text);
+      const prompt = promptOf(text);
       return prompt === '' ? { ok: false, error: 'empty' } : sendPrompt(sessionId, prompt, (session, how) => session.send(prompt, how));
     },
     /**
@@ -199,7 +200,7 @@ export function createComposer({ herdr, panes, agents }) {
      * @returns {Promise<SendOutcome>}
      */
     async sendNow(sessionId, text) {
-      const prompt = toTerminalInput(text);
+      const prompt = promptOf(text);
       return sendPrompt(sessionId, prompt, (session, how) => session.sendNow(prompt, how));
     },
     /**
@@ -288,9 +289,15 @@ export function createComposer({ herdr, panes, agents }) {
   };
 }
 
+/** A text as it goes into a terminal: none, where there is nothing of it to see. @param {string} text */
+function promptOf(text) {
+  const prompt = toTerminalInput(text);
+  return oneSpaced(prompt) === '' ? '' : prompt;
+}
+
 /** A side question as it is asked in the terminal: a command is one line, and Enter in it would ask too early. @param {string} question */
 function asideOf(question) {
-  return onOneLine(toTerminalInput(question));
+  return onOneLine(promptOf(question));
 }
 
 /**

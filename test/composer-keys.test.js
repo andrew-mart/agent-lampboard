@@ -102,10 +102,12 @@ const inClaude = [
   claude('a prompt', { command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   claude('a prompt after a draft in the terminal', { start: { box: 'half a thought ' }, command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   claude('a prompt now', { start: { queue: ['later'] }, command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['fix the flaky test', 'ctrl+x', 'ctrl+s'] }),
+  claude('a prompt now, with what nobody sees in it', { command: (c) => c.sendNow(session, 'fix \u2066the\u2069 flaky\u200b test'), sent: ['fix the flaky test', 'ctrl+x', 'ctrl+s'] }),
   claude('its queue now', { start: { queue: ['Check the limits'] }, command: (c) => c.sendNow(session, ''), sent: ['ctrl+x', 'ctrl+s'] }),
   claude('its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['up', 'backspace×26'], refused: ['send-failed', 'ok, backspace×26'] }),
   claude('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×24', 'delete×24'] }),
   claude('a side question', { command: (c) => c.btw(session, 'where is the limit?'), sent: ['/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['not-asked', 'not-asked', 'ok, esc', 'ok'] }),
+  claude('a side question, with what nobody sees in it', { command: (c) => c.btw(session, 'where\u00a0is \u200ethe lim\u00adit?'), sent: ['/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['not-asked', 'not-asked', 'ok, esc', 'ok'] }),
   claude('a side question, its panel over the box', { start: { isOnOwnScreen: true }, command: (c) => c.btw(session, 'where is the limit?'), sent: ['/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['not-asked', 'not-asked', 'ok, esc', 'ok'] }),
   claude('an answer', { start: { shows: 'question' }, command: answering('Green'), sent: ['2'] }),
   claude('an answer in own words', { start: { shows: 'question' }, command: answering('Type something', 'Purple'), sent: ['3', 'Purple', 'enter'] }),
@@ -874,6 +876,19 @@ test('What someone else left in the box is not taken for a prompt of the page', 
   );
 });
 
+// Left there by a viewer that was started anew since, say
+test('Claude Code: a prompt that stands in the box already is not typed there once more, whatever it has that nobody sees', async () => {
+  const prompts = ['Water the bed', 'Water\u200b the bed\u00ad', 'Water the cafe\u0301'];
+
+  const sent = await Promise.all(prompts.map(async (prompt) => {
+    const terminal = simulatedClaude({ box: prompt });
+    const { ok } = await claudeIs('busy')(terminal).send(session, prompt);
+    return { ok, queued: terminal.queued() };
+  }));
+
+  assert.deepEqual(sent, ['Water the bed', 'Water the bed', 'Water the caf\u00e9'].map((words) => ({ ok: true, queued: [words] })));
+});
+
 // An agent hung, or slower than anyone waits, takes no keys: the page is told what became of its command, and the terminal is free
 // for the next one
 /** @type {readonly [what: string, agent: SimulatedAgent, over: (agent: SimulatedAgent) => Composer, command: (composer: Composer) => Promise<{ ok: boolean, error?: string }>, error: string][]} */
@@ -972,7 +987,7 @@ for (const [agent, what, prompt] of drawnInPart) {
 
     const outcome = await atWork[agent].over(terminal).send(session, prompt);
 
-    assert.deepEqual({ outcome, queued: terminal.queued().map((one) => one.trimEnd()), left: terminal.box() }, { outcome: { ok: true, pane: 'w1:p1' }, queued: [prompt], left: '' });
+    assert.deepEqual({ outcome, queued: terminal.queued().map((one) => one.trimEnd()), left: terminal.box() }, { outcome: { ok: true, pane: 'w1:p1' }, queued: [prompt.normalize('NFC')], left: '' });
   });
 }
 
@@ -1089,6 +1104,17 @@ for (const [place, screen] of screensOfClaude) {
     assert.deepEqual({ told, left: terminal.box() }, { told: { ok: false, error: 'box-not-cleared' }, left: tall });
   });
 }
+
+test('Claude Code: a stopped prompt comes back with all that the page sent, what nobody sees too', async () => {
+  const prompt = 'Water\u200b the beds\nand the \u00adpots';
+  const terminal = simulatedClaude({ stopped: 'Water the beds\nand the pots' });
+  const composer = claudeIs('busy')(terminal);
+  await composer.sendNow(session, prompt);
+
+  const told = await composer.interrupt(session, async () => ({ uuid: 'p1', text: 'Water the beds\nand the pots' }));
+
+  assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, pane: 'w1:p1', prompt }, left: '' });
+});
 
 // Claude Code puts the prompt back into an empty box alone
 test('Claude Code: a draft of someone\'s is not taken for the prompt that was stopped', async () => {
@@ -1250,6 +1276,10 @@ const longPrompts = [
   ['of emoji', `Beds:${'🌱'.repeat(1500)}`],
   ['of emoji, a letter further on', `Beds: ${'🌱'.repeat(1500)}`],
   ['with tabs', 'Beds:\n\tsunny\n\tshady', 'Beds:\n    sunny\n    shady'],
+  ['with what nobody sees at its end', 'Look at the bed\u200b by the \u00adshed\ufeff', 'Look at the bed by the shed'],
+  ['with what turns the direction of the writing', 'Look at \u2066bed 5\u2069 by \u200ethe shed', 'Look at bed 5 by the shed'],
+  ['with what nobody sees before a !', '\ufeff!important: water the beds', ' !important: water the beds'],
+  ['with a control character before a !', '\u0007!important: water the beds', ' !important: water the beds'],
 ];
 for (const [what, prompt, reads = prompt] of longPrompts) {
   test(`Claude Code: a prompt ${what} is its user's own words`, async () => {
@@ -1260,6 +1290,20 @@ for (const [what, prompt, reads = prompt] of longPrompts) {
     assert.deepEqual({ outcome, queued: terminal.queued(), left: terminal.box() }, { outcome: queued, queued: [reads], left: '' });
   });
 }
+
+// An agent would send nothing for it, or an empty message. What waits in the queue goes at once all the same
+test('A prompt with nothing in it to see is none', async () => {
+  const outcomes = await Promise.all(agents.map(async (agent) => {
+    const terminal = atWork[agent].starts({ queue: ['Check the limits'] });
+    const composer = atWork[agent].over(terminal);
+    const told = [await composer.send(session, '\u200b'), await composer.send(session, ' \u00ad\n\u200e'), await composer.btw(session, '\ufeff\u200b')];
+    const sent = [...terminal.sent];
+    return { told, sent, now: (await composer.sendNow(session, '\u200b')).ok, queued: terminal.queued() };
+  }));
+
+  const empty = { ok: false, error: 'empty' };
+  assert.deepEqual(outcomes, agents.map(() => ({ told: [empty, empty, empty], sent: [], now: true, queued: [] })));
+});
 
 test('Claude Code: a side question of any length is asked', async () => {
   const outcome = await claudeIs('busy')(simulatedClaude()).btw(session, 'Is the soil in this bed too dry for tomatoes? '.repeat(40));

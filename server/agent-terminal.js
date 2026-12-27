@@ -2,6 +2,7 @@
 // An agent's terminal in a herdr pane, as the viewer drives it: its screen read, keys pressed, text typed. An agent draws
 // what it was told in its own time, so a step is followed by looks at the screen until it shows what the step was for.
 import { setTimeout as delay } from 'node:timers/promises';
+import { asCompared } from '../public/model/pasted.js';
 import { succeeded } from './herdr.js';
 
 /**
@@ -145,11 +146,12 @@ export async function settleWhileChanging(terminal, ready, watched, { still, mos
 
 /**
  * Text without whitespace, frame bars and ellipses: the terminal wraps and frames lines at its own width. A letter and its
- * accent, two characters in the name of a file on a Mac, are the one letter they make: an agent may show them so.
+ * accent, two characters in the name of a file on a Mac, are the one letter they make, and what nobody sees is left out: an agent
+ * may show them so.
  * @param {string} text
  */
 export function squash(text) {
-  return text.normalize('NFC').replace(/[\s│…]/g, '');
+  return asCompared(text.replace(/[\s│…]/g, ''));
 }
 
 // What a screen shows is compared with a text known to have gone there, or to be in the conversation, as a terminal draws it:

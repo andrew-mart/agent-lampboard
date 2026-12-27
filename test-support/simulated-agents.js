@@ -288,6 +288,17 @@ const withoutLast = (text) => {
   return text.slice(0, text.length - last.length);
 };
 
+/** What nobody sees. Claude Code's box holds it, as a Backspace each tells, but shows none of it, and the model is given none. */
+const unseen = /[\u0080-\u009f\u00ad\u034f\u200b\u2060-\u2064\u3164\ufeff]/g;
+/** So does what turns the direction of the writing, and in the place of some of it the box shows a mark. */
+const turning = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const markedTurning = /[\u202a-\u202e\u2066-\u2069]/g;
+/**
+ * How many characters the key that sends takes out of the box, for its user to look at what is left. Nothing is sent then.
+ * @param {string} box
+ */
+const takenOutOf = (box) => (box.match(turning)?.length ?? 0) + (box.startsWith('/') ? (box.match(unseen)?.length ?? 0) : 0);
+
 /** What the model reads in place of the mark. @param {string} text */
 const asPasted = (text) => `\n\n<pasted_content id="0cf2">\n${text}\n</pasted_content id="0cf2">\n`;
 const pastedPart = /\n*<pasted_content id="0cf2">\n([^]*?)\n<\/pasted_content id="0cf2">\n?/g;
@@ -298,15 +309,16 @@ const isForItsBox = /^[^\S\n]*\S+[^\S\n]+\S/;
 /**
  * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
  * how many are out of view, none of them marked; a shell command with its ! in the mark's place, on the first line in view of a
- * tall one. A letter and an accent of its own show as the one letter they make. The rule over it ends in the session's name, if it
- * was given one.
+ * tall one. A letter and an accent of its own show as the one letter they make, and what nobody sees is left out. The rule over it
+ * ends in the session's name, if it was given one.
  * @param {string} text
  * @param {string | undefined} name
  * @param {number} most - the lines it has room for
  */
 function claudeBox(text, name, most) {
   const forTheShell = text.startsWith('!');
-  const lines = (forTheShell ? text.slice(1) : text).normalize('NFC').split('\n');
+  const shown = (forTheShell ? text.slice(1) : text).replace(markedTurning, '\ufffd').replace(turning, '').replace(unseen, '');
+  const lines = shown.normalize('NFC').split('\n');
   const out = Math.max(0, lines.length - most);
   const [first = '', ...rest] = lines.slice(out);
   const mark = out > 0 ? ' ' : '❯';
@@ -356,7 +368,10 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   /** The pastes whose marks stand in its box, by the mark. @type {Map<string, string>} */
   const pastes = new Map();
   /** What the model is given of the box. */
-  const prompt = () => (pastes.size === 0 ? box : [...pastes].reduce((text, [mark, pasted]) => text.replace(mark, () => asPasted(pasted)), box).trim());
+  const prompt = () => {
+    const words = box.replace(unseen, '').normalize('NFC');
+    return pastes.size === 0 ? words : [...pastes].reduce((text, [mark, pasted]) => text.replace(mark, () => asPasted(pasted)), words).trim();
+  };
   /** The mark of a paste in the place of it. @param {string} text */
   const marked = (text) => {
     const mark = markOf(text, pastes.size + 1);
@@ -403,6 +418,8 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   const isToBeCleared = () => whole() !== '' && Date.now() - escapedAt < 800;
   /** Over its box, the files that the last word there may go on as: the list takes an Esc for itself. */
   let listsFiles = false;
+  /** How many characters it took out of the box, for its user to look at what is left. */
+  let removed = 0;
   /** Its box under a question, words having come for it: it has the keys till it is empty. */
   let underQuestion = false;
   /** Where the words go that come at once: its box, or — line by line, as keys — the question. The first of them tell. */
@@ -420,7 +437,12 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   const listed = ['  ! for shell mode        esc twice to clear input', '  / for commands          shift+tab to cycle modes'];
   const boxShown = () => {
     if (whole() === '' && queue.length > 0) return [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'];
-    const drawn = [...(listsFiles ? ['  + garden.md'] : []), ...(isToBeCleared() ? ['  esc again to clear'] : []), ...boxWith(whole())];
+    const drawn = [
+      ...(listsFiles ? ['  + garden.md'] : []),
+      ...(isToBeCleared() ? ['  esc again to clear'] : []),
+      ...(removed > 0 ? [`  Removed ${removed} invisible characters · review your prompt · enter to send`] : []),
+      ...boxWith(whole()),
+    ];
     return shortcuts ? [...drawn.slice(0, -1), ...listed] : drawn;
   };
   const screens = {
@@ -455,6 +477,11 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
       // a \ right before Enter makes a line break of it
       if (key === 'enter' && box.endsWith('\\')) {
         box = `${box.slice(0, -1)}\n`;
+        return;
+      }
+      removed = key === 'enter' || key === 'ctrl+s' ? takenOutOf(box) : 0;
+      if (removed > 0) {
+        box = box.replace(turning, '').replace(unseen, '');
         return;
       }
       if (key === 'enter' && box === '/model') view = 'models';

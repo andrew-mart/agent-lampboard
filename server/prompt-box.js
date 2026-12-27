@@ -3,6 +3,7 @@
 // or a queue taken out of it. How its box is drawn, and what the agent asks in the box's place, each agent knows of itself.
 // An agent at work may ask something at any moment — whether to run a command — and a key meant for the box would answer
 // it. So a key goes to the box only right after a look that shows the text the key is for.
+import { oneSpaced } from '../public/model/composer.js';
 import { briefLooks, endsDrawn, hasDrawn, isSameDrawn, lettersBehind, lettersDrawn, settleLooks, settleOn, settleWhileChanging, showsEndOf, startsDrawn, stepMs } from './agent-terminal.js';
 
 /**
@@ -189,9 +190,7 @@ export function isAtItsEnd(box, screen, prompt) {
 
 /** @param {string} one @param {string} other */
 export function isSameWords(one, other) {
-  /** @param {string} text */
-  const spaced = (text) => text.normalize('NFC').replace(/\s+/g, ' ').trim();
-  return spaced(one) === spaced(other);
+  return oneSpaced(one) === oneSpaced(other);
 }
 
 /**
