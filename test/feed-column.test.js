@@ -161,16 +161,16 @@ function columnOf(t, { device = 'computer', tabs = ['one', 'two', 'six'], heavy 
       const target = main.querySelector(`.feed-column > ${fingerOn}`);
       assert.ok(target !== null);
       let timeStamp = 0;
-      /** @param {string} type @param {number} by */
+      /** @param {string} type @param {number} [by] - none: lifted, the finger is on the screen no more */
       const touch = (type, by) => {
         const event = new window.Event(type, { bubbles: true, cancelable: true });
-        Object.defineProperties(event, { touches: { value: [{ clientX: 512 + by, clientY: 200 }] }, timeStamp: { value: timeStamp } });
+        Object.defineProperties(event, { touches: { value: by === undefined ? [] : [{ identifier: 0, clientX: 512 + by, clientY: 200 }] }, timeStamp: { value: timeStamp } });
         target.dispatchEvent(event);
         timeStamp += 200;
       };
       touch('touchstart', 0);
       for (const by of across) touch('touchmove', by);
-      return () => touch('touchend', across.at(-1) ?? 0);
+      return () => touch('touchend');
     },
   };
 }
@@ -533,7 +533,7 @@ test('The page not coming to the tab swiped to, the feeds wait no longer than tw
   assert.deepEqual([waiting, done()], [['feeds held', `went to #/${idOf('two')}`], ['feeds go on']]);
 });
 
-test('Swiped again soon after, the feeds wait as long as the finger moves', (t) => {
+test('Swiped again soon after, the feeds wait for that finger, no longer than two seconds after it moved last: nobody may tell that it was lifted', (t) => {
   const { open, passes, done, drawAside } = columnOf(t, { device: 'phone' });
   open('one');
   drawAside(-100)();
@@ -541,9 +541,11 @@ test('Swiped again soon after, the feeds wait as long as the finger moves', (t) 
   done();
 
   drawAside(-100);
-  passes(10_000);
+  passes(1999);
+  const waiting = done();
+  passes(1);
 
-  assert.deepEqual(done(), ['feeds held']);
+  assert.deepEqual([waiting, done()], [['feeds held'], ['feeds go on']]);
 });
 
 // ---------- An app, whose page a phone may discard while it is away

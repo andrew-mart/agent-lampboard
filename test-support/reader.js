@@ -92,17 +92,17 @@ export function createReader({ window: windowNow, device, settled, passes }) {
    */
   const stroke = async (target, from, to, meanwhile) => {
     const { Event } = windowNow();
-    /** @param {string} type @param {readonly [x: number, y: number]} at */
-    const touch = (type, [clientX, clientY]) => {
+    /** @param {string} type @param {readonly [x: number, y: number]} [at] - none: lifted, the finger is on the screen no more */
+    const touch = (type, at) => {
       const event = new Event(type, { bubbles: true, cancelable: true });
-      Object.defineProperty(event, 'touches', { value: [{ clientX, clientY }] });
+      Object.defineProperty(event, 'touches', { value: at === undefined ? [] : [{ identifier: 0, clientX: at[0], clientY: at[1] }] });
       target.dispatchEvent(event);
     };
     touch('touchstart', from);
     touch('touchmove', to);
     await settled();
     await meanwhile?.();
-    touch('touchend', to);
+    touch('touchend');
     await passes(300);
   };
 
