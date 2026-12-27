@@ -178,20 +178,41 @@ function leftAt(tab) {
 }
 
 /**
- * Where a conversation stands in its tab: the one it went on from, and the one its tab runs now, if not this one.
- * @param {History} history
+ * The conversation a session's tab went on from: the last before it of those that can be read.
+ * @template {{ id: string }} Listed
  * @param {string} sessionId
- * @param {(id: string) => boolean} readable — whether the viewer has anything of a session to show
- * @returns {{ earlier: Conversation | undefined, runningNow: Conversation | undefined }}
+ * @param {{ history: History, sessions: readonly Listed[] }} known — sessions: those the viewer has a transcript of
+ * @returns {Listed | undefined}
  */
-export function tabNeighbours(history, sessionId, readable) {
+export function conversationBefore(sessionId, { history, sessions }) {
   const conversations = tabConversations(history, sessionId);
-  const at = conversations.findIndex((conversation) => conversation.id === sessionId);
-  const [first] = conversations;
-  return {
-    earlier: conversations.slice(at + 1).find((conversation) => readable(conversation.id)),
-    runningNow: first !== undefined && first.place.open && first.id !== sessionId ? first : undefined,
-  };
+  const before = conversations.slice(conversations.findIndex(({ id }) => id === sessionId) + 1);
+  return before.map(({ id }) => sessions.find((session) => session.id === id)).find((session) => session !== undefined);
+}
+
+/**
+ * Where a session ran in herdr.
+ * @typedef {object} Ran
+ * @property {string} workspace
+ * @property {string | undefined} tab — its name, if somebody gave it one: the number herdr gives says little
+ * @property {{ id: string, title: string, agent: import('./composer.js').Agent } | undefined} runningNow — the
+ *   conversation its tab went on with, by /clear, /new or /resume typed there, while it runs
+ */
+
+/**
+ * @param {string} sessionId
+ * @param {{ history: History, sessions: readonly { id: string, title: string | undefined, agent: import('./composer.js').Agent }[] }} known
+ * @returns {Ran | undefined} — none for one that was not seen in herdr
+ */
+export function whereItRan(sessionId, { history, sessions }) {
+  const place = history[sessionId];
+  if (place === undefined) return undefined;
+  const ran = { workspace: place.workspace, tab: place.tab !== undefined && /^\d+$/.test(place.tab) ? undefined : place.tab };
+  const [first] = tabConversations(history, sessionId);
+  if (first === undefined || !first.place.open || first.id === sessionId) return { ...ran, runningNow: undefined };
+  // one the list does not have yet is taken for Claude Code's, as a session opened is
+  const { title, agent } = sessions.find(({ id }) => id === first.id) ?? { title: undefined, agent: 'claude' };
+  return { ...ran, runningNow: { id: first.id, title: title ?? 'a new conversation', agent } };
 }
 
 /**

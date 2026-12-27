@@ -12,7 +12,7 @@ import { createComposer } from './view/composer-view.js';
 import { createPromptBoxes } from './view/prompt-box.js';
 import { foldUsageMeters } from './view/usage-folds.js';
 import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
-import { continueOffer, createContinueButton } from './view/continue-button.js';
+import { createContinueButton } from './view/continue-button.js';
 import { listenForCopies } from './view/markdown-copy.js';
 import { commandOf } from './view/command-mentions.js';
 import { pointText } from './view/point-replies.js';
@@ -27,7 +27,7 @@ import { createListCatchUp } from './view/list-catch-up.js';
 import { createPageState } from './view/page-state.js';
 import { sideLinks, openedAt, placeOf, runningSessionFolder } from './model/herdr.js';
 import { createFolders } from './view/folder-offers.js';
-import { tabNeighbours, tabToContinue } from './model/history.js';
+import { whereItRan } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
 import { createFolderFilter } from './view/folder-filter.js';
@@ -53,7 +53,7 @@ import { createOutlines } from './view/outline-view.js';
 import { createOverlays } from './view/overlays.js';
 import { createUnsavedNotice } from './view/unsaved-notice.js';
 import { showPicturesPressed } from './view/picture.js';
-import { askerNames, parseOutcome } from './model/composer.js';
+import { parseOutcome } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
 import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
@@ -81,7 +81,7 @@ import { createDiagnostics } from './view/diagnostics.js';
 import { createSessionList } from './view/session-list.js';
 import { createSidebarHead } from './view/sidebar-head.js';
 import { createTasksView } from './view/tasks-view.js';
-import { createHistoryView, earlierLink } from './view/history-view.js';
+import { createHistoryView, linkToEarlier } from './view/history-view.js';
 import { herdrTabButton } from './view/herdr-tab-button.js';
 import { compactAtBox, exitButton, restartButton } from './view/restart-button.js';
 import { createSessionModelPicker } from './view/session-model-picker.js';
@@ -599,20 +599,6 @@ function createPage() {
       state.change({ listChosen });
     },
   }, overlays);
-  /**
-   * What a tab with nothing running in it goes on with — the conversation that ran there last, or its folder's latest —
-   * named on its Continue (continue-button.js); none, nothing to offer.
-   * @param {Pick<PageNow, 'history' | 'sessions'>} now
-   * @returns {import('./view/continue-button.js').Continuing}
-   */
-  const continuing = (now) => (where) => {
-    const next = tabToContinue(now.history, now.sessions, where);
-    if (next.kind === 'running' || next.kind === 'none') return undefined;
-    const info = listedSession(next.session, now);
-    const named = `“${info?.title ?? 'a conversation'}”`;
-    if (next.kind === 'latest-in-folder') return { title: `Claude Code resumes ${named}, the latest conversation of this tab's folder, as claude --continue does` };
-    return { title: `${info === undefined ? askerNames.claude : askerNames[info.agent]} resumes ${named}, the conversation that ran here last` };
-  };
   const tabBar = createTabBar({ carryOut: herdr.carryOut, open: address.go, folders, lucideTags, toggleKept: herdr.toggleKept, corner: systemMeters.element }, overlays);
   /** What the prompt boxes of the sessions hold, whichever of them is shown. */
   const boxes = createPromptBoxes({
@@ -686,7 +672,7 @@ function createPage() {
     const herdrTab = herdrTabButtonFor(opened);
     const keepLit = keepLitButtonFor(opened);
     // a tab with nothing running in it offers to go on with its conversation, under the terminal's name
-    const going = createContinueButton((tab) => herdr.carryOut('continueTab', { tab }));
+    const going = createContinueButton(opened, (tab) => herdr.carryOut('continueTab', { tab }));
     const system = createSystemRow({ page: window, ...computer.load }, overlays);
     const [tabHistory, branchChanges, { inVsCode, inFileManager }] = [historyButton(historyView), changesButton(opened), computer.folderButtons(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, inFileManager].map(labelled);
@@ -718,7 +704,7 @@ function createPage() {
         herdrTab.show(lit);
         keepLit.show(lit);
       }),
-      state.watch(['layout', 'history', 'sessions'], (now) => going.show(continueOffer(now.layout, opened, continuing(now)))),
+      state.watch(['layout', 'history', 'sessions'], (now) => going.show(now)),
     ];
     currentPane = {
       id: paneId,
@@ -872,18 +858,7 @@ function createPage() {
       onAtPrompt: (at) => {
         if (agent === 'agy') view?.agentAtPrompt(at);
       },
-      // a tab numbered by herdr says little: only a named one is told; the conversation it went on with, while it runs
-      placeOf: () => {
-        const now = state.now();
-        const place = now.history[id];
-        if (place === undefined) return undefined;
-        const ran = { workspace: place.workspace, tab: place.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined };
-        const { runningNow } = tabNeighbours(now.history, id, (one) => listedSession(one, now) !== undefined);
-        if (runningNow === undefined) return { ...ran, runningNow: undefined };
-        // one the list does not have yet is taken for Claude Code's, as a session opened is
-        const info = listedSession(runningNow.id, now);
-        return { ...ran, runningNow: { id: runningNow.id, title: info?.title ?? 'a new conversation', agent: info?.agent ?? 'claude' } };
-      },
+      placeOf: () => whereItRan(id, state.now()),
     });
     const header = createSessionHeader({
       sessionId: id,
@@ -944,12 +919,7 @@ function createPage() {
     });
     /** What is drawn over the feed and beside it as the lists and herdr change. */
     const parts = [
-      // the conversation its tab went on from, once the list has it
-      state.watch(['history', 'sessions', 'minute'], (now) => {
-        const { earlier } = tabNeighbours(now.history, id, (one) => listedSession(one, now) !== undefined);
-        const listed = earlier && listedSession(earlier.id, now);
-        view.setLead(listed && earlierLink({ id: listed.id, title: listed.title ?? 'Untitled', activeAt: listed.activeAt }, Date.now()));
-      }),
+      state.watch(['history', 'sessions', 'minute'], (now) => view.setLead(linkToEarlier(id, now))),
       state.watch(['sessions', 'layout'], (now) => {
         header.updatePlace(sessionPlace(id, now));
         sides.show(now.layout, listedSession(id, now)?.side);
