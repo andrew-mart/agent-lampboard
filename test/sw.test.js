@@ -22,6 +22,7 @@ const origin = 'https://viewer.example';
  * @typedef {object} World
  * @property {Readonly<Record<string, Answered | (() => Promise<Answered>)>>} [viewer] What is at each address, by its path.
  * @property {Readonly<Record<string, Readonly<Record<string, Answered>>>>} [held] What the browser's caches hold, by the cache's name and the path.
+ * @property {Readonly<Record<string, Answered>>} [remembered] What the browser has in the cache of its own, and gives in the viewer's place, but for a request with a tag or one that is to pass it by.
  * @property {boolean} [isFull] The browser stores nothing more.
  * @property {boolean} [isForbidden] The browser lets the worker have no cache at all.
  * @property {boolean} [isSlow] Whatever is waited for a while for has not come by then.
@@ -98,7 +99,7 @@ function cachesOf({ held = {}, isFull = false, isForbidden = false }) {
 
 /** The page's service worker, running in this world. @param {World} world */
 function startWorker(world) {
-  const { viewer = {}, isSlow = false } = world;
+  const { viewer = {}, remembered = {}, isSlow = false } = world;
   /** @type {string[]} */
   const asked = [];
   const kept = cachesOf(world);
@@ -111,10 +112,12 @@ function startWorker(world) {
       URL,
       Response,
       Headers,
-      /** @param {string | { url: string }} input @param {{ headers?: Record<string, string> }} [init] */
+      /** @param {string | { url: string }} input @param {{ headers?: Record<string, string>, cache?: RequestCache }} [init] */
       fetch: async (input, init) => {
         const path = pathOf(input);
         const tag = init?.headers?.['If-None-Match'];
+        const ofBrowser = tag === undefined && init?.cache === undefined ? remembered[path] : undefined;
+        if (ofBrowser !== undefined) return responseOf(ofBrowser);
         asked.push(tag === undefined ? path : `${path} if not ${tag}`);
         const there = viewer[path];
         const answered = typeof there === 'function' ? await there() : (there ?? { body: 'Not found', status: 404, type: 'text/plain' });
@@ -223,6 +226,19 @@ test('A file by the word of another build than its address names does not come, 
 
   // to the page that request failed on its way: Response.error()
   assert.deepEqual([other, fromAnother.held('viewer-files'), answer?.body, mended.held('viewer-files')], [{ status: 0, body: '' }, [], 'export const feed = 1;', [`${feed} by beef01`]]);
+});
+
+// Such a viewer was put back for a while. The browser is told to keep what it gave for a year, and the build has the same addresses again
+test('A file of another build that the browser remembers at an address is not taken for its own: the viewer is asked', async () => {
+  const feed = '/b/beef01/view/feed.js';
+  const { ask, held } = startWorker({
+    viewer: { [feed]: { body: 'export const feed = 1;', by: 'beef01' } },
+    remembered: { [feed]: { body: 'export const feed = 2;', by: 'c0ffee' } },
+  });
+
+  const answer = await ask(feed);
+
+  assert.deepEqual([answer?.body, held('viewer-files')], ['export const feed = 1;', [`${feed} by beef01`]]);
 });
 
 test('The refusal of a viewer that has another build reaches the page as it is', async () => {

@@ -145,9 +145,8 @@ async function pageFile(event, url) {
   const address = url.pathname + url.search;
   const { file, state } = await fileOfBuild(files, address);
   if (state === 'new') event.waitUntil(files.keep(address, file.clone()));
-  // the file of another build, as an older viewer answers with, would run among the page's own
-  if (state === 'foreign' && file.ok && wordOn(file) !== null) return Response.error();
-  return file;
+  // another build's would run among the page's own
+  return isOfAnother(file, buildOf(address)) ? Response.error() : file;
 }
 
 /**
@@ -165,7 +164,7 @@ async function fileOfBuild(files, address) {
   if (kept !== undefined && wordOn(kept) === build) return { file: kept, state: 'kept' };
   const same = kept !== undefined && wordOn(kept) !== null ? kept : await keptOfAnotherBuild(files, address);
   const tag = same?.headers.get('ETag') ?? null;
-  const response = await fetch(address, tag === null ? {} : { headers: { 'If-None-Match': tag } });
+  const response = await fetchOfBuild(address, build, tag === null ? {} : { headers: { 'If-None-Match': tag } });
   if (build === undefined || wordOn(response) !== build) return { file: response, state: 'foreign' };
   if (same === undefined || response.status !== 304) return { file: response, state: response.ok ? 'new' : 'foreign' };
   // a response of its own: the kept one's address would be the module's, its imports read from the build before
@@ -174,6 +173,18 @@ async function fileOfBuild(files, address) {
   headers.delete('Content-Length');
   headers.set('X-Viewer-Build', build);
   return { file: new Response(same.body, { headers }), state: 'new' };
+}
+
+/**
+ * What comes for a file: from the browser's own cache too, unless that has another build's there. An older viewer, put back for
+ * a while, leaves such files in it for a year (isOfAnother); and once this build is back, its files have the addresses they had.
+ * @param {string} address
+ * @param {string | undefined} build
+ * @param {RequestInit} asked
+ */
+async function fetchOfBuild(address, build, asked) {
+  const response = await fetch(address, asked);
+  return isOfAnother(response, build) ? fetch(address, { ...asked, cache: 'reload' }) : response;
 }
 
 /** The builds that files are kept of, or may be by now. @type {Promise<Set<string>> | undefined} */
@@ -229,6 +240,16 @@ async function trim(store, limit) {
  */
 function wordOn(response) {
   return response.headers.get('X-Viewer-Build');
+}
+
+/**
+ * Whether it is a file, and another build's than was asked for: an older viewer gives its own, whatever build the address names.
+ * @param {Response} response
+ * @param {string | undefined} build
+ */
+function isOfAnother(response, build) {
+  const word = wordOn(response);
+  return response.ok && word !== null && word !== build;
 }
 
 /**
