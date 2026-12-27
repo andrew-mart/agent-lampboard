@@ -11,7 +11,7 @@ import { isRecord, text } from '../public/model/narrow.js';
 import { parseSteps, recordStep, stepOf } from '../public/model/notes-history.js';
 import { changeNotes, changesFrom, parseNotes } from '../public/model/notes.js';
 import { parsePins, pinKey } from '../public/model/pins.js';
-import { createStateFile } from './state-file.js';
+import { createStateFile, fileBehind } from './state-file.js';
 import { createTurns } from './turns.js';
 
 /**
@@ -21,6 +21,8 @@ import { createTurns } from './turns.js';
  * @typedef {{ name: string, notes: readonly Note[], pins: readonly Pin[], history: readonly NoteStep[] }} Desk — the
  *   pins' paths whole
  * @typedef {{ ok: true, path: string } | { ok: false, error: 'exists' }} DeskMoved
+ * @typedef {{ left: readonly Note[] | undefined }} NoteMoved — left: the notes that stay on its desk; undefined where nothing
+ *   was moved, for there is no such note, or no such desk to put it on
  */
 
 /**
@@ -39,6 +41,9 @@ import { createTurns } from './turns.js';
  *   the names of its pins stay as they are there. When its file cannot go from the old place, the desk stays there, and
  *   nowhere else. But if someone has changed it at the new place already, it stays at the new one, and the old file is left
  *   behind
+ * @property {(path: string, id: string, to: string) => Promise<NoteMoved | undefined>} moveNote — puts a note of a desk on
+ *   another one. It is there before it goes from here, with what is written in it meanwhile. If the other desk has the note
+ *   from an earlier time and it says something else there, both texts are kept
  *
  * @typedef {(from: string, to: string) => Promise<unknown>} FollowDesk — makes everyone who knows the desk by its path know
  *   the new one. It is called while the desk is at both places, and the other way round when the desk has to stay
@@ -93,8 +98,8 @@ export function createDeskFiles() {
     return file;
   };
   /**
-   * Moves go one after another. Each holds the file that the desk leaves while it waits for the one it goes to, so two that
-   * cross would wait for each other.
+   * Moves go one after another, of desks and of notes. Each holds the file that something leaves while it waits for the one it
+   * goes to, so two that cross would wait for each other.
    */
   const inTurn = createTurns();
 
@@ -180,6 +185,23 @@ export function createDeskFiles() {
         }
         return taken === undefined ? undefined : { ok: true, path: target };
       }),
+    moveNote: (path, id, to) =>
+      inTurn(async () => {
+        if ((await fileBehind(path)) === (await fileBehind(to))) return { left: undefined };
+        /** The note as the other desk was given it last. @type {readonly Note[]} */
+        let given = [];
+        // One change of the desk that the note leaves, as the move of a desk is. It is made again when another viewer has changed
+        // the desk meanwhile: so the note goes from here as it is there, and not otherwise
+        const desk = await fileAt(path).change(async (held) => {
+          const now = held?.notes.filter((note) => note.id === id) ?? [];
+          if (held === undefined || now.length === 0) return held;
+          const there = await fileAt(to).change((other) => (other === undefined ? undefined : withNotesFrom(other, { before: given, now })));
+          if (there === undefined) return held;
+          given = now;
+          return withNoteChange(held, { action: 'remove', id });
+        });
+        return desk === undefined ? undefined : { left: given.length === 0 ? undefined : desk.notes };
+      }),
   };
 }
 
@@ -196,18 +218,27 @@ export function withNoteChange(desk, change) {
 }
 
 /**
+ * Gives a desk what was changed of its notes on another one.
+ * @param {Desk} desk
+ * @param {{ before: readonly Note[], now: readonly Note[] }} other — is told at changesFrom
+ * @returns {Desk}
+ */
+function withNotesFrom(desk, other) {
+  return changesFrom(desk.notes, other).reduce(withNoteChange, desk);
+}
+
+/**
  * Gives a desk what was changed on it at another place where it was as well.
  * @param {Desk} desk
  * @param {{ before: Desk, now: Desk }} other — the desk there, as it was at both places, and as it is
  * @returns {Desk}
  */
 function withChangesFrom(desk, { before, now }) {
-  const changed = changesFrom(desk.notes, { before: before.notes, now: now.notes }).reduce(withNoteChange, desk);
   /** @param {readonly Pin[]} pins @param {Pin} pin */
   const isAmong = (pins, pin) => pins.some(({ path }) => pinKey(path) === pinKey(pin.path));
   const pinnedThere = now.pins.filter((pin) => !isAmong(before.pins, pin) && !isAmong(desk.pins, pin));
   const left = desk.pins.filter((pin) => isAmong(now.pins, pin) || !isAmong(before.pins, pin));
-  return { ...changed, pins: [...pinnedThere, ...left] };
+  return { ...withNotesFrom(desk, { before: before.notes, now: now.notes }), pins: [...pinnedThere, ...left] };
 }
 
 /** @param {string} path */

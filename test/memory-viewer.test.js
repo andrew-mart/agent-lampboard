@@ -102,6 +102,9 @@ const questions = [
   ['GET /api/notes/history', there],
   ['POST /api/notes/move', { ...there, id: 'Release-0', to: '/home/ann/.desks/Ideas.json' }],
   ['POST /api/notes/move', { ...there, id: 'Release-0', to: '/home/ann/.desks/None.json' }],
+  // back again, with other words in it, it goes to the desk that has it
+  ['POST /api/notes', { ...there, change: { action: 'add', note: { id: 'Release-0', text: 'Ask Ben again', at: todo.at, shown: 'panel' } } }],
+  ['POST /api/notes/move', { ...there, id: 'Release-0', to: '/home/ann/.desks/Ideas.json' }],
   ['POST /api/file/create', { path: todo.path, content: 'Write tests', replace: false }],
   ['POST /api/file/create', { path: todo.path, content: 'Write tests', replace: false }],
   ['POST /api/file/create', { path: todo.path, content: 'Write more tests', replace: true }],
@@ -114,6 +117,7 @@ const questions = [
   ['POST /api/pins', { ...there, change: { action: 'add', pin: todo } }],
   ['GET /api/pins', { session: older.id }],
   ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/Ideas.json' }],
+  ['GET /api/notes', there],
   ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/None.json' }],
   ['POST /api/desk', { ...there, action: 'create', name: 'New one' }],
   ['POST /api/desk', there],
@@ -222,14 +226,17 @@ function differences(own, real, way = '') {
   return Object.keys({ ...own, ...real }).flatMap((name) => differences(own[name], real[name], `${way}.${name}`));
 }
 
-/** What two computers name differently: a run of theirs, a version of a file, a terminal, a step in the notes' history. */
+/**
+ * What two computers name differently: a run of theirs, a version of a file, a terminal, a step in the notes' history, a note
+ * for words that did not go into the one they were written in.
+ */
 const madeThere = new Set(['instance', 'version', 'terminal', 'project', 'at']);
 /** An answer to compare: a number stands for any number, words for any words. @param {{ status: number, text: string }} answer */
 function read({ status, text }) {
   if (!/^[[{]/.test(text)) return { status, words: 'plain' };
   /** @this {Record<string, unknown>} @param {string} key @param {unknown} value */
   function alike(key, value) {
-    return typeof value === 'number' || madeThere.has(key) || (key === 'id' && 'action' in this) ? typeof value : value;
+    return typeof value === 'number' || madeThere.has(key) || (key === 'id' && ('action' in this || 'writtenIn' in this)) ? typeof value : value;
   }
   return { status, json: JSON.parse(text, alike) };
 }

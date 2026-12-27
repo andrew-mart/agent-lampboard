@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from 'node:path';
 import { atEveryMoment, lockForReplacing } from '../test-support/file-system.js';
 import { tempDir } from '../test-support/temp-dir.js';
+import { undoStep } from '../public/model/notes-history.js';
+import { markOf } from '../public/model/notes.js';
 import { createDeskFiles, deskPathIn } from '../server/desk-files.js';
 import { createDesks } from '../server/desks.js';
 
@@ -330,6 +332,89 @@ test('A desk is shown all the while it is moved', async (t) => {
   }, { apart: true });
 
   assert.deepEqual(moments.map(({ left }) => left), moments.map(() => ({ notes: ['First'], desk: 'orders' })));
+});
+
+/** A note to be moved from the desk of a session onto that of another one, the shop's. */
+async function noteToMove() {
+  const { desks, open, folder, deskOf } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' }, next: { startedIn: 'shop', workspace: 'shop' } });
+  await desks.changeNotes('task', { action: 'add', note: note('n1', 'Keep') });
+  await desks.changeNotes('task', { action: 'add', note: note('n2', 'Rent') });
+  await desks.changeNotes('next', { action: 'add', note: note('n3', 'Food') });
+  const shop = (await deskOf('next'))?.path ?? '';
+  return {
+    desks,
+    open,
+    folder,
+    shop,
+    move: () => desks.moveNote('task', 'n2', shop),
+    /** What is on the desk that the note is moved from, wherever it is, and on the shop's: "Keep / Rent, Food". */
+    async shown() {
+      const files = createDeskFiles();
+      const here = (await files.read(deskPathIn(folder('acme'), 'orders'))) ?? (await files.read(deskPathIn(folder('notes'), 'orders')));
+      return [here, await files.read(shop)].map((desk) => desk?.notes.map(({ text }) => text).join(', ')).join(' / ');
+    },
+  };
+}
+
+test('A note that was put back and written on, and is moved to the other desk once more, takes nothing away there', async () => {
+  const { desks, move, shown } = await noteToMove();
+  await move();
+  const [removal] = await desks.history('task');
+  assert.ok(removal !== undefined);
+  await desks.changeNotes('task', undoStep(removal));
+  const putBack = await shown();
+  await desks.changeNotes('task', { action: 'edit', id: 'n2', text: 'Rent, Ann' });
+
+  await move();
+
+  assert.deepEqual([putBack, await shown()], ['Keep, Rent / Rent, Food', 'Keep / Rent, Ann, Rent, Food']);
+});
+
+/**
+ * Something else done in the middle of the note's move.
+ * @typedef {object} Meanwhile
+ * @property {string} what
+ * @property {(desks: import('../server/desks.js').Desks, places: { shop: string, elsewhere: string }) => Promise<unknown>} act
+ * @property {readonly string[]} become - what may be on the two desks after both
+ */
+for (const { what, act, become } of /** @type {Meanwhile[]} */ ([
+  // the note is not on the session's desk any more, if that is the shop's before it is looked for
+  { what: 'its session takes up the other desk', act: (desks, { shop }) => desks.choose('task', shop), become: ['Keep / Rent, Food', 'Rent, Keep / Food'] },
+  { what: 'its desk is moved', act: (desks, { elsewhere }) => desks.move('task', elsewhere), become: ['Keep / Rent, Food'] },
+  // words that come once the note has gone are a note of their own
+  {
+    what: 'it is written on',
+    act: (desks) => desks.changeNotes('task', { action: 'edit', id: 'n2', text: 'Rent, Ann', over: markOf('Rent'), apart: { id: 'n4', at: '2026-10-31T09:01:00.000Z', shown: 'inline' } }),
+    become: ['Keep / Rent, Ann, Food', 'Rent, Ann, Keep / Rent, Food'],
+  },
+])) {
+  test(`Nothing is lost of a note that is moved to another desk while ${what}`, async (t) => {
+    for (const inAnotherViewer of [false, true]) {
+      const moments = await atEveryMoment(t, async () => {
+        const { desks, open, folder, shop, move, shown } = await noteToMove();
+        const other = inAnotherViewer ? open() : desks;
+        /** @type {unknown} */
+        let told;
+        return {
+          work: async () => void (told = await move()),
+          other: () => act(other, { shop, elsewhere: folder('notes') }),
+          left: async () => ({ isMoved: told !== undefined, shown: await shown() }),
+        };
+      }, { apart: inAnotherViewer });
+
+      const wrong = moments.filter(({ left }) => !become.includes(left.shown) || left.isMoved !== left.shown.includes('/ Rent'));
+      assert.deepEqual(wrong, [], inAnotherViewer ? 'in another viewer' : 'in this viewer');
+    }
+  });
+}
+
+// Each move holds the desk that the note leaves, and waits for the one it goes to: at once, the two would wait for each other.
+test("Two notes that go to each other's desks at once both get there", { timeout: 20_000 }, async () => {
+  const { desks, folder, move, shown } = await noteToMove();
+
+  await Promise.all([move(), desks.moveNote('next', 'n3', deskPathIn(folder('acme'), 'orders'))]);
+
+  assert.equal(await shown(), 'Food, Keep / Rent');
 });
 
 test('A note stays on its desk when the one it is to go to is not there any more', async () => {

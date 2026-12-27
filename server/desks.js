@@ -218,22 +218,14 @@ export function createDesks({ registry, files, place }) {
       return moved ?? { ok: false, error: 'no-desk' };
     },
     /**
-     * Puts a note of the session's desk on another one. It is there before it goes from here, so nothing is lost on the way.
+     * Puts a note of the session's desk on another one.
      * @param {string} sessionId @param {string} noteId @param {string} to — the other desk's file
      * @returns {Promise<readonly Note[] | undefined>} — the notes left; none where there is no such note or desk
      */
     async moveNote(sessionId, noteId, to) {
       const where = await place(sessionId);
-      if (where === undefined) return undefined;
-      const from = await atDesk(where, async (path) => {
-        if (path === undefined) return undefined;
-        const desk = await files.read(path);
-        return desk === undefined ? undefined : { path, note: desk.notes.find((one) => one.id === noteId) };
-      });
-      if (from?.note === undefined || (await fileBehind(from.path)) === (await fileBehind(to))) return undefined;
-      const { note } = from;
-      if ((await files.change(to, (desk) => withNoteChange(desk, { action: 'add', note }))) === undefined) return undefined;
-      return (await changeDesk(where, (desk) => withNoteChange(desk, { action: 'remove', id: noteId })))?.notes;
+      const moved = where === undefined ? undefined : await atDesk(where, async (path) => (path === undefined ? undefined : files.moveNote(path, noteId, to)));
+      return moved?.left;
     },
   };
 }
