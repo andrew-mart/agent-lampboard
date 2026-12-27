@@ -558,6 +558,27 @@ for (const { beans } of agents) {
   });
 }
 
+// "It runs outside herdr" would send the reader to look for it elsewhere
+for (const { beans, apples } of agents) {
+  test(`${beans.agent}: a session is told to be outside herdr only once herdr tells what runs in its panes`, async () => {
+    const herdr = simulatedHerdr();
+    herdr.open('w1', beans);
+    let isTold = false;
+    const { view } = viewerOver(
+      { ...herdr, run: async (args) => (isTold || args[1] !== 'process-info' ? herdr.run(args) : { ok: false, error: 'timed out', missing: false }) },
+      { refreshMs: 0, elsewhere: [apples] },
+    );
+    /** @type {string[][]} */
+    const found = [];
+    for (const tells of [false, true, false]) {
+      isTold = tells;
+      found.push([(await view.find(beans.id)).kind, (await view.find(apples.id)).kind]);
+    }
+
+    assert.deepEqual(found, [['no-herdr', 'no-herdr'], ['pane', 'outside-herdr'], ['no-herdr', 'no-herdr']]);
+  });
+}
+
 test('A session closed is told so with nothing asked of herdr', async () => {
   const herdr = simulatedHerdr();
   herdr.open('w1', agents[0].apples);
