@@ -292,6 +292,65 @@ test('What waits stays so while the viewer is out of reach, and in the box shown
 
 // ---------- Pictures
 
+test('A prompt with a picture that was not answered goes under the id it had when it is sent again, and under another once it is changed', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  await page.box.attach([picture('shot.png')]);
+  page.write('Look at this');
+  const first = await uploaded(page);
+  await first.fail();
+  const back = [page.shown().text, page.shown().images.length];
+  /** Sent once more, and not answered again. */
+  const unanswered = async () => {
+    page.box.send();
+    await settled();
+    const request = page.viewer.next('POST /api/send');
+    await request.fail();
+    return request.body.id;
+  };
+
+  /** The same words sent with one more picture. */
+  const withAnother = async () => {
+    await page.box.attach([picture('another.png')]);
+    page.box.send();
+    const request = await uploaded(page);
+    await request.fail();
+    return request.body.id;
+  };
+
+  const again = await unanswered();
+  page.box.type('Look at this too');
+  const inOtherWords = await unanswered();
+  const ofTwo = await withAnother();
+  const [shot] = page.shown().images;
+  assert.ok(shot);
+  page.box.detach(shot);
+  const ofOthers = await withAnother();
+
+  assert.deepEqual(back, ['Look at this', 1]);
+  assert.equal(again, first.body.id, 'the viewer types it once under its id');
+  assert.equal(new Set([again, inOtherWords, ofTwo, ofOthers]).size, 4, 'it would take what is new for typed');
+});
+
+test('A prompt with a picture sent anew after it was taken is another prompt', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  const shot = picture('shot.png');
+  await page.box.attach([shot]);
+  page.write('Look at this');
+  const first = await uploaded(page);
+  await first.fail();
+  page.box.send();
+  await settled();
+  await page.viewer.next('POST /api/send').answer(taken);
+
+  await page.box.attach([shot]);
+  page.write('Look at this');
+  const anew = await uploaded(page);
+
+  assert.notEqual(anew.body.id, first.body.id);
+});
+
 test('What was not answered is said: of a prompt with pictures, that it stays in the box; of the queue sent on, no more than that', async (t) => {
   const page = openPage(t, { agent: 'codex' });
   await page.open({ ...busy, queued: ['Then commit'] });

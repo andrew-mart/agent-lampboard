@@ -213,6 +213,12 @@ function createPromptBox(session, page) {
     return { sent: words.text === '' ? await send() : await outbox.carry(words.id, words.text, send), images };
   };
   /**
+   * The prompt that came back unanswered, with its pictures. It may have been typed: sent again as it is, it goes under the
+   * id it had, for the viewer to type it once.
+   * @type {Prompt | undefined}
+   */
+  let unanswered;
+  /**
    * A prompt goes, whatever the page shows meanwhile. Until it is known how it went, the browser keeps it for a page opened
    * after this one: to be sent again by the outbox, or, with pictures, as words in the box.
    * @param {Prompt} prompt
@@ -224,6 +230,7 @@ function createPromptBox(session, page) {
     signal('sending');
     set({ ...left, sending: { text, images, upload: undefined }, notice: undefined });
     const { sent, images: imagesNow } = await deliver(prompt);
+    unanswered = sent.kind === 'unanswered' && hasPictures ? prompt : undefined;
     signal(sent.kind === 'taken' ? 'sent' : 'arrow');
     if (sent.kind === 'taken') {
       set({ sending: undefined, wasCut: false });
@@ -255,7 +262,8 @@ function createPromptBox(session, page) {
     if (!terminal.isReachable) return lineUp(text, 'The viewer is out of reach: the prompt waits here and goes once the viewer is back.');
     // the outbox keeps words alone, not the way they were to go
     if (images.length === 0 && !isNow && !throughFile && isLineToGo()) return lineUp(text, 'The prompt waits here and goes after those sent before it.');
-    void go({ id: newId(), text, images, ...(isNow ? { now: true } : {}), ...(throughFile ? { throughFile: true } : {}) }, { text: '', images: [] });
+    const id = unanswered !== undefined && isSamePrompt(unanswered, { text, images }) ? unanswered.id : newId();
+    void go({ id, text, images, ...(isNow ? { now: true } : {}), ...(throughFile ? { throughFile: true } : {}) }, { text: '', images: [] });
   };
   /** @param {string} words @param {string} why */
   const lineUp = (words, why) => {
@@ -453,6 +461,14 @@ function createPromptBox(session, page) {
     closeAside: side.close,
     ...commands,
   };
+}
+
+/**
+ * @param {Prompt} one
+ * @param {{ text: string, images: readonly AttachedImage[] }} other
+ */
+function isSamePrompt(one, other) {
+  return one.text === other.text && one.images.length === other.images.length && one.images.every(({ blob }, at) => blob === other.images[at]?.blob);
 }
 
 /** The pictures being read once one more of them is: none, as the last one is. @param {NonNullable<Held['reading']>} reading */
