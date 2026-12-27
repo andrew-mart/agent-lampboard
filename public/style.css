@@ -5332,7 +5332,7 @@ table.diff tr.gap td {
 }
 
 /* A terminal's tab beside the one shown, swiped in: its live terminal is not drawn ahead, a card names it until it is
-   shown (swipe-along.js) */
+   shown (feed-column.js) */
 .feed-column > .tab-card {
   display: flex;
   flex-direction: column;

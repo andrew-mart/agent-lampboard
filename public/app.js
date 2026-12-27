@@ -42,7 +42,7 @@ import { createDocDock } from './view/doc-dock.js';
 import { rewindMessage } from './model/rewind.js';
 import { createOutlines } from './view/outline-view.js';
 import { createOverlays } from './view/overlays.js';
-import { createUnsavedNotice } from './view/unsaved-notice.js';
+import { createNotices } from './view/notices.js';
 import { showPicturesPressed } from './view/picture.js';
 import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
@@ -87,8 +87,6 @@ const main = byId('main', HTMLElement);
 const emptyState = byId('empty-state', HTMLElement);
 /** What is open over the page, and in what order: Escape closes the one opened last (view/overlays.js). */
 const overlays = createOverlays();
-const updateNotice = createUpdateNotice();
-createUnsavedNotice();
 // Out of the viewer's reach — the computer is off — the page shows what it saved: the session list and the sessions'
 // feeds (view/offline-store.js); it reconnects by itself.
 const offline = openOfflineStore();
@@ -119,7 +117,6 @@ const feedHub = createFeedHub({
   // the viewer pings every 15 s
   silentMs: 25_000,
 });
-const offlineNotice = createOfflineNotice();
 
 // In the iPhone's home-screen app another session takes the place of the one shown, with no page to go back to: the
 // swipe from the left edge — Back there, which at times leaves the page frozen under a picture of the one before — is
@@ -199,10 +196,9 @@ const systemMeters = createSystemMeters({ readProcesses: computer.load.readProce
 const folders = createFolders(machine, () => state.now().history);
 /** The other computers whose files open here. */
 const otherComputers = createOtherComputers(machine, async () => parseComputersNow(await askViewer('/api/computers')));
+createNotices(state);
 const page = createPage();
-state.watch(['build'], ({ build }) => updateNotice.check(build));
 state.watch(['isInReach'], ({ isInReach }) => {
-  offlineNotice.hidden = isInReach;
   // prompts waiting for the viewer go once it answers: those left by a page closed out of its reach as this one opens
   if (isInReach) page.sendWaiting();
 });
@@ -770,25 +766,6 @@ function createPage() {
 }
 
 /**
- * After the viewer is updated, a page opened earlier keeps running the old code — and on a phone there is no gesture
- * to reload it. The page knows its build from its own URL (/b/<build>/app.js) and offers to reload once the server
- * names another build.
- */
-function createUpdateNotice() {
-  const ownBuild = /\/b\/([0-9a-f]+)\//.exec(import.meta.url)?.[1];
-  const reload = h('button', { className: 'update-reload', text: 'Reload', attrs: { type: 'button' } });
-  reload.addEventListener('click', () => location.reload());
-  const element = h('div', { className: 'update-notice', attrs: { role: 'status', hidden: '' } }, [h('span', { text: 'The viewer was updated' }), reload]);
-  document.body.append(element);
-  return {
-    /** @param {string | null} serverBuild — the X-Viewer-Build header of a reply */
-    check(serverBuild) {
-      if (ownBuild !== undefined && serverBuild !== null && serverBuild !== ownBuild) element.hidden = false;
-    },
-  };
-}
-
-/**
  * The documents shown or put away changed: the dock under the feed shows those put away, and how busy the computer is
  * gives way in the tabs' corner while the side panel shows one.
  */
@@ -819,16 +796,6 @@ async function keepPageForOffline() {
  */
 async function readPhrases() {
   return parsePhrases(await askViewer('/api/phrases'));
-}
-
-/** A strip at the top of the page while the viewer is out of reach. */
-function createOfflineNotice() {
-  const element = h('div', { className: 'offline-notice', title: 'The viewer is out of reach: the sessions saved in this browser can be read, and prompts sent, notes and whatever else you change wait here to go once it is back. It reconnects by itself.', attrs: { role: 'status', hidden: '' } }, [
-    h('span', { className: 'offline-dot' }),
-    h('span', { text: 'Offline · reading saved copies' }),
-  ]);
-  document.body.append(element);
-  return element;
 }
 
 /**
