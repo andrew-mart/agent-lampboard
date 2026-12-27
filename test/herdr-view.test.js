@@ -1925,6 +1925,20 @@ for (const { what, pane, deps, line } of [
   });
 }
 
+// Claude Code takes a session's name as well as its id, claude --resume "Water the beans" --fork-session: that is no word to type
+// into a shell, and one started anew would have nothing of what is in the copy
+test('A copy made of a session told by its name is neither restarted nor copied before its first message', async () => {
+  const pane = { argv: ['claude', '--resume', 'Water the beans; reboot', '--fork-session'] };
+  const [restarted, copied] = [runningTab({ pane }, { hasTranscript: async () => false }), runningTab({ pane }, { hasTranscript: async () => false })];
+
+  const outcomes = [await restarted.view.carryOut('restartSession', { session: running, variables: 'none', launcher: 'as-it-ran' }), await copied.view.carryOut('duplicateTab', { tab: 'w2:t1' })];
+
+  assert.deepEqual(
+    { outcomes, ended: restarted.ended, typed: [restarted.typed(), copied.typed()] },
+    { outcomes: [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [], typed: [[], []] },
+  );
+});
+
 // A model's name may hold brackets, which zsh takes for a pattern: it finds no such file and starts nothing
 test('restart_Should_QuoteAModelsName_ForTheShell', async () => {
   const { view, typed } = runningTab({}, { claudeGptCommand: 'claude-via-gpt', claudeModelOf: async () => ({ model: 'gpt-6-sol[1m]', at: 1 }) });
