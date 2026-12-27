@@ -16,8 +16,6 @@ import { parseEditorCommand } from '../server/editor.js';
  * @typedef {{ text: string, command: import('../server/editor.js').EditorCommand }} Editor — text: as it was given
  */
 
-export const defaultPort = 7788;
-
 /** Flags that each select the action of the same name; with none of them — serve. */
 const actionFlags = /** @type {const} */ (['background', 'stop', 'restart', 'install-shortcut', 'help', 'version']);
 
@@ -133,7 +131,7 @@ function parseOptions(argv) {
     strict: true,
     tokens: true,
     options: {
-      port: { type: 'string', short: 'p', default: String(defaultPort) },
+      port: { type: 'string', short: 'p', default: '7788' },
       palette: { type: 'string', default: 'clay' },
       'public-url': { type: 'string', multiple: true, default: [] },
       'no-open': { type: 'boolean', default: false },
