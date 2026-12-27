@@ -23,15 +23,14 @@ import { revalidatedPoll } from './view/revalidated-polls.js';
 import { createDrawers } from './view/drawers.js';
 import { afterDrawing } from './view/after-drawing.js';
 import { pollWhileShown } from './view/polling.js';
-import { downloadAddress } from './model/download-address.js';
 import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown, watchTableScroll } from './view/edge-swipe.js';
 import { createFeedPager } from './view/feed-pager.js';
 import { createSwipeAlong } from './view/swipe-along.js';
-import { createPageAddress } from './view/page-address.js';
+import { createPageAddress, isHomeScreenApp } from './view/page-address.js';
 import { createListCatchUp } from './view/list-catch-up.js';
 import { createPageState } from './view/page-state.js';
 import { sideLinks, openedAt, parseHerdrLayout, placeOf, runningSessionFolder, tabBeside } from './model/herdr.js';
-import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder } from './model/folders.js';
+import { createFolders } from './view/folder-offers.js';
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
@@ -47,7 +46,6 @@ import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js'
 import { afterLook, agentTold } from './model/after-look.js';
 import { answersSeen, keepToggled } from './model/lamps.js';
 import { createChime } from './view/chime.js';
-import { lookUpName } from './model/name-lookup.js';
 import { noteFilePath, parseFileCreated } from './model/notes.js';
 import { createKeptLamps, createSeenAnswers } from './view/lamp-marks.js';
 import { mountTerminal } from './view/terminal-view.js';
@@ -65,7 +63,7 @@ import { createViewerStore } from './view/viewer-store.js';
 import { createUnsavedNotice } from './view/unsaved-notice.js';
 import { createPinsView } from './view/pins-view.js';
 import { showPicturesPressed } from './view/picture.js';
-import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
+import { scopesOf } from './model/pins.js';
 import { createNotesView } from './view/notes-view.js';
 import { createDeskView } from './view/desk-view.js';
 import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
@@ -82,10 +80,10 @@ import { createNotesHistoryPanel } from './view/notes-history-view.js';
 import { h } from './view/dom.js';
 import { createFilePanel } from './view/file-panel.js';
 import { parseBranchChanges, parseFileDiff } from './model/branch-changes.js';
-import { parseFileLinks, parseFolderListing, parseSearchFound, parseUploadOutcome, projectOfFile } from './model/project.js';
+import { projectOfFile } from './model/project.js';
+import { browsed, browsedProjectAt, pathsOnDisk, projectAt } from './view/viewer-files.js';
 import { createFileIcons } from './view/file-icons.js';
 import { parseMachine } from './model/machine.js';
-import { asListing, parseBrowsed } from './model/browse.js';
 import { parseComputersNow } from './model/computers.js';
 import { tabName } from './model/tab-name.js';
 import { vscodeAddress } from './model/vscode.js';
@@ -165,7 +163,7 @@ createUnsavedNotice();
 // Out of the viewer's reach — the computer is off — the page shows what it saved: the session list and the sessions'
 // feeds (view/offline-store.js); it reconnects by itself.
 const offline = openOfflineStore();
-const homeScreenApp = 'standalone' in navigator && navigator.standalone === true;
+const homeScreenApp = isHomeScreenApp();
 const standalone = homeScreenApp || matchMedia('(display-mode: standalone)').matches;
 // The sessions' feeds over one stream of the page's own: a stream each would use up the few connections a browser opens
 // to the viewer once the page follows a few sessions at once (view/feed-hub.js).
@@ -350,7 +348,7 @@ const mountNotesEditor = async (host, options) =>
     : (await import('./view/note-editor-cm.js')).mountNoteEditor(host, options);
 /** The documents the side panel showed, put away under the feed as cards to open again, in any session (doc-dock.js). */
 const dock = createDocDock({ docs: () => filePanel.docs(), open: (key) => filePanel.showDoc(key), close: (key) => filePanel.forgetDoc(key), iconOf: (name) => iconOf(name, 'file', false) });
-const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, computers: otherComputers, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectSource(projectOfFile(path, page.folder())), folder: projectSource, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) }, folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) } }, overlays);
+const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, computers: otherComputers, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectAt(projectOfFile(path, page.folder())), folder: projectAt, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) }, folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) } }, overlays);
 // the documents put away before a reload, kept by this browser: in the dock as the page opens
 docsChanged();
 // the notes' editor switched — behind ⋯, over a note, over a markdown file: what the side panel has goes over to it, the
@@ -639,32 +637,8 @@ function createPage() {
     lucideWords ??= askViewer(new URL('vendor/lucide/tags.json', document.baseURI).href).then(parseLucideTags);
     return lucideWords;
   };
-  /** How the viewer's computer parts a path, once it has said: until then, with forward slashes. */
-  /** @type {import('./model/folders.js').PathSeparator} */
-  let pathSeparator = '/';
-  void machine.then((known) => {
-    if (known !== undefined) pathSeparator = known.separator;
-  });
-  /** The folders worked in — typed before, where sessions ran — as the viewer's computer writes paths. */
-  const knownFolders = () => folderChoices(typedFolders(), state.now().history).map((folder) => systemFolder(folder, pathSeparator));
-  /**
-   * The folders on the viewer's computer for what is typed: in the folder a path is typed in, or beside the folders
-   * worked in lately for a word (model/folders.js: folderSearch).
-   * @param {string} typed
-   */
-  const foldersOnDisk = async (typed) => {
-    const search = folderSearch(typed, pathSeparator, knownFolders().slice(0, 12));
-    const listed = await Promise.all(search.lists.map(async (folder) => /** @type {const} */ ([folder, await subfolderNames(folder)])));
-    return foundFolders(search, new Map(listed));
-  };
-  /** The folders to open a new workspace or a new tab in. @type {import('./view/folder-offers.js').Folders} */
-  const folders = {
-    workedIn: knownFolders,
-    there: foldersThere,
-    onDisk: foldersOnDisk,
-    separator: () => pathSeparator,
-    remember: (folder) => writeStorage(foldersKey, JSON.stringify(rememberFolder(typedFolders(), folder))),
-  };
+  /** The folders to open a new workspace or a new tab in. */
+  const folders = createFolders(machine, () => state.now().history);
   const herdrSidebar = createHerdrSidebar(herdrPanel, {
     carryOut,
     open: address.go,
@@ -695,14 +669,14 @@ function createPage() {
   const pathOpener = createPathOpener({
     folders: machine.then((known) => known?.browse ?? []),
     foldersElsewhere: otherComputers.browse,
-    look: (path) => fetchBrowsed(path, 'name'),
+    look: browsed,
     openFile: (target) => {
       drawers.close();
       filePanel.open(target);
     },
     openFolder: (path) => {
       drawers.close();
-      filePanel.showProject(browsedSource(path));
+      filePanel.showProject(browsedProjectAt(path));
     },
     iconOf: (name, kind, open) => iconOf(name, kind, open),
     byTouch: () => matchMedia('(pointer: coarse)').matches,
@@ -1272,13 +1246,6 @@ function createPage() {
       filePanel.showNote({ ...panel, id: noteId, session: id });
       return panel;
     };
-    /** What is in the folder a path is typed in, for a path to type: a file to pin, a folder to move the desk to. @param {string} typed */
-    const pathsOnDisk = async (typed) => {
-      const where = pathTyped(typed);
-      if (where === undefined) return [];
-      const listing = await fetchFolder(where.folder, 'name');
-      return listing?.ok === true ? pathOffers(where, listing.entries) : [];
-    };
     // The session's desk, named over its notes (desks.js): another taken up, one made, the desk moved — its notes and
     // the files pinned on it read anew. Read as the session opens, as the window is come back to, and while there is
     // none, as a note or a file pinned makes one.
@@ -1366,7 +1333,7 @@ function createPage() {
       // writes paths
       startPath: () => {
         const where = desk.now().current?.folder ?? folder();
-        return where === undefined ? undefined : `${where.replace(/[\\/]+$/, '')}${pathSeparator}`;
+        return where === undefined ? undefined : `${where.replace(/[\\/]+$/, '')}${folders.separator()}`;
       },
     }, overlays);
     const pins = createPinsStore(id, (now) => {
@@ -2247,120 +2214,9 @@ function filesButton(folder) {
     const root = folder();
     if (root === undefined) return;
     drawers.close();
-    filePanel.showProject(projectSource(root));
+    filePanel.showProject(projectAt(root));
   });
   return button;
-}
-
-/**
- * A project's folders, its search, a file's links in it and its files downloaded and uploaded, through the viewer.
- * @param {string} root — the project's folder
- * @returns {import('./view/file-panel.js').Project}
- */
-function projectSource(root) {
-  return { root, listFolder: fetchFolder, search: (query) => fetchSearch(root, query), lookUp: (asked) => lookUpName({ askServer: askLanguageServer, search: (query) => fetchSearch(root, query, asked.place.path) }, asked), links: (path) => fetchLinks(root, path), transfer: { address: (path, kind) => downloadAddress(path, kind, { opens: homeScreenApp ? 'safari' : 'this-browser', origin: location.origin }), upload: uploadInto } };
-}
-
-/**
- * A folder opened by its path, as a project of its own: listed as the path was looked for, what leads out of the folders
- * given to browse left out.
- * @param {string} root
- * @returns {import('./view/file-panel.js').Project}
- */
-function browsedSource(root) {
-  return { ...projectSource(root), key: 'browse', listFolder: async (path, order) => asListing(await fetchBrowsed(path, order)) };
-}
-
-/**
- * A file uploaded into a folder under a name; one by that name there kept — the upload refused — or replaced. Sent by
- * XMLHttpRequest, its bytes sent told as they go: fetch tells nothing of a body on its way.
- * @param {string} folder
- * @param {File} file
- * @param {string} name
- * @param {'keep' | 'replace'} existing
- * @param {(sent: number) => void} progress
- * @returns {Promise<import('./model/project.js').UploadOutcome>}
- */
-function uploadInto(folder, file, name, existing, progress) {
-  const asked = new URLSearchParams({ folder, name, ...(existing === 'replace' ? { replace: '1' } : {}) });
-  return new Promise((resolve) => {
-    const request = new XMLHttpRequest();
-    request.open('POST', `/api/file/upload?${asked}`);
-    request.setRequestHeader('Content-Type', 'application/octet-stream');
-    request.setRequestHeader('X-Viewer', '1');
-    request.responseType = 'json';
-    request.upload.addEventListener('progress', (event) => progress(event.loaded));
-    // after the reply, or none: a reply that is no JSON, and no reply, come as null — a failure
-    request.addEventListener('loadend', () => resolve(parseUploadOutcome(request.response)));
-    request.send(file);
-  });
-}
-
-/**
- * What a file imports, and what imports it.
- * @param {string} root
- * @param {string} path
- */
-async function fetchLinks(root, path) {
-  return parseFileLinks(await askViewer('/api/links', { path, root }));
-}
-
-/**
- * The names of the folders in a folder; none when the viewer could not list it.
- * @param {string} folder
- * @returns {Promise<readonly string[]>}
- */
-async function subfolderNames(folder) {
-  const listing = await fetchFolder(folder, 'name');
-  return listing?.ok === true ? listing.entries.filter((entry) => entry.kind === 'folder').map((entry) => entry.name) : [];
-}
-
-/**
- * Which of the folders are folders on the viewer's computer, as asked; none when it could not tell.
- * @param {readonly string[]} folders
- * @returns {Promise<readonly string[] | undefined>}
- */
-async function foldersThere(folders) {
-  const answer = await tellViewer('/api/folders/existing', { paths: folders });
-  return isRecord(answer) && Array.isArray(answer.existing) ? answer.existing.filter((one) => typeof one === 'string') : undefined;
-}
-
-/**
- * A folder's folders and files.
- * @param {string} path
- * @param {import('./model/project.js').FolderOrder} order — how they are listed: by name, or by date modified
- */
-async function fetchFolder(path, order) {
-  return parseFolderListing(await askViewer('/api/dir', { path, order }));
-}
-
-/**
- * What is at a path in the folders the viewer was given to browse.
- * @param {string} path — whole, or from the home folder
- * @param {import('./model/project.js').FolderOrder} order — how a folder there is listed
- */
-async function fetchBrowsed(path, order) {
-  return parseBrowsed(await askViewer('/api/browse', { path, order }));
-}
-
-/**
- * A name in a file looked up by the viewer's language servers.
- * @param {import('./model/name-lookup.js').NameAsked} asked
- * @returns {Promise<unknown>} — the reply, none when there was no answer
- */
-async function askLanguageServer({ place: { name, path, line, column }, intent }) {
-  return tellViewer('/api/names', { name, path, line, column, intent });
-}
-
-/**
- * The project's text searched — or, for a name in a file, the repository's the file is in.
- * @param {string} root
- * @param {import('./model/project.js').SearchQuery} query
- * @param {string} [file]
- */
-async function fetchSearch(root, query, file) {
-  const asked = { root, q: query.text, mode: query.mode, case: query.caseSensitive ? '1' : '0', word: query.wholeWord ? '1' : '0', file };
-  return parseSearchFound(await askViewer('/api/search', asked));
 }
 
 /**
@@ -2643,8 +2499,6 @@ function writeStorage(key, value) {
   }
 }
 
-/** Folders new workspaces were opened in, the latest first: offered when the next one's folder is typed. */
-const foldersKey = 'viewer.workspaceFolders';
 /** How the projects' trees in the side panel are listed: by name, or by date modified (project-view.js). */
 const folderOrderKey = 'viewer.folderOrder';
 
@@ -2657,20 +2511,6 @@ function recentOpened() {
   } catch {
     return []; // not what the page wrote: none opened
   }
-}
-
-/** @returns {string[]} */
-function typedFolders() {
-  const stored = readStorage(foldersKey);
-  if (stored === undefined) return [];
-  /** @type {unknown} */
-  let parsed;
-  try {
-    parsed = JSON.parse(stored);
-  } catch {
-    return []; // not what the page wrote: nothing to offer
-  }
-  return Array.isArray(parsed) ? parsed.filter((folder) => typeof folder === 'string') : [];
 }
 
 /**

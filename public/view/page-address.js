@@ -4,6 +4,11 @@
 // and WebKit slides in a picture of the page left that it at times never takes away — the page frozen under it. With
 // nothing to go back to there is no picture, and the swipe is the page's own (edge-swipe.js).
 
+/** Whether the page runs as an app from the home screen of an iPhone or iPad. */
+export function isHomeScreenApp() {
+  return 'standalone' in navigator && navigator.standalone === true;
+}
+
 /**
  * @param {{ location: Location, history: 'kept' | 'replaced' }} parts — history: whether going on adds a page to go
  *   back to, or replaces the one shown
