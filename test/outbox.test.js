@@ -102,12 +102,16 @@ test('A prompt under another id is the same one in the line, and nothing is told
   outbox.put('p1', { told: { lastInFeed: 'u1' } });
 
   outbox.goesByAnotherId('p1', 'It did not go.');
-  const [first] = outbox.all();
+  outbox.add(prompt('p3'));
+  outbox.goesByAnotherId('p3');
+  const [first, , third] = outbox.all();
   const waits = outbox.next();
+  outbox.leave(third?.id ?? '');
   outbox.sendAgain(first?.id ?? '');
 
   assert.notEqual(first?.id, 'p1');
-  assert.deepEqual([first?.text, first?.refused, first?.told, waits], ['Words of p1', 'It did not go.', undefined, undefined]);
+  assert.deepEqual([first?.text, first?.refused, first?.told], ['Words of p1', 'It did not go.', undefined]);
+  assert.deepEqual([third?.text, waits], ['Words of p3', third]);
   assert.equal(outbox.next()?.id, first?.id);
   assert.deepEqual(createOutbox('s1').all().map(({ after }) => after), [undefined, first?.id]);
 });

@@ -41,7 +41,7 @@ const cutPace = { pollMs: 250, giveUpMs: 15 * 60_000 };
 /** How often a reply that is waited for shows that it is still coming. */
 const keepAliveMs = 15_000;
 
-/** What is told of a prompt that is in the box of its page again: from then on nothing is typed under the id it went by. */
+/** What is told of a prompt that was refused for good, or taken back into a box: nothing is typed under the id it went by any more. */
 const isBack = /** @type {const} */ ({ ok: true, isBack: true });
 
 /** @type {readonly import('../rewind.js').RewindAction[]} */
@@ -147,8 +147,8 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
   }
 
   /**
-   * Nothing is typed under an id any more: the prompt goes from its page's box under another one, and another tab may be about to tell
-   * it under this. If it was typed, it is told as it went.
+   * Nothing is typed under an id any more: the prompt goes under another one, if at all, and a request for it under this may be on
+   * its way still. If it was typed, it is told as it went.
    * @param {string} session @param {string} id
    */
   async function letGoOf(session, id) {

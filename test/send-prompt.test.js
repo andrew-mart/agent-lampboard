@@ -30,18 +30,24 @@ const answers = /** @type {const} */ ([
 ]);
 for (const [what, status, words, headers, sent] of answers) {
   test(`A prompt is ${sent.kind} when ${what}`, async () => {
-    Object.assign(globalThis, { fetch: async () => new Response(words, { status, headers }) });
+    /** @type {string[]} */
+    const asked = [];
+    const fetch = async (/** @type {string} */ address) => {
+      asked.push(address);
+      return new Response(words, { status, headers });
+    };
+    Object.assign(globalThis, { fetch });
 
-    assert.deepEqual(await sendPrompt('s1', { id: 'p1', text: 'Run the tests' }), sent);
+    assert.deepEqual([await sendPrompt('s1', { id: 'p1', text: 'Run the tests' }), asked], [sent, ['/api/send']]);
   });
 }
 
 // another request for it may have come through: an earlier one, or another tab's
 test('A prompt that something in front of the viewer does not let through is refused once the viewer says that nothing of it was typed, nor will be', async () => {
-  const why = 'Something in front of the viewer did not let it through (HTTP 403).';
-  const minds = new Response(page, { status: 403 });
+  const [firewall, proxy] = [new Response(page, { status: 403 }), Response.json({ error: 'Bad request' }, { status: 400 })];
+  const isBack = Response.json({ ok: true, isBack: true });
   const seen = [];
-  for (const back of [Response.json({ ok: true, isBack: true }), Response.json(taken), minds]) {
+  for (const [minds, back] of /** @type {const} */ ([[firewall, isBack], [proxy, isBack], [firewall, Response.json(taken)], [firewall, firewall]])) {
     /** @type {string[]} */
     const told = [];
     const fetch = async (/** @type {string} */ address, /** @type {{ body: string }} */ { body }) => {
@@ -49,11 +55,13 @@ test('A prompt that something in front of the viewer does not let through is ref
       return (address === '/api/send' ? minds : back).clone();
     };
     Object.assign(globalThis, { fetch });
-    seen.push([await sendPrompt('s1', { id: 'p1', text: 'Drop the tables' }), told]);
+    const sent = await sendPrompt('s1', { id: 'p1', text: 'Drop the tables' });
+    assert.deepEqual(told, ['/api/send p1', '/api/send/back p1']);
+    seen.push(sent.kind === 'refused' ? sent.why : sent.kind);
   }
 
-  const told = ['/api/send p1', '/api/send/back p1'];
-  assert.deepEqual(seen, [[{ kind: 'refused', why }, told], [{ kind: 'taken' }, told], [unanswered, told]]);
+  const why = (/** @type {number} */ status) => `Something in front of the viewer did not let it through (HTTP ${status}).`;
+  assert.deepEqual(seen, [why(403), why(400), 'taken', 'unanswered']);
 });
 
 test('The viewer is told of a prompt whole, and no more than there is of it; one is taken back by its id', async () => {
@@ -114,7 +122,7 @@ test('A long prompt is waited for as much longer as a slow line takes with it, b
   assert.deepEqual([again, await sending], [[], { kind: 'taken' }]);
 });
 
-test('Pictures put up have the names that the viewer gives them; one that it has already does not go up again, and one refused is told of', async () => {
+test('Pictures put up have the names that the viewer gives them; one that it has already does not go up again, one refused is told of, and so is how many are up when the rest is given up', async () => {
   const viewer = createViewerByHand();
   const picture = (/** @type {string} */ name) => ({ mediaType: 'image/png', blob: new Blob([name], { type: 'image/png' }), uploaded: undefined });
   const images = [{ ...picture('one'), uploaded: 'one.png' }, picture('two')];
@@ -130,8 +138,14 @@ test('Pictures put up have the names that the viewer gives them; one that it has
   await settled();
   await viewer.next('POST /api/upload').answer({ ok: false, error: 'An attached image must be under 15 MB.' }, 413);
   const refused = await refusing;
+  const givingUp = new AbortController();
+  const givenUp = putUp([...up.images, picture('four')], { ...how, signal: givingUp.signal });
+  await settled();
+  givingUp.abort();
+  const left = await givenUp;
 
   assert.deepEqual([up.ok && up.names, up.images.map(({ uploaded }) => uploaded)], [['one.png', 'two.png'], ['one.png', 'two.png']]);
   assert.deepEqual([refused.ok ? '' : refused.why, refused.images.map(({ uploaded }) => uploaded)], ['An attached image must be under 15 MB.', [undefined]]);
+  assert.equal(left.ok ? '' : left.why, 'Upload cancelled (2 of 3 already uploaded).');
   assert.ok(told.includes(2));
 });

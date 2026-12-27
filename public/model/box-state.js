@@ -29,7 +29,7 @@ export const ways = /** @type {const} */ (['now', 'throughFile']);
  * @property {string} text
  * @property {string} at — when the reader sent it, an ISO date
  * @property {How} how
- * @property {string | undefined} [after] - the id of the one it was sent behind, and goes after
+ * @property {string | undefined} [after] - the id of the one it was sent behind and goes after, as long as that one waits
  * @property {string | undefined} [refused] - why it waits for the reader
  * @property {{ lastInFeed: string | undefined } | undefined} [told] - the viewer was told of it, so the terminal may have it;
  *   lastInFeed: the id of the last prompt that the agent had written down by then, as far as the page knew

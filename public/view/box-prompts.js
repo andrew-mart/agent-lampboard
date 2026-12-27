@@ -109,29 +109,26 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     line.add(images.length === 0 ? prompt : { ...prompt, picturesToCome: true });
     signal('sending');
     stands({ id: prompt.id, text: prompt.text, images, upload: undefined }, { text: '', images: [], notice: undefined });
-    if (images.length > 0 && !(await putImagesUp(prompt, images))) return;
+    if (images.length > 0) await putImagesUp(prompt, images);
     await flush();
     void look();
   };
 
   /** The upload of the pictures of the prompt in the field: the reader may give it up. @type {AbortController | undefined} */
   let upload;
-  /** @param {NewPrompt} prompt @param {readonly AttachedImage[]} images @returns {Promise<boolean>} — whether it goes on */
+  /** Once they are up it may go, else it is in the box again. @param {NewPrompt} prompt @param {readonly AttachedImage[]} images */
   const putImagesUp = async (prompt, images) => {
     const { id, text } = prompt;
     upload = new AbortController();
     const done = await putUp(images, {
       signal: upload.signal,
-      onUpload: (now, progress) => {
-        const isUp = progress.done === progress.total;
-        set({ sending: { id, text, images: now, upload: isUp ? undefined : progress }, sign: isUp ? 'sending' : 'arrow' });
-      },
+      onUpload: (now, progress) => set({ sending: { id, text, images: now, upload: progress }, sign: 'arrow' }),
     });
     stands({ id, text, images: done.images, upload: undefined });
-    if (done.ok) line.put(id, { uploads: done.names, picturesToCome: undefined });
-    if (done.ok && !isGone(id)) return true;
-    comesBack(prompt, done.ok ? '' : done.why);
-    return false;
+    if (!done.ok) return comesBack(prompt, done.why);
+    if (isGone(id)) return goesElsewhere(done.images);
+    signal('sending');
+    line.put(id, { uploads: done.names, picturesToCome: undefined });
   };
 
   /** What the agent queued sent on, into its turn under way. */
@@ -177,8 +174,8 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     const sent = await (isTooLate ? takePromptBack(session, id) : sendPrompt(session, prompt));
     going = undefined;
     showLine();
-    /** Meanwhile its reader pressed "Back to the box", in another tab: that one has it, or is about to. */
-    const isTakenBack = isGone(id) || line.find(id)?.refused !== undefined;
+    /** Meanwhile its reader pressed "Back to the box", in another tab: that one is about to have it. */
+    const isTakenBack = line.find(id)?.refused !== undefined;
     switch (sent.kind) {
       case 'taken':
         leaves({ ...prompt, told });
@@ -187,7 +184,7 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
         if (isInField) comesBack(prompt, sent.why, sent.missing);
         // what the agent asks is answered first, and the prompt goes then
         else if (!isTakenBack) line.goesByAnotherId(id, sent.isAsking === true ? undefined : sent.why);
-        return isInField || sent.isAsking !== true;
+        return sent.isAsking !== true;
       case 'back':
         if (isInField) comesBack(prompt, 'The terminal did not take it.');
         // else it was refused before, and the answer to that was lost: it goes once more
@@ -221,9 +218,15 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     signal('arrow');
     say(why, 'busy');
   };
+  /** The one in the field is with another tab. @param {readonly AttachedImage[]} left — those of its pictures that did not go along */
+  const goesElsewhere = (left) => {
+    stands(undefined, { images: [...left, ...held().images] });
+    signal('arrow');
+    say('Another tab has the prompt now: in its box, or among those that wait here.', 'busy');
+  };
   /**
    * The one in the field is in the box again, before what was typed there since. Where another tab wrote in the box meanwhile it stays
-   * beside those words, in the line; where another tab took it back, that one has it.
+   * beside those words, in the line.
    * @param {NewPrompt} prompt
    * @param {string} why
    * @param {readonly string[]} [missing] - those of its pictures that the viewer has no longer, by their names there
@@ -231,12 +234,12 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
   const comesBack = ({ id, text, uploads }, why, missing = []) => {
     const sent = held().sending?.images ?? [];
     const images = sent.map((image) => (image.uploaded !== undefined && missing.includes(image.uploaded) ? { ...image, uploaded: undefined } : image));
+    // the viewer having all of them, they are in the line by their names there
+    const left = uploads === undefined || missing.length > 0 ? images : [];
+    if (isGone(id)) return goesElsewhere(left);
     signal('arrow');
-    if (isGone(id) || draftWritten() === 'elsewhere') {
-      if (isGone(id)) say('Another tab has the prompt now: in its box, or among those that wait here.', 'busy');
+    if (draftWritten() === 'elsewhere') {
       line.goesByAnotherId(id, why);
-      // the viewer having all of them, they went along by their names there
-      const left = uploads === undefined || missing.length > 0 ? images : [];
       return stands(undefined, { images: [...left, ...held().images] });
     }
     // in the box first: the page may be closed in between

@@ -37,7 +37,7 @@ export function createOutbox(session, { onChange = () => undefined } = {}) {
     find,
     isKept: line.isKept,
     /** The one whose turn it is. */
-    next: () => line.all().find((one) => !isHeld(one) && (one.after === undefined || find(one.after) === undefined)),
+    next: () => line.all().find((one) => !isHeld(one) && one.after === undefined),
     /**
      * A prompt put in the line, before anything else is done with it, behind the last one there that goes by itself.
      * @param {NewPrompt} prompt

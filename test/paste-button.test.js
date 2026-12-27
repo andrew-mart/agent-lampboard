@@ -7,7 +7,14 @@ Object.assign(globalThis, { window, document: window.document, matchMedia: () =>
 const { createPasteButton } = await import('../public/view/paste-button.js');
 
 /** One thing on the clipboard, by the formats it is in. @param {Readonly<Record<string, string>>} formats */
-const thing = (formats) => ({ types: Object.keys(formats), getType: async (/** @type {string} */ type) => new Blob([formats[type] ?? ''], { type }) });
+const thing = (formats) => ({
+  types: Object.keys(formats),
+  async getType(/** @type {string} */ type) {
+    const content = formats[type];
+    if (content === undefined) throw new DOMException(`The type ${type} was not found`, 'NotFoundError');
+    return new Blob([content], { type });
+  },
+});
 
 /**
  * The button over a clipboard, and what the box gets of it.
@@ -34,6 +41,7 @@ const clipboards = /** @type {const} */ ([
   ['a picture copied from a page, its address beside it', { read: async () => [shot] }, [['pasted.png, image/png']]],
   ['several things: the first words, and all the pictures', { read: async () => [shot, words, photo, more] }, ['Run the tests', ['pasted.png, image/png', 'pasted.jpeg, image/jpeg']]],
   ['nothing', { read: async () => [] }, ['The clipboard holds nothing to paste.']],
+  ['words marked up alone, and plain ones after them', { read: async () => [thing({ 'text/html': '<b>Run</b>' }), words] }, ['Run the tests']],
   ['words, in a browser that hands over no more', { readText: async () => 'Run the tests' }, ['Run the tests']],
 ]);
 for (const [what, clipboard, gets] of clipboards) {
