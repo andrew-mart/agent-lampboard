@@ -96,7 +96,14 @@ export function createDeskFiles() {
     const known = files.get(path);
     if (known !== undefined) return known;
     /** @type {import('./state-file.js').StateFile<Desk | undefined>} */
-    const file = createStateFile(path, { what: 'desk', empty: undefined, parse: (json) => deskIn(json, basename(path, '.json')), startsOver: false });
+    const file = createStateFile(path, {
+      what: 'desk',
+      empty: undefined,
+      parse: (json) => deskIn(json, basename(path, '.json')),
+      startsOver: false,
+      // there are many, and one with a long history is some megabytes
+      staysInMemory: false,
+    });
     files.set(path, file);
     return file;
   };
