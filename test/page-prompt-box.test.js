@@ -180,6 +180,22 @@ test('A prompt whose page is opened anew before it was answered goes again, and 
   assert.deepEqual([page.box().text, waiting(page)], ['', []]);
 });
 
+test('A prompt whose page was gone before it was answered goes again under its id, though the viewer was started again since, and the reader is asked nothing', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  page.viewer.hold('POST /api/send', { times: 1 });
+  await page.type('Commit it and push');
+  await page.key('Enter');
+  await page.open(icons);
+
+  await page.viewer.restarts();
+  await page.reload();
+
+  const [first, again, ...more] = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
+  assert.deepEqual([again, more], [first, []]);
+  await page.open(checkout);
+  assert.deepEqual([page.box().text, waiting(page), page.texts('.composer-status')], ['', [], ['The prompt that waited went to the terminal.']]);
+});
+
 test('A prompt taken after its session was left stands in the feed as the session is come back to', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   page.viewer.hold('POST /api/send');
