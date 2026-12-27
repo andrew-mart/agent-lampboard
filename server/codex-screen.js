@@ -249,6 +249,7 @@ export function codexDialog(screen) {
   const above = rowsOver(list.options);
   const count = Number(optionCount.exec(under)?.[1] ?? 0);
   const rows = wholeList(list.options, { above, below: Math.max(0, count - above - list.options.length) });
+  const onward = beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside);
   return {
     lines: said,
     // how many are not answered yet stands over one of several
@@ -256,7 +257,7 @@ export function codexDialog(screen) {
     options: byArrows(list.options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) }),
     rows,
     isPart,
-    ways: [...toRowsOutOfView(rows), ...(list.goesOn ? [toNextRow(rows)] : []), ...(beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside))],
+    ways: [...toRowsOutOfView(rows), ...(list.goesOn ? [toNextRow(rows)] : []), ...onward],
   };
 }
 
