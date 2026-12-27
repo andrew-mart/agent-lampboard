@@ -2,7 +2,7 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { keptLit } from '../public/model/lamps.js';
 import { workspaceIcons } from '../public/model/tab-icon.js';
-import { changingSidebar, clickOn, createHerdrSidebar, drawnFrom, escapes, failed, groupedSidebar, nameIn, narrowedShop, openOfHerdrs, page, paneOf, partsOfViews, pressIn, settled, shownIn, web, webNotesUnlit, webWithIcon, webWithIdOf, window } from '../test-support/herdr-views.js';
+import { changingSidebar, clickOn, createHerdrSidebar, drawnFrom, escapes, failed, groupedSidebar, nameIn, narrowedShop, openOfHerdrs, page, paneFacts, paneOf, partsOfViews, pressIn, settled, shownIn, web, webNotesUnlit, webWithIcon, webWithIdOf, window } from '../test-support/herdr-views.js';
 
 beforeEach(() => window.document.body.replaceChildren());
 
@@ -550,7 +550,7 @@ test('herdrSidebar_Should_DrawSwitcherRow_WithRobotsGoingOnFromList', (t) => {
   sidebar.show(drawnFrom({ herdr: true, workspaces: [busy] }));
   t.mock.timers.tick(4000);
 
-  const row = sidebar.rowOf({ workspace: busy, tab: atWork, pane }, new Map());
+  const row = sidebar.rowOf(paneFacts({ workspace: busy, tab: atWork, pane }, new Map()));
 
   const robots = row.querySelector('svg.robots');
   assert.deepEqual(

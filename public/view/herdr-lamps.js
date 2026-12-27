@@ -77,7 +77,7 @@ export function lampOf(clock, key, workspace, lamp) {
 
 /**
  * A lit microphone takes priority when several calls share a tab or workspace.
- * @param {readonly import('../model/herdr.js').HerdrPane[]} panes
+ * @param {readonly { voice?: import('../model/herdr.js').VoiceState | undefined }[]} panes
  * @returns {HTMLElement[]}
  */
 export function voiceLamp(panes) {

@@ -51,20 +51,26 @@ import { tintByWorkspace } from './workspace-tint.js';
  */
 
 /**
- * A session's row — or a terminal's — as the sessions list draws it (session-row.js): its workspace's icon, its title —
- * the terminal's, else its tab's name — where it runs under it, and its lamp on the right, as the workspaces have it. The
- * tab switcher's rows are drawn so too (rowOf).
- * @param {{ workspace: import('../model/herdr.js').HerdrWorkspace, tab: import('../model/herdr.js').HerdrTab, pane: import('../model/herdr.js').HerdrPane }} where
- * @param {HTMLElement} lamp
- * @returns {Node[]}
+ * All that shows in a session's row, or a terminal's, as the sessions list draws it (session-row.js): its workspace's icon,
+ * its title — the terminal's, else its tab's name — where it runs under it, its workspace's colour, and its lamp on the
+ * right, as the workspaces have it. The rows of the tab switcher and of the open tabs are drawn so too (rowOf).
+ * @param {{ workspace: import('../model/herdr.js').HerdrWorkspace, tab: import('../model/herdr.js').HerdrTab, pane: import('../model/herdr.js').HerdrPane }} place
+ * @param {import('../model/lamps.js').SeenPanes} seen — the answers seen, the lamps out
  */
-function paneRowParts({ workspace, tab, pane }, lamp) {
+export function paneFacts({ workspace, tab, pane }, seen) {
   const what = pane.agent === 'claude' ? undefined : pane.agent;
   const title = pane.title === '' ? undefined : pane.title;
   const named = tabName(workspace, tab);
-  const where = [workspaceName(workspace), title === undefined ? undefined : named, what].filter((part) => part !== undefined).join(' · ');
-  return sessionRowParts({ icon: workspace.icon, title: title === undefined ? named : title, where }, [...voiceLamp([pane]), lamp]);
+  return {
+    pane: pane.id,
+    title: title === undefined ? named : title,
+    where: [workspaceName(workspace), title === undefined ? undefined : named, what].filter((part) => part !== undefined).join(' · '),
+    workspace: { label: workspace.label, icon: workspace.icon, number: workspace.number },
+    voice: pane.voice,
+    lamp: paneLamp(pane, seen),
+  };
 }
+/** @typedef {ReturnType<typeof paneFacts>} PaneFacts */
 
 /**
  * herdr's workspaces, and the sessions in them by their latest activity. "+" — newButton, for the page to put beside
@@ -355,18 +361,20 @@ export function createHerdrSidebar(element, { carryOut, open, folders, lucideTag
     button.addEventListener('click', () => lists.chooseOrder(now === 'lamps' ? 'activity' : 'lamps'));
     return button;
   };
+  /** @param {PaneFacts} facts */
+  const paneRowParts = ({ pane, title, where, workspace, voice, lamp }) =>
+    sessionRowParts({ icon: workspace.icon, title, where }, [...voiceLamp([{ voice }]), lampOf(clock, pane, workspace.number, lamp)]);
   const sidebar = {
     newButton,
     /**
-     * A session's row — or a terminal's — as the list draws it, for the tab switcher: its robots go on with their story
-     * from where the list's are, rather than starting it anew.
-     * @param {{ workspace: import('../model/herdr.js').HerdrWorkspace, tab: import('../model/herdr.js').HerdrTab, pane: import('../model/herdr.js').HerdrPane }} where
-     * @param {import('../model/lamps.js').SeenPanes} seen — the answers seen, the lamps out
+     * A session's row — or a terminal's — as the list draws it, for the tab switcher and the open tabs: its robots go on with
+     * their story from where the list's are, rather than starting it anew.
+     * @param {PaneFacts} facts
      * @returns {HTMLElement}
      */
-    rowOf(where, seen) {
-      const row = h('span', { className: 'herdr-tab' }, paneRowParts(where, lampOf(clock, where.pane.id, where.workspace.number, paneLamp(where.pane, seen))));
-      tintByWorkspace(row, where.workspace.label);
+    rowOf(facts) {
+      const row = h('span', { className: 'herdr-tab' }, paneRowParts(facts));
+      tintByWorkspace(row, facts.workspace.label);
       return row;
     },
     /** Drawn anew only for what is another. @param {SidebarNow} now */
@@ -434,7 +442,7 @@ export function createHerdrSidebar(element, { carryOut, open, folders, lucideTag
       // the sessions their user hid while idle are left out, until their agents change state
       const listed = sessions.filter(({ pane }) => pane.hidden !== true);
       const rows = listed.map(({ workspace, tab, pane }) => {
-        const row = link(pane.session === undefined ? `#/pane/${pane.id}` : `#/${pane.session}`, 'herdr-tab', paneRowParts({ workspace, tab, pane }, lampOf(clock, pane.id, workspace.number, paneLamp(pane, seen))));
+        const row = link(pane.session === undefined ? `#/pane/${pane.id}` : `#/${pane.session}`, 'herdr-tab', paneRowParts(paneFacts({ workspace, tab, pane }, seen)));
         sessionRows.push({ row, pane });
         row.dataset.tab = tab.id;
         tintByWorkspace(row, workspace.label);

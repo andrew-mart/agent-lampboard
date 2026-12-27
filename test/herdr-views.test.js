@@ -1,6 +1,6 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { barAboveSession, changingSidebar, clickOn, createHerdrSidebar, drawnFrom, escapes, failed, groupedSidebar, moved, nameIn, openOfHerdrs, page, paneOf, partsOfViews, pressIn, settled, shownIn, web, webWithIdOf, window } from '../test-support/herdr-views.js';
+import { barAboveSession, changingSidebar, clickOn, createHerdrSidebar, drawnFrom, escapes, failed, groupedSidebar, moved, nameIn, openOfHerdrs, page, paneFacts, paneOf, partsOfViews, pressIn, settled, shownIn, web, webWithIdOf, window } from '../test-support/herdr-views.js';
 
 const { icon } = await import('../public/view/icons.js');
 const { workspaceHue } = await import('../public/model/workspace-color.js');
@@ -139,7 +139,7 @@ test('Session rows show the active or muted microphone alongside the agent statu
     const opened = { kind: /** @type {const} */ ('session'), id: 's1' };
     list.show(drawnFrom(layout, { opened }));
     bar.show(drawnFrom(layout, { opened }));
-    const switcher = list.rowOf({ workspace, tab, pane }, new Map());
+    const switcher = list.rowOf(paneFacts({ workspace, tab, pane }, new Map()));
     const glyph = icon(voice === 'live' ? 'mic' : 'micOff');
     for (const row of [sidebar.querySelector('.herdr-tab'), switcher, bar.element.querySelector('.herdr-chip'), sidebar.querySelector('.herdr-workspace')]) {
       const indicator = row?.querySelector('.voice-lamp');

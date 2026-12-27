@@ -39,7 +39,7 @@ import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
 import { createFolderFilter } from './view/folder-filter.js';
 import { createGroupFilter } from './view/group-filter.js';
-import { createHerdrSidebar } from './view/herdr-sidebar.js';
+import { createHerdrSidebar, paneFacts } from './view/herdr-sidebar.js';
 import { parseEndings, parseMemory } from './model/open-tabs.js';
 import { createOpenTabs } from './view/open-tabs.js';
 import { createOtherComputers } from './view/other-computers.js';
@@ -606,7 +606,7 @@ function createPage() {
       address.go(place.kind === 'session' ? `#/${place.id}` : `#/pane/${place.id}`);
     },
     // drawn as the session list draws its rows, its robots going on from where the list's are
-    rowOf: (entry) => herdrSidebar.rowOf(entry, state.now().seen),
+    rowOf: (entry) => herdrSidebar.rowOf(paneFacts(entry, state.now().seen)),
   }, overlays);
   document.body.append(tabSwitcher.element);
   // on a phone, the strip under the box — the space it leaves there — slides the recent tabs up from the bottom

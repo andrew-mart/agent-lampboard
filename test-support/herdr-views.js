@@ -7,7 +7,7 @@ import { pageAround } from './around-view.js';
 export const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // The icons are drawn when their module loads: the DOM is set up before it.
 Object.assign(globalThis, { window, document: window.document });
-export const { createHerdrSidebar } = await import('../public/view/herdr-sidebar.js');
+export const { createHerdrSidebar, paneFacts } = await import('../public/view/herdr-sidebar.js');
 export const { createTabBar } = await import('../public/view/tab-bar.js');
 const { readReply } = await import('../public/model/herdr-commands.js');
 const { markHiddenGroups } = await import('../public/model/group-filter.js');
