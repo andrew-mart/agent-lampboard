@@ -603,10 +603,9 @@ const diagnostics = createDiagnostics({
   everyMs: 15_000,
   send: (report) => void tellViewer('/api/diagnostics', report, { keepalive: true }),
 });
-const turnDiagnostics = () => diagnostics.turn(settings.get('diagnostics') === 'on');
-turnDiagnostics();
-settings.onChange('diagnostics', turnDiagnostics);
+settings.onChange('diagnostics', () => diagnostics.turn(settings.get('diagnostics') === 'on'));
 
+// whoever is to hear of a setting is told how it is now
 settings.applyAll();
 
 // ---------- Presses and keys, wherever on the page
