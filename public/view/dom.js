@@ -64,10 +64,13 @@ export function isByTouch() {
  * Whether a key pressed in a field is an Enter that is meant: an input method takes one to end the word being composed, and the page
  * hears of it, too. Such a key has the code 229; in Safari nothing else tells, the word over by then. A phone's keyboard has every
  * word composed: its Enter comes with the last one open still, as itself — 13.
- * @param {Pick<KeyboardEvent, 'key' | 'keyCode' | 'isComposing'>} event
+ *
+ * One held down the browser presses again and again, where the cursor is by then. None of these is meant: the key has done what it
+ * was pressed for — here, in another field, or for the input method.
+ * @param {Pick<KeyboardEvent, 'key' | 'keyCode' | 'isComposing' | 'repeat'>} event
  */
-export function isEnterMeant({ key, keyCode, isComposing }) {
-  return key === 'Enter' && (isComposing ? keyCode === 13 : keyCode !== 229);
+export function isEnterMeant({ key, keyCode, isComposing, repeat }) {
+  return key === 'Enter' && !repeat && (isComposing ? keyCode === 13 : keyCode !== 229);
 }
 
 /** Whether the page shows its dark theme: the one chosen, or else the system's. */

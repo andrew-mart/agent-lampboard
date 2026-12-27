@@ -149,7 +149,7 @@ function createIconPalette({ emoji, withLucide }, onChoose, overlays) {
     /**
      * Opens at the button pressed for it: under it, or over it where there is more room.
      * @param {HTMLElement} from
-     * @param {Pick<import('./overlays.js').Opening, 'closesOn' | 'onClose'>} how
+     * @param {Pick<import('./overlays.js').Opening, 'closesOn' | 'of' | 'onClose'>} how
      */
     open(from, how) {
       overlays.open(palette, { ...how, ...underButton(from, { tall: pickerHeight }) });
@@ -204,11 +204,12 @@ export function createIconPicker(initial, nameBox, choice, overlays) {
  * @param {object} how
  * @param {HTMLElement} how.from
  * @param {string} how.hue - the workspace's: Lucide's icons are drawn in it, as its row has it
+ * @param {string} [how.of] - what of the page they belong to (overlays.js)
  * @param {(icon: string | undefined) => void} how.onChoose
  * @param {(by: import('./overlays.js').ClosedBy) => void} how.onAway - put away, nothing picked
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function openIconPalette(choice, { from, hue, onChoose, onAway }, overlays) {
+export function openIconPalette(choice, { from, hue, of, onChoose, onAway }, overlays) {
   const palette = createIconPalette(choice, (chosen) => {
     overlays.close(palette.element);
     onChoose(chosen);
@@ -216,6 +217,7 @@ export function openIconPalette(choice, { from, hue, onChoose, onAway }, overlay
   palette.element.style.setProperty('--workspace-hue', hue);
   palette.element.tabIndex = -1;
   palette.open(from, {
+    of,
     closesOn: 'click',
     onClose: (by) => {
       if (by !== 'view') onAway(by);

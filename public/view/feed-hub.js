@@ -7,10 +7,11 @@
 // the stream is opened anew. So is a stream refused itself, the page of a proxy's error coming in its place while the viewer
 // is off: the browser tries it no more, and it is tried again until it opens (retry.js). So is a stream that heard nothing,
 // not even the viewer's pings, for a while before the page came back into sight: a phone's browser may not notice a stream
-// gone while its app was away, the feeds standing still.
+// gone while its app was away, the feeds standing still. A request the viewer does not answer says nothing of the stream,
+// which may be well: a phone loses one under way. The feed is asked for again over the same stream.
 // Over it too the viewer tells what changed of what the page shows (server/changes.js), where the page asked every few
 // seconds whether anything had.
-import { refusalIn, tellViewer } from './ask-viewer.js';
+import { answerMs, isToCome, refusalIn, tellViewer } from './ask-viewer.js';
 import { createRetry } from './retry.js';
 
 /**
@@ -37,7 +38,8 @@ const triedEveryMs = 5000;
  * @typedef {object} HubParts
  * @property {string} page — the page's name for itself
  * @property {(url: string) => SourceLike} connect — opens an EventSource
- * @property {(path: string, body: Record<string, unknown>) => Promise<boolean>} post — asks the viewer; whether it agreed
+ * @property {(path: string, body: Record<string, unknown>) => Promise<string | undefined>} post — tells the viewer; why it
+ *   refuses, undefined once it agrees (ask-viewer.js: refusalIn)
  * @property {(resume: () => void, hide: () => void) => void} onBackInSight — calls the one as the page comes back into
  *   sight, the other as it goes out of it
  * @property {() => number} now — the page's clock
@@ -62,7 +64,7 @@ export function createBrowserFeedHub({ isApp, openSession }) {
   return createFeedHub({
     page: [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
     connect: (url) => new EventSource(url),
-    post: async (path, body) => refusalIn(await tellViewer(path, body)) === undefined,
+    post: async (path, body) => refusalIn(await tellViewer(path, body, { withinMs: answerMs })),
     ...(isApp ? { foreground: { session: openSession, timeoutMs: 1500 } } : {}),
     onBackInSight(resume, hide) {
       const look = () => (document.visibilityState === 'visible' ? resume() : hide());
@@ -82,8 +84,8 @@ export function createBrowserFeedHub({ isApp, openSession }) {
 
 /** @param {HubParts} parts */
 export function createFeedHub({ page, connect, post, onBackInSight, now, silentMs, foreground }) {
-  /** The feeds followed, by their names. */
-  /** @type {Map<string, { wanted: Wanted, listeners: Map<string, ((data: unknown) => void)[]> }>} */
+  /** The feeds followed, by their names; asked: over once the viewer has heard that it is asked for, or is not told any more. */
+  /** @type {Map<string, { wanted: Wanted, listeners: Map<string, ((data: unknown) => void)[]>, asked: Promise<void> }>} */
   const feeds = new Map();
   let named = 0;
   /** @type {SourceLike | undefined} */
@@ -142,14 +144,19 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
   /** The feed asked for over the stream open now: opened, from the token of its copy as it is now. @param {string} name */
   const ask = (name) => {
     const feed = feeds.get(name);
-    if (feed === undefined) return;
-    const { from, ...wanted } = feed.wanted;
-    const token = from();
+    if (feed !== undefined) feed.asked = follow(name, feed.wanted);
+  };
+  /** @param {string} name @param {Wanted} feed */
+  const follow = async (name, { from, ...wanted }) => {
     const requestedOn = generation;
-    tell(name, 'open', { resumed: token !== undefined });
-    void post('/api/feeds/watch', { page, feed: name, ...wanted, ...(token === undefined ? {} : { from: token }) }).then((agreed) => {
-      if (!agreed && requestedOn === generation && feeds.has(name)) retry.later();
-    });
+    const isWanted = () => requestedOn === generation && feeds.has(name);
+    tell(name, 'open', { resumed: from() !== undefined });
+    const refusal = await untilHeard((isAgain) => {
+      const token = from();
+      // again: followed already, it goes on as it is. The answer alone was lost then, and what was sent since may be on its way
+      return post('/api/feeds/watch', { page, feed: name, ...wanted, ...(token === undefined ? {} : { from: token }), ...(isAgain ? { again: true } : {}) });
+    }, isWanted);
+    if (refusal !== undefined && isWanted()) retry.later();
   };
   /** The page's stream, opened if it is not: one refused is opened anew at once, now that it is wanted for something more. */
   const stream = () => {
@@ -233,8 +240,8 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
     // Queued heartbeats can arrive after the phone wakes. Only a new echo confirms delivery.
     const check = String(++checks);
     pending = { feed, check, timer: setTimeout(reconnect, foreground.timeoutMs) };
-    void post('/api/feeds/probe', { page, feed, check }).then((ok) => {
-      if (!ok && pending?.check === check) reconnect();
+    void post('/api/feeds/probe', { page, feed, check }).then((refusal) => {
+      if (refusal !== undefined && pending?.check === check) reconnect();
     });
   };
   onBackInSight(resume, () => {
@@ -284,7 +291,7 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
      */
     open(wanted) {
       const name = `f${++named}`;
-      feeds.set(name, { wanted, listeners: new Map() });
+      feeds.set(name, { wanted, listeners: new Map(), asked: Promise.resolve() });
       // asked for once the listeners are on: at once over a stream open already, else once it opens
       if (stream().readyState === open) queueMicrotask(() => ask(name));
       return {
@@ -293,11 +300,35 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
           listeners?.set(event, [...(listeners.get(event) ?? []), listener]);
         },
         close() {
-          if (!feeds.delete(name)) return;
+          const feed = feeds.get(name);
+          if (feed === undefined) return;
+          feeds.delete(name);
           if (pending?.feed === name) cancelCheck();
-          void post('/api/feeds/unwatch', { page, feed: name });
+          const closedOn = generation;
+          // only then: the two requests go each by a way of its own, and with this one there first the viewer would follow the feed
+          // for nobody, as long as the page is open
+          void feed.asked.then(() => untilHeard(() => post('/api/feeds/unwatch', { page, feed: name }), () => closedOn === generation));
         },
       };
     },
   };
+}
+
+/**
+ * Tells the viewer something until it has heard it: again, after a while, when it does not answer or fails at it.
+ * @param {(isAgain: boolean) => Promise<string | undefined>} tell — why the viewer refuses it, undefined once it agrees
+ * @param {() => boolean} isStillSo — whether it is to be told again
+ * @returns {Promise<string | undefined>} — once that is over: why the viewer refused it, if it did
+ */
+function untilHeard(tell, isStillSo) {
+  return new Promise((resolve) => {
+    /** @param {boolean} isAgain */
+    const attempt = async (isAgain) => {
+      const refusal = await tell(isAgain);
+      if (isToCome(refusal) && isStillSo()) retry.later();
+      else resolve(refusal);
+    };
+    const retry = createRetry(() => (isStillSo() ? void attempt(true) : resolve(undefined)));
+    void attempt(false);
+  });
 }

@@ -51,13 +51,11 @@ test('A terminal left, for another one or for a session, lets go of its stream a
 test("The browser's tab is named by what is open, whatever becomes of the terminal and the session left", async (t) => {
   const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
   await page.press('tests', { in: '.herdr-tab-bar' });
-  const { said: _, ...listed } = checkout;
 
   await page.viewer.tab('server', { status: 'working' });
   const terminalLeft = page.texts('title');
   await page.open(icons);
-  page.viewer.answers('GET /api/sessions', { version: 1000, total: 2, sessions: [{ ...listed, title: 'Stop the clock' }] });
-  await page.passes(60_000);
+  await page.viewer.isNamed(checkout, 'Stop the clock');
   // its feed goes on out of sight, and tells what it is called there
   await page.viewer.writes(checkout, { type: 'custom-title', customTitle: 'Stop the clock' });
 
@@ -374,6 +372,21 @@ test('The button over a session, and over a terminal, takes herdr to its tab', a
   await page.press('Open the tab in herdr');
 
   assert.deepEqual(page.viewer.asked('POST /api/herdr/focusTab').map(({ body }) => body), [{ tab: 'w1:t1' }, { tab: 'w1:t2' }]);
+});
+
+// Of two answers on their way the older may come last, and take the place of the newer
+test('The history is asked for once at a time, whatever has the page ask for it', async (t) => {
+  const next = session({ title: 'Test the clock', cwd: '/home/ann/shop', minutesAgo: 1, said: [answer('It stands.')] });
+  const page = await openPage(t, { ...knows, sessions: [...knows.sessions, next] }, { at: `#/${checkout.id}` });
+  page.viewer.hold('GET /api/history');
+  await page.viewer.tab('icons', { session: undefined, status: 'unknown' });
+
+  // the page goes on with it, and has it told that the one before ran there
+  await page.viewer.tab('tests', { session: next });
+  const asked = page.viewer.waitedFor().filter((request) => request === 'GET /api/history');
+  await page.viewer.release('GET /api/history');
+
+  assert.deepEqual([asked.length, page.title(), page.texts('.tab-earlier-title')], [1, next.title, [checkout.title]]);
 });
 
 test('The history in the side panel follows the tabs as they close and as another is opened; a conversation chosen there opens', async (t) => {

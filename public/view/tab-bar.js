@@ -92,9 +92,7 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
    * The popup opened under the open tab, or told where the tab is now, and what else has changed.
    * @param {Pick<import('./overlays.js').Opening, 'closesOn' | 'onClose'>} [how]
    */
-  const openPopup = (how = {}) => {
-    if (openTab !== undefined) overlays.open(popup, { ...how, ...alongBar(openTab.chip, 0), openerAnew: () => openTab?.chip });
-  };
+  const openPopup = (how = {}) => overlays.open(popup, { ...how, ...(openTab && alongBar(openTab.chip, 0)), of: openTab?.tab.id, openerAnew: () => openTab?.chip });
 
   /**
    * Said under the open tab's buttons that one of them came to nothing, while they are still those it was pressed among.
@@ -130,6 +128,29 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
     overlays.close(popup);
     redraw();
   };
+  /**
+   * Waits for herdr to do what was asked for in the open tab's menu, which stays to tell when it did not. The page gone to
+   * another tab, the bar follows it, and what comes changes nothing there.
+   * @template Outcome
+   * @param {Promise<Outcome>} asked
+   * @param {(outcome: Outcome) => void} onAnswer
+   */
+  const waitInMenu = (asked, onAnswer) => {
+    let isTabLeft = false;
+    const menu = openPopup({
+      onClose: (by) => {
+        if (by !== 'page') return;
+        isTabLeft = true;
+        goOn();
+      },
+    });
+    void menu.keepOpen(asked).then((outcome) => {
+      if (isTabLeft) return;
+      onAnswer(outcome);
+      // open still, it tells what came of that until herdr has news
+      if (!menu.isOpen()) drawAgain();
+    });
+  };
   /** The tabs in the bar as drawn last, and all their workspace has, by their ids: narrowed to a folder, the bar leaves some out. */
   /** @type {{ shown: readonly string[], all: readonly string[] }} */
   let tabsDrawn = { shown: [], all: [] };
@@ -163,7 +184,7 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
     button.addEventListener('click', () => {
       if (busy) return;
       busy = true;
-      pickWorkspaceIcon(button, workspace, { carryOut, recentIcons: recentIcons(), onDone: finish, onAway: goOn }, overlays);
+      pickWorkspaceIcon(button, workspace, { carryOut, recentIcons: recentIcons(), of: openTab?.tab.id, onDone: finish, onAway: goOn }, overlays);
     });
     return [button];
   };
@@ -221,15 +242,14 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
     const picker = createIconPicker(naming.now.icon, box, forTab(recentIcons()), overlays);
     const id = idToggle(naming, 'herdr-tab-id-prefix');
     popup.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...id.elements, box]));
-    openPopup({ closesOn: 'click', onClose: redraw });
     askName(box, {
-      within: popup,
+      within: openPopup({ closesOn: 'click', onClose: redraw }),
       send: () => {
         const label = naming.labelFor({ icon: picker.icon(), hasId: id.isOn(), words: box.value });
         return label === undefined ? undefined : carryOut('renameTab', { tab: tab.id, label });
       },
       refused: 'herdr did not rename the tab.',
-    }, overlays);
+    });
   };
 
   /**
@@ -249,7 +269,8 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
     const question = h('span', { className: 'herdr-tab-item-name', text: 'Close this tab?' });
     const asking = h('div', { className: 'herdr-tab-item herdr-tab-closing', attrs: { role: 'alertdialog', 'aria-label': 'Close the tab' } }, [icon('cross'), question, yes, no]);
     askToClose({
-      within: asking,
+      // the tab kept, the Close item is back in its place, the menu still open
+      within: overlays.open(asking, { insteadOf: item, closesOn: 'click', onClose: goOn, openerAnew: () => popup.querySelector('.herdr-tab-close') }),
       yes,
       no,
       close: async () => {
@@ -259,14 +280,11 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
         if (outcome.ok && target !== undefined) lead(target);
         return outcome;
       },
-      onClosed: finish,
       onRefused: () => {
         question.classList.add('failed');
         question.textContent = 'herdr did not close the tab.';
       },
-    }, overlays);
-    // the tab kept, the Close item is back in its place, the menu still open
-    overlays.open(asking, { insteadOf: item, closesOn: 'click', onClose: goOn, openerAnew: () => popup.querySelector('.herdr-tab-close') });
+    });
     yes.focus();
   };
 
@@ -281,12 +299,13 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
     busy = true;
     button.disabled = true;
     const lead = address.willLead();
-    void overlays.keepOpen(popup, carryOut('duplicateTab', { tab: tab.id })).then((outcome) => {
-      if (outcome.ok) {
-        lead(outcome.target);
-        finish();
-        return;
-      }
+    const duplicate = async () => {
+      const outcome = await carryOut('duplicateTab', { tab: tab.id });
+      if (outcome.ok) lead(outcome.target);
+      return outcome;
+    };
+    waitInMenu(duplicate(), ({ ok }) => {
+      if (ok) return finish();
       busy = false;
       button.disabled = false;
       tellFailed(button, 'herdr did not open a copy.');
@@ -311,8 +330,8 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
       onChoose: (chosen) => {
         const label = naming.labelFor({ ...naming.now, icon: chosen });
         if (label === undefined) return finish();
-        void overlays.keepOpen(popup, carryOut('renameTab', { tab: tab.id, label })).then((outcome) => {
-          if (outcome.ok) return finish();
+        waitInMenu(carryOut('renameTab', { tab: tab.id, label }), ({ ok }) => {
+          if (ok) return finish();
           busy = false;
           tellFailed(button, 'herdr did not change the icon.');
         });
@@ -328,9 +347,11 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
   const startAdding = (beside) => {
     if (busy || openTab === undefined) return;
     busy = true;
-    const form = createNewTabForm({ within: popup, beside, installed: given?.lit ?? {}, carryOut, folders, recentIcons: recentIcons(), willLead: address.willLead }, overlays);
+    const within = openPopup({ closesOn: 'click', onClose: redraw });
+    const form = createNewTabForm({ within, beside, installed: given?.lit ?? {}, carryOut, folders, recentIcons: recentIcons(), willLead: address.willLead }, overlays);
     popup.replaceChildren(form.element);
-    openPopup({ closesOn: 'click', onClose: redraw });
+    // in its place anew: the form is not as wide as the buttons were
+    openPopup();
     form.focus();
   };
 

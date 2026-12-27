@@ -169,13 +169,25 @@ test('Enter sends, with Ctrl past the queue; Alt+Enter sets aside; Shift+Enter, 
     { ...enter, shiftKey: true },
     { ...enter, isComposing: true },
     { ...enter, altKey: true, isComposing: true },
+    // in Safari the word is over by the time the key comes
+    { ...enter, keyCode: 229 },
     { key: 'e', altKey: true },
   ];
 
   const isTaken = keys.map((init) => view.key(init).defaultPrevented);
 
-  assert.deepEqual(isTaken, [true, true, true, true, false, false, false, false]);
+  assert.deepEqual(isTaken, [true, true, true, true, false, false, false, false, false]);
   assert.deepEqual(view.asked(), [['send', { now: false }], ['send', { now: true }], ['send', { now: true }], ['setAside']]);
+});
+
+// The cursor may come to the box with the key down still: from a tab's name, from a button pressed by it
+test('Enter held down neither sends nor sets aside', (t) => {
+  const view = viewOf(t);
+  view.drawnAs({ text: 'Run the tests' });
+
+  const isTaken = [{}, { ctrlKey: true }, { altKey: true }].map((held) => view.key({ key: 'Enter', repeat: true, ...held }).defaultPrevented);
+
+  assert.deepEqual([isTaken, view.asked()], [[true, true, true], []]);
 });
 
 test('The button that sends does not load the page anew, as a form does', (t) => {
@@ -187,11 +199,13 @@ test('The button that sends does not load the page anew, as a form does', (t) =>
   assert.deepEqual([submit.defaultPrevented, view.asked()], [true, [['send']]]);
 });
 
-test('On a phone Enter is a new line', (t) => {
+test('On a phone Enter is a new line, held down as well; Alt+Enter, of a keyboard put to it, sets aside', (t) => {
   const view = viewOf(t, { isTouch: true });
   view.drawnAs({ text: 'Run the tests' });
 
-  assert.deepEqual([view.key({ key: 'Enter' }).defaultPrevented, view.asked()], [false, []]);
+  const isTaken = [{}, { repeat: true }, { altKey: true }].map((how) => view.key({ key: 'Enter', ...how }).defaultPrevented);
+
+  assert.deepEqual([isTaken, view.asked()], [[false, false, true], [['setAside']]]);
 });
 
 test('Esc stops the agent and goes no further; held down, it was pressed for what it closed; other keys are the page\'s to hear', (t) => {

@@ -1022,6 +1022,33 @@ test('feeds_Should_FollowSessionsOverOneStream_EachMarked_UntilLetGo', async (t)
   );
 });
 
+// The page heard no answer: its request was lost, or the answer was, and what was sent since may still be on its way over a slow line
+test('A feed that its page asks for again goes on where it is, and begins if the viewer had not heard of it', async (t) => {
+  const { file, base, port } = await withServer(t);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const response = await fetch(`${base}/api/feeds?page=p1`, { signal: controller.signal });
+  assert.ok(response.body);
+  const next = sseEvents(response.body);
+  /** @param {object} asked */
+  const watch = async (asked) => (await post(port, '/api/feeds/watch', pageHeaders(port), JSON.stringify({ page: 'p1', session: sessionId, ...asked }))).status;
+  /** The entries of the feed told of next, by their ids, and the feed. */
+  const told = async () => {
+    const { event, data } = await next();
+    return event === 'entries' && isRecord(data) && Array.isArray(data.data) ? [data.feed, ...data.data.map(({ uuid }) => uuid)] : event;
+  };
+  await watch({ feed: 'a' });
+  const opening = [await told(), await told()];
+
+  const again = await watch({ feed: 'a', again: true });
+  await appendFile(file, promptLine('u2', 'Second question'));
+  const goesOn = await told();
+  await watch({ feed: 'b', again: true });
+
+  assert.deepEqual([opening, again, goesOn], [[['a', 'u1'], 'ready'], 200, ['a', 'u2']]);
+  assert.deepEqual(await told(), ['b', 'u1', 'u2']);
+});
+
 test('A feed asked for wrongly is refused, whatever of it is wrong', async (t) => {
   const { port } = await withServer(t);
   /** @param {object} asked */
@@ -1045,7 +1072,7 @@ test('feeds identify the session snapshot that pages can request after a change'
   const notice = await nextWithin(next, 3000);
   assert.ok(isRecord(notice) && notice.event === 'changed' && isRecord(notice.data));
   assert.ok(typeof notice.data.observed === 'string' && notice.data.observed.length > 0);
-  const query = new URLSearchParams({ since: String(first.version), observed: notice.data.observed });
+  const query = new URLSearchParams({ since: String(first.version), run: first.run, observed: notice.data.observed });
   const delta = await (await fetch(base + '/api/sessions?' + query)).json();
   assert.equal(delta.sessions.length, 1);
   assert.equal(delta.sessions[0].id, sessionId);
@@ -2892,15 +2919,15 @@ test('Over a terminal in a split tab the branch is that of its own pane, not of 
 
 test('sessions_Should_SendOnlySessionsChangedSinceVersionPageHas', async (t) => {
   const { file, base } = await withServer(t);
-  /** @param {string} since */
-  const changes = async (since) => (await fetch(`${base}/api/sessions?since=${since}`)).json();
+  /** @param {{ version: number | '', run?: string }} from — an answer before */
+  const changes = async ({ version, run = '' }) => (await fetch(`${base}/api/sessions?since=${version}&run=${run}`)).json();
   await new Promise((resolve) => setTimeout(resolve, 5));
 
-  const first = await changes('');
+  const first = await changes({ version: '' });
   await new Promise((resolve) => setTimeout(resolve, 5));
-  const quiet = await changes(String(first.version));
+  const quiet = await changes(first);
   await appendFile(file, promptLine('u2', 'Next question'));
-  const written = await changes(String(quiet.version));
+  const written = await changes(quiet);
 
   assert.deepEqual([first.sessions.map((/** @type {{ id: string }} */ session) => session.id), quiet.sessions, written.sessions.map((/** @type {{ id: string }} */ session) => session.id)], [[sessionId], [], [sessionId]]);
   assert.equal(written.total, 1);

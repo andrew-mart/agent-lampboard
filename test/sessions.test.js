@@ -149,11 +149,30 @@ test('changes_Should_RecheckAnIdleTranscriptWithinAMinuteEvenAfterAnInterveningD
   const first = await index.changes(undefined);
   await appendFile(path, 'b');
   t.mock.timers.tick(30_000);
-  const midway = await index.changes(first.version);
+  const midway = await index.changes(first);
   assert.deepEqual(midway.sessions, []);
   t.mock.timers.tick(30_000);
-  const refreshed = await index.changes(midway.version);
+  const refreshed = await index.changes(midway);
   assert.deepEqual(refreshed.sessions.map((session) => session.size), [2]);
+});
+
+test('An old transcript written to is noticed within a minute though the clock of the computer was set back meanwhile', async (t) => {
+  const root = tempDir('csv-');
+  await mkdir(join(root, 'shop'));
+  const path = join(root, 'shop', '3f2c9a50-1111-4222-8333-000000000001.jsonl');
+  await writeFile(path, 'a');
+  await utimes(path, 1, 1);
+  const noon = Date.parse('2026-11-09T12:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: noon });
+  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0 });
+  await index.list();
+
+  t.mock.timers.setTime(noon - 3600_000);
+  await index.list();
+  await appendFile(path, 'b');
+  t.mock.timers.tick(60_000);
+
+  assert.deepEqual((await index.list()).map((session) => session.size), [2]);
 });
 
 test('A stable directory still reports edits, failed stats and recovery without losing its other rows', async () => {
@@ -260,13 +279,14 @@ test('changes_Should_ScanAgainForRequestsArrivingDuringAReadAndDateEachResultAtI
   const first = index.changes(undefined);
   await Promise.resolve();
   open.push({ id: 'new', cwd: '/shop', startedAt: 1001, agent: 'claude' });
-  const [before, after, list] = await Promise.all([first, index.changes(1000), index.list()]);
+  const [before, after, list] = await Promise.all([first, index.changes(undefined), index.list()]);
   assert.equal(before.version, 1000);
   assert.deepEqual(before.sessions, []);
   assert.equal(after.version, 1100);
   assert.deepEqual(after.sessions.map(({ id }) => id), ['new']);
   assert.deepEqual(list, after.sessions);
   assert.equal(reads, 2);
+  assert.deepEqual((await index.changes(before)).sessions, after.sessions);
 });
 
 test('snapshot_Should_NoticeAConversationTitleChangeWithoutATranscriptWrite', async () => {
@@ -295,7 +315,7 @@ test('changes_Should_NotResendUntitledRowsStillWaitingForTheirSummary', async (t
   const index = createSessionIndex(root, { summaryBudgetMs: 0, missRetryMs: 0 });
   const first = await index.changes(undefined);
   t.mock.timers.tick(100);
-  const next = await index.changes(first.version);
+  const next = await index.changes(first);
   assert.equal(next.sessions.length, 16);
   assert.ok(next.sessions.every((session) => session.title === 'Question'));
 });
@@ -316,14 +336,14 @@ test('changes serves the requested snapshot with its scan time and keeps ordinar
   t.mock.timers.tick(100);
   open.push({ id: 'two', agent: 'claude', cwd: '/shop', startedAt: 1200 });
 
-  const reply = await index.changes(first.version, snapshot.observed);
-  const another = await index.changes(first.version, snapshot.observed);
+  const reply = await index.changes(first, snapshot.observed);
+  const another = await index.changes(first, snapshot.observed);
   assert.equal(scans, 2);
   assert.equal(reply.version, 1100);
   assert.deepEqual(reply.sessions.map(({ id }) => id), ['one']);
   assert.deepEqual(another, reply);
 
-  const direct = await index.changes(reply.version);
+  const direct = await index.changes(reply);
   assert.equal(direct.version, 1200);
   assert.deepEqual(direct.sessions.map(({ id }) => id), ['two']);
 });
@@ -333,15 +353,16 @@ test('changes scans afresh for a full list, an obsolete snapshot or a page alrea
   /** @type {import('../server/sessions.js').StartedSession[]} */
   const open = [];
   const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, started: async () => open });
+  const { run } = await index.changes(undefined);
   const first = await index.snapshot();
   t.mock.timers.tick(100);
   const latest = await index.snapshot();
   t.mock.timers.tick(100);
-  const ahead = await index.changes(1150, latest.observed);
-  const missing = await index.changes(900, first.observed);
+  const ahead = await index.changes({ run, version: 1150 }, latest.observed);
+  const missing = await index.changes({ run, version: 900 }, first.observed);
   open.push({ id: 'new', agent: 'claude', cwd: '/shop', startedAt: 1200 });
   const full = await index.changes(undefined, latest.observed);
-  const stale = await index.changes(900, latest.observed);
+  const stale = await index.changes({ run, version: 900 }, latest.observed);
 
   assert.deepEqual([ahead.version, missing.version, full.total, stale.total], [1200, 1201, 1, 1]);
 });
@@ -356,7 +377,7 @@ test('changes_Should_TellASessionStartedSinceTheLastLook_WithinTheSameMillisecon
 
   const first = await index.changes(undefined);
   open.push({ id: 'new', agent: 'claude', cwd: '/shop', startedAt: 1000 });
-  const next = await index.changes(first.version);
+  const next = await index.changes(first);
 
   assert.deepEqual(next.sessions.map(({ id }) => id), ['new']);
 });
@@ -374,7 +395,7 @@ test('changes_Should_GiveOnlySessionsWrittenSinceVersionCallerHas', async () => 
   const first = await index.changes(undefined);
   await new Promise((resolve) => setTimeout(resolve, 20));
   await appendFile(busy, `${prompt('Next question', 'D:\\dev\\a')}\n`);
-  const second = await index.changes(first.version);
+  const second = await index.changes(first);
 
   assert.deepEqual(first.sessions.map((session) => session.title).sort(), ['Busy one', 'Quiet one']);
   assert.deepEqual(second.sessions.map((session) => session.title), ['Busy one']);
@@ -394,7 +415,7 @@ test('changes_Should_BringSummariesMadeOnLaterCallsAndOnlyThem', async () => {
 
   const first = await index.changes(undefined);
   await new Promise((resolve) => setTimeout(resolve, 5));
-  const second = await index.changes(first.version);
+  const second = await index.changes(first);
 
   // the first call summarizes one batch of 16; the other four come with the second, titled
   assert.equal(first.sessions.filter((session) => session.title !== undefined).length, 16);
@@ -468,9 +489,9 @@ test('changes_Should_BringStartedSessionOnce_ToCallerThatAskedBeforeItWasListed'
   const before = await index.changes(undefined);
   await new Promise((resolve) => setTimeout(resolve, 5));
   open = [{ id: fresh, cwd: 'D:\\dev\\shop', startedAt: before.version - 1000, agent: 'claude' }];
-  const first = await index.changes(before.version);
+  const first = await index.changes(before);
   await new Promise((resolve) => setTimeout(resolve, 5));
-  const next = await index.changes(first.version);
+  const next = await index.changes(first);
 
   assert.deepEqual([first.sessions.map((session) => session.id), next.sessions.map((session) => session.id), next.total], [[fresh], [], 1]);
 });

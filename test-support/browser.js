@@ -1,5 +1,6 @@
 // The browser a page under test is opened in: what a browser has and jsdom lacks, as much of it as the page asks for, and
 // what it keeps from one page to the next — its storage, its databases, its service worker.
+import { giveDialogs } from './browser-dialogs.js';
 import { createBrowserLocks } from './browser-locks.js';
 import { layOutFeeds } from './feed-layout.js';
 import { giveVoice } from './voice-line.js';
@@ -103,31 +104,7 @@ export function createBrowser(device, kept = {}) {
       giveVoice(window);
       Object.assign(window.Element.prototype, { scrollIntoView: nothing, setPointerCapture: nothing });
       Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
-      // a dialog takes the cursor as it opens and gives it back as it closes; the page behind it is not held back
-      /** What had the cursor before each dialog open. @type {WeakMap<HTMLDialogElement, Element | null>} */
-      const before = new WeakMap();
-      Object.assign(window.HTMLDialogElement.prototype, {
-        /** @this {HTMLDialogElement} */
-        showModal() {
-          before.set(this, window.document.activeElement);
-          this.open = true;
-          const first = this.querySelector('[autofocus]') ?? this.querySelector('button, input, select, textarea');
-          if (first instanceof window.HTMLElement) first.focus();
-        },
-        /** @this {HTMLDialogElement} */
-        close() {
-          if (!this.open) return;
-          this.open = false;
-          const cursor = before.get(this);
-          before.delete(this);
-          if (cursor instanceof window.HTMLElement) cursor.focus();
-          window.setTimeout(() => this.dispatchEvent(new window.Event('close')));
-        },
-        /** One open in the page's text is no modal one. @this {HTMLDialogElement} @param {string} selector */
-        matches(selector) {
-          return selector === ':modal' ? before.has(this) : window.Element.prototype.matches.call(this, selector);
-        },
-      });
+      giveDialogs(window);
       // a canvas that draws nothing: a terminal measures its letters some other way
       window.HTMLCanvasElement.prototype.getContext = () => null;
       for (const [id, typed] of Object.entries(kept.fields ?? {})) {

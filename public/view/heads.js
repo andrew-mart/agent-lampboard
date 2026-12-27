@@ -2,7 +2,7 @@
 // What stands over a session and over a terminal: which buttons there are, what each does and which fold on a phone, and the
 // rows at the end of the details. The head itself is drawn by session-header.js. A head follows the lists and herdr by itself
 // until it is let go of.
-import { placeOf } from '../model/herdr.js';
+import { agentToKeepLit, placeOf } from '../model/herdr.js';
 import { folderOf, nameOf, terminalName } from '../model/opened.js';
 import { createContinueButton } from './continue-button.js';
 import { h } from './dom.js';
@@ -195,18 +195,6 @@ function group(buttons) {
 function labelled(button) {
   button.append(h('span', { className: 'head-tool-label', text: button.title }));
   return button;
-}
-
-/**
- * The agent of the session or the terminal, whose lamp can be kept lit: a plain shell has none, nor has a tab with its lamps
- * turned off.
- * @param {import('../model/herdr.js').HerdrLayout} lit
- * @param {Opened} opened
- */
-function agentToKeepLit(lit, opened) {
-  const place = placeOf(lit, opened);
-  if (place === undefined || place.tab.lamps === 'off') return undefined;
-  return opened.kind === 'pane' && place.pane.agent === undefined ? undefined : place.pane;
 }
 
 /** How a session shows its tables: as the viewer-wide setting says, fitted to the width, or wide. */

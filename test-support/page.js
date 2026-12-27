@@ -143,6 +143,11 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       opened.window.history.back();
       await settled();
     },
+    /** And its Forward. */
+    async forward() {
+      opened.window.history.forward();
+      await settled();
+    },
     /** Another tab, another app comes over the page. */
     goesOutOfSight: () => becomes('hidden'),
     comesIntoSight: () => becomes('visible'),

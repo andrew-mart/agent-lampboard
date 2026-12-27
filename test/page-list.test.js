@@ -163,10 +163,8 @@ test('How long ago a session was worked on goes on, with nothing changing in the
 
 test('A session given another name has it in the list and over its feed', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${checkout.id}` });
-  const { said: _, ...listed } = checkout;
-  page.viewer.answers('GET /api/sessions', { version: 1000, total: 2, sessions: [{ ...listed, title: 'Stop the clock' }] });
 
-  await page.passes(60_000);
+  await page.viewer.isNamed(checkout, 'Stop the clock');
 
   assert.deepEqual([page.list(), page.title()], [['Stop the clock', icons.title], 'Stop the clock']);
 });

@@ -1,8 +1,9 @@
 // @ts-check
 // What is open over the page — menus, lists, small forms, questions, a picture — and in what order. A view opens an
 // element here and says what to do once it is closed; the rest is done here: Escape closes the one opened last and that
-// one alone, a press outside closes it, it is kept in its place, and the focus goes back where it came from. The page
-// asks handleEscape before it does anything of its own on Escape: there the key stops the agent.
+// one alone, a press outside closes it, it goes with the session or the tab it belongs to, it is kept in its place, and
+// the focus goes back where it came from. The page asks handleEscape before it does anything of its own on Escape: there
+// the key stops the agent. And it tells what it shows now (pageShows).
 
 /** @typedef {ReturnType<typeof createOverlays>} Overlays */
 
@@ -17,8 +18,9 @@
  */
 
 /**
- * By whom an element was closed: by Escape, by a press outside, or by the view that opened it.
- * @typedef {'escape' | 'press' | 'view'} ClosedBy
+ * By whom an element was closed: by Escape, by a press outside, by the view that opened it, or by the page as it went on to
+ * another session or tab.
+ * @typedef {'escape' | 'press' | 'view' | 'page'} ClosedBy
  */
 
 /**
@@ -27,6 +29,8 @@
  * @property {HTMLElement} [opener] the button that opened it, told by aria-expanded whether it is open. A press on it is
  *   not one outside: the button closes what it opened itself
  * @property {Element} [insteadOf] what it stands in the place of while it is open
+ * @property {string | undefined} [of] the session it belongs to, or the tab of herdr's, by its id: it goes as the page shows
+ *   another. What belongs to none stays, wherever the page goes
  * @property {import('./placing.js').Placing} [place] puts it in its place, now and again as the page moves or something
  *   opens in it; an element opened without one stands where the stylesheet has it
  * @property {ClosesOn} [closesOn] a press, unless told
@@ -36,6 +40,20 @@
  * @property {() => Element | null | undefined} [openerAnew] the button as it is now, for a view that draws itself anew as
  *   it closes the element: the focus goes to it, what had it before being gone
  */
+
+/**
+ * One opening of an element, for who opened it. What was asked for in it may come once the element was closed and opened
+ * again, for something else: theirs is over by then, and closing it does nothing.
+ * @typedef {object} OpenOverlay
+ * @property {() => boolean} isOpen
+ * @property {() => void} close closes it, and what was opened from it first
+ * @property {<Answer>(asked: Promise<Answer>) => Promise<Answer>} keepOpen keeps it open, whatever is pressed elsewhere, until
+ *   what was asked in it is answered: it may have to tell that nothing came of that. Escape closes it all the same. Gives
+ *   the answer, the element closing again as it did
+ */
+
+/** What had no place to open in. @type {OpenOverlay} */
+const neverOpen = { isOpen: () => false, close: () => undefined, keepOpen: (asked) => asked };
 
 /**
  * @typedef {object} Overlay
@@ -64,6 +82,8 @@
 const drawnPx = 8;
 /** What a click does something on, however far the hand slipped in it. */
 const actingOnClick = 'a, button, summary, label';
+/** The keys that do something, whatever has the cursor. Any other writes there, or moves it. */
+const actingKeys = ['Enter', 'Escape'];
 
 export function createOverlays() {
   /**
@@ -89,12 +109,37 @@ export function createOverlays() {
   /** Where the press landed that the next click comes of. */
   /** @type {Landing | undefined} */
   let landed;
+  /**
+   * The key pressed last: where — in a view let go of since, maybe — and whether something has opened or closed since.
+   * @type {{ target: WeakRef<EventTarget>, isDone: boolean }}
+   */
+  let lastKey = { target: new WeakRef(window), isDone: false };
+  /**
+   * A key held down is pressed again and again by the browser, where the cursor is by then. Once something has opened or
+   * closed it has done what it was pressed for, and nothing hears the rest: a name taken gives the cursor back to a terminal,
+   * where Enter sends and Escape stops the agent; a question asked has it at the button that says yes. But a key that writes
+   * goes on where it was pressed: a menu closes by itself at times.
+   * @param {KeyboardEvent} event
+   */
+  const keepTheRest = (event) => {
+    if (!event.repeat) {
+      lastKey = { target: new WeakRef(event.target ?? window), isDone: false };
+      return;
+    }
+    const isWriting = !actingKeys.includes(event.key) && event.target === lastKey.target.deref();
+    if (!lastKey.isDone || isWriting) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  // before any other of the page's
+  window.addEventListener('keydown', keepTheRest, true);
 
   /** @param {Overlay} overlay @param {ClosedBy} by */
   const shut = (overlay, by) => {
     for (const child of opened().filter(({ parent }) => parent === overlay).reverse()) shut(child, by);
     // closing a child may have closed this one too
     if (!opened().includes(overlay)) return;
+    lastKey.isDone = true;
     forget(overlay);
     overlay.putBack();
     overlay.how.opener?.setAttribute('aria-expanded', 'false');
@@ -117,7 +162,6 @@ export function createOverlays() {
   const shutByEscape = (overlay, event) => {
     event.preventDefault();
     event.stopPropagation();
-    keepTheRest();
     shut(overlay, 'escape');
   };
   /**
@@ -187,7 +231,7 @@ export function createOverlays() {
     window.addEventListener('scroll', onMove, early);
   };
 
-  /** @param {HTMLElement} element @param {Opening} opening */
+  /** @param {HTMLElement} element @param {Opening} opening @returns {Overlay} */
   const add = (element, opening) => {
     const before = opened();
     if (before.length === 0) listen();
@@ -198,18 +242,48 @@ export function createOverlays() {
     overlayOf.set(element, overlay);
     order.push(new WeakRef(overlay));
     sight.observe(element);
+    if (element instanceof window.HTMLDialogElement) followBrowser(element, overlay);
+    return overlay;
+  };
+  /**
+   * The browser closes a dialog of its own by itself, at Escape or a phone's Back, and says so a moment after. It says so of
+   * one closed here as well, which may be open again by then.
+   * @param {HTMLDialogElement} dialog
+   * @param {Overlay} overlay
+   */
+  const followBrowser = (dialog, overlay) => {
+    const onClosed = () => {
+      if (dialog.open) return;
+      dialog.removeEventListener('close', onClosed);
+      shut(overlay, 'escape');
+    };
+    dialog.addEventListener('close', onClosed);
   };
   /** @param {Overlay} overlay @param {Opening} opening */
   const tellAnew = (overlay, opening) => {
     if (opening.opener !== undefined) overlay.how.opener?.setAttribute('aria-expanded', 'false');
     overlay.how = { ...overlay.how, ...opening };
   };
+  /** @param {Overlay} overlay @returns {OpenOverlay} */
+  const openingOf = (overlay) => ({
+    isOpen: () => opened().includes(overlay),
+    close: () => shut(overlay, 'view'),
+    async keepOpen(asked) {
+      overlay.awaited.add(asked);
+      try {
+        return await asked;
+      } finally {
+        overlay.awaited.delete(asked);
+      }
+    },
+  });
 
   return {
     /**
      * Opens an element: hidden, it is shown; in no page yet, it is put at the end of this one. Closed, it is as it was.
      * One open already takes what it is told anew — its button drawn again, what closes it now — and keeps the rest, its
-     * place in the order too.
+     * place in the order too. A dialog opens as the browser's own, over all the page, which nothing reaches meanwhile, and it
+     * is the browser that closes it by Escape.
      *
      * An Escape pressed in the element has to come to the page, which asks handleEscape: a field in it that keeps its keys
      * from the page lets that one by, or nothing closes the element.
@@ -219,40 +293,40 @@ export function createOverlays() {
      * more, and what it opens would come out at the end of the page. That click closes it then as well.
      * @param {HTMLElement} element
      * @param {Opening} [opening]
+     * @returns {OpenOverlay}
      */
     open(element, opening = {}) {
-      const known = overlayOf.get(element);
-      if (known !== undefined) tellAnew(known, opening);
-      else if (hasPlace(element, opening)) add(element, opening);
-      else return opening.onClose?.('press');
+      lastKey.isDone = true;
+      let overlay = overlayOf.get(element);
+      if (overlay !== undefined) tellAnew(overlay, opening);
+      else if (hasPlace(element, opening)) overlay = add(element, opening);
+      else {
+        opening.onClose?.('press');
+        return neverOpen;
+      }
       opening.opener?.setAttribute('aria-expanded', 'true');
       // all of them: a question asked in a menu makes the menu wider
-      for (const overlay of inPage()) overlay.how.place?.(overlay.element);
+      for (const { element: one, how } of inPage()) how.place?.(one);
+      return openingOf(overlay);
     },
     /**
-     * Keeps an open element open, whatever is pressed elsewhere, until what was asked in it is answered: it may have to tell that
-     * nothing came of that. Escape closes it all the same.
-     * @template Answer
-     * @param {HTMLElement} element
-     * @param {Promise<Answer>} asked
-     * @returns {Promise<Answer>} the answer, the element closing again as it did
-     */
-    async keepOpen(element, asked) {
-      const awaited = overlayOf.get(element)?.awaited;
-      awaited?.add(asked);
-      try {
-        return await asked;
-      } finally {
-        awaited?.delete(asked);
-      }
-    },
-    /**
-     * Closes an element if it is open, and what was opened from it first.
+     * Closes an element if it is open, and what was opened from it first. One that is opened again and again is closed so at
+     * once, at a press say: who has waited for an answer closes the opening it was asked for in (OpenOverlay).
      * @param {HTMLElement} element
      */
     close(element) {
       const overlay = overlayOf.get(element);
       if (overlay !== undefined) shut(overlay, 'view');
+    },
+    /**
+     * The page shows these now, by their ids: a session, say, and the tab it is in. What belongs to another closes.
+     * @param {readonly (string | undefined)[]} ids
+     */
+    pageShows(ids) {
+      for (const overlay of opened()) {
+        const { of } = overlay.how;
+        if (of !== undefined && !ids.includes(of)) shut(overlay, 'page');
+      }
     },
     /**
      * An Escape that has come to the page: the one opened last is closed by it.
@@ -289,10 +363,13 @@ function hasPlace(element, { opener, insteadOf }) {
  */
 function show(element, { insteadOf }) {
   const { hidden, parentNode } = element;
+  const dialog = element instanceof window.HTMLDialogElement ? element : undefined;
   if (insteadOf !== undefined) insteadOf.replaceWith(element);
   else if (parentNode === null) document.body.append(element);
   element.hidden = false;
+  dialog?.showModal();
   return () => {
+    dialog?.close();
     element.hidden = hidden;
     if (insteadOf !== undefined) element.replaceWith(insteadOf);
     else if (parentNode === null) element.remove();
@@ -329,27 +406,12 @@ function giveFocusBack({ element, how, focusBefore, isLeft }) {
 }
 
 /**
- * Whether an Escape is to be left alone: a held key repeats itself, having closed something as it was first pressed; and
- * a dialog of the browser's own is closed by the browser, once the page has heard the key.
+ * Whether an Escape is to be left alone: held down, it has stopped the agent as it was first pressed; and a dialog of the
+ * browser's own is closed by the browser, once the page has heard the key.
  * @param {KeyboardEvent} event
  */
 function isTaken(event) {
   return event.repeat || isBrowsersDialogOpen();
-}
-
-/**
- * An Escape held down is pressed by the browser again and again. The first closed what it was for, and nothing hears the rest:
- * a terminal would send each on to its program, where Escape stops the agent.
- */
-function keepTheRest() {
-  const held = new window.AbortController();
-  /** @param {KeyboardEvent} event */
-  const onKey = (event) => {
-    if (event.key !== 'Escape' || !event.repeat) return held.abort();
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  window.addEventListener('keydown', onKey, { capture: true, signal: held.signal });
 }
 
 /** A dialog opened with showModal; one standing open in an answer's text is no more than text. */

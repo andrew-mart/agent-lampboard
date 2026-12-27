@@ -32,6 +32,8 @@ const todo = { path: '/home/ann/shop/todo.md', at: '2026-11-10T12:00:00.000Z' };
 const questions = [
   // what the page asks for as it opens
   ['GET /api/sessions', { since: '' }],
+  // since a version that another run of the viewer told
+  ['GET /api/sessions', { since: '9999999999999', run: 'before' }],
   ['GET /api/herdr'],
   ['GET /api/workspaces'],
   ['GET /api/history'],
@@ -237,7 +239,7 @@ function differences(own, real, way = '') {
  * What two computers name differently: a run of theirs, a version of a file, a terminal, a step in the notes' history, a note
  * for words that did not go into the one they were written in.
  */
-const madeThere = new Set(['instance', 'version', 'terminal', 'project', 'at']);
+const madeThere = new Set(['instance', 'run', 'version', 'terminal', 'project', 'at']);
 /** An answer to compare: a number stands for any number, words for any words. @param {{ status: number, text: string }} answer */
 function read({ status, text }) {
   if (!/^[[{]/.test(text)) return { status, words: 'plain' };
