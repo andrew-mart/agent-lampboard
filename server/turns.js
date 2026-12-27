@@ -12,7 +12,8 @@ export function createTurns() {
   return (work, patienceMs) => {
     const before = patienceMs === undefined ? last : Promise.race([last, delay(patienceMs, undefined, { ref: false })]);
     const done = before.then(work);
-    last = done.catch(() => undefined); // whoever asked for the work is told
+    // whoever asked for the work is told what came of it, and nothing of that is held here
+    last = done.then(() => undefined, () => undefined);
     return done;
   };
 }

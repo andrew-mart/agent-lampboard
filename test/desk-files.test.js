@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { atEveryMoment, lockForReplacing } from '../test-support/file-system.js';
+import { stillHeld } from '../test-support/still-held.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { changePins } from '../public/model/pins.js';
 import { createDeskFiles, deskFolder, deskPathIn, withNoteChange } from '../server/desk-files.js';
@@ -88,6 +89,16 @@ test('A desk that an older version wrote is read, and one that leaves out what i
     pins: [{ path: folder, at: plan.at, kind: 'folder' }],
     history: [],
   });
+});
+
+// Every desk offered is read as often as a page asks for its own, and one with a long history is some megabytes.
+test('What is on a desk does not stay in memory once it was read or changed', async () => {
+  const { files, shop, path } = await draftDesk({ notes: ['Plan'] });
+  const other = deskPathIn(shop, 'other');
+  await files.make(other, 'other');
+  const told = async () => [await files.read(path), await files.change(other, adding('Rent')(shop))].map((desk) => new WeakRef(desk?.notes ?? []));
+
+  assert.equal(await stillHeld(await told()), 0);
 });
 
 test('A desk is made only when that is asked, and not over one that is there', async () => {

@@ -31,8 +31,8 @@ import { createTurns } from './turns.js';
  * @typedef {object} DeskFiles
  * @property {(path: string) => Promise<Desk | undefined>} read — rejects where the desk is there and cannot be read: all of
  *   it, for what the viewer cannot read would be gone with the next change
- * @property {(path: string) => Promise<string | undefined>} nameOf — tells the desk's name, or that of its file where the
- *   desk cannot be read
+ * @property {(path: string) => Promise<{ name: string, trouble?: string } | undefined>} about — tells the desk's name, or that
+ *   of its file where the desk cannot be read, and the trouble with it then, as the log has it
  * @property {(path: string, change: (desk: Desk) => Desk) => Promise<Desk | undefined>} change — changes a desk and tells
  *   it as changed. The function is called again when another viewer has changed the desk meanwhile
  * @property {(path: string, name: string) => Promise<void>} make — makes an empty desk of this name, where there is none yet
@@ -96,7 +96,14 @@ export function createDeskFiles() {
     const known = files.get(path);
     if (known !== undefined) return known;
     /** @type {import('./state-file.js').StateFile<Desk | undefined>} */
-    const file = createStateFile(path, { what: 'desk', empty: undefined, parse: (json) => deskIn(json, basename(path, '.json')), startsOver: false });
+    const file = createStateFile(path, {
+      what: 'desk',
+      empty: undefined,
+      parse: (json) => deskIn(json, basename(path, '.json')),
+      startsOver: false,
+      // there are many, and one with a long history is some megabytes
+      staysInMemory: false,
+    });
     files.set(path, file);
     return file;
   };
@@ -111,12 +118,13 @@ export function createDeskFiles() {
       const held = await fileAt(path).read();
       return held === undefined ? undefined : withWholePaths(held, deskFolder(path));
     },
-    async nameOf(path) {
+    async about(path) {
       try {
-        return (await fileAt(path).read())?.name;
+        const desk = await fileAt(path).read();
+        return desk === undefined ? undefined : { name: desk.name };
       } catch (error) {
         if (!isTrouble(error)) throw error;
-        return basename(path, '.json');
+        return { name: basename(path, '.json'), trouble: error.message };
       }
     },
     async change(path, change) {
@@ -211,7 +219,10 @@ export function createDeskFiles() {
           given = now;
           return withNoteChange(held, { action: 'remove', id });
         });
-        return desk === undefined ? undefined : { left: given.length === 0 ? undefined : desk.notes };
+        if (desk === undefined) return undefined;
+        // it may have been moved before, and the answer lost on the way
+        const isThere = given.length > 0 || (await fileAt(to).read())?.notes.some((note) => note.id === id) === true;
+        return { left: isThere ? desk.notes : undefined };
       }),
   };
 }
