@@ -3,7 +3,7 @@
 // back, its questions answered, the session opened again. The box is held meanwhile, and gets the words that come of it.
 import { boxOffers } from '../model/box-offers.js';
 import { isAsking, isBusy, whatCan } from '../model/box-state.js';
-import { clearInputMessage, noAnswer, parseClearInput, parseOutcome, parseStopOutcome, parseTakeBack, stopMessage, takeBackMessage } from '../model/composer.js';
+import { clearInputMessage, noAnswer, parseClearInput, parseStopOutcome, parseTakeBack, stopMessage, takeBackMessage } from '../model/composer.js';
 import { parseDialogReply } from '../model/dialog.js';
 import { newId } from '../model/new-id.js';
 import { tellHerdr, tellViewer } from './ask-viewer.js';
@@ -93,14 +93,15 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
       });
     },
     /**
-     * The agent's own menu of models opened in its terminal, by /model typed past the box.
-     * @returns {Promise<boolean>} — whether it is open, and shown over the box
+     * A command of the agent's typed into its terminal past the box: /model, by which Claude Code opens a menu of its own.
+     * @param {string} command
+     * @returns {Promise<boolean>} — whether the terminal took it: what it opened is shown over the box by then
      */
-    async openModels() {
+    async typeCommand(command) {
       // not only while the terminal takes prompts: the menu may be open already
       if (!held().terminal.isReachable || isBusy(held()) || isAsking(held())) return false;
       set({ isDriving: true });
-      const sent = await sendWords(session, { id: newId(), text: '/model', phrase: false });
+      const sent = await sendWords(session, { id: newId(), text: command, phrase: false });
       set({ isDriving: false, notice: undefined });
       if (sent.kind === 'taken') await look();
       else say(sent.kind === 'refused' ? sent.why : noAnswer, 'error');
@@ -137,8 +138,8 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
      */
     resumeIn(runningNow) {
       say('Sending /resume to its tab…', 'busy');
-      void drive('isReopening', tellViewer('/api/send', { session: runningNow, text: `/resume ${session}` }), (json) => {
-        if (parseOutcome(json)?.ok) say('Sent — Claude Code goes back to this conversation in its tab, once its turn is over if it is working.', 'ok');
+      void drive('isReopening', sendWords(runningNow, { id: newId(), text: `/resume ${session}` }), (sent) => {
+        if (sent.kind === 'taken') say('Sent — Claude Code goes back to this conversation in its tab, once its turn is over if it is working.', 'ok');
         else say('Its tab did not take /resume — open the conversation in a new tab instead.', 'error');
         lookAsItStarts();
       });

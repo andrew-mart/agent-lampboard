@@ -68,7 +68,7 @@ import { showPicturesPressed } from './view/picture.js';
 import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
 import { createNotesView } from './view/notes-view.js';
 import { createDeskView } from './view/desk-view.js';
-import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
+import { askerNames, parseArchiveReply } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
 import { deskRefusalOf, parseDeskState } from './model/desks.js';
 import { createTabBar } from './view/tab-bar.js';
@@ -1161,7 +1161,7 @@ function createPage() {
     const modelPicker = createSessionModelPicker(id, {
       agent, loadAgy: fetchAgyModels,
       loadCodex: () => askViewer('/api/codex/models'),
-      send: (command) => agent === 'claude' ? box.openModels() : typeIntoSession(id, command),
+      send: box.typeCommand,
       onActiveChange: () => headerRef?.refresh(),
       onOpen: () => headerRef?.closeDetails(),
     }, overlays);
@@ -1936,18 +1936,6 @@ function drawerButton(name, iconName, label) {
   button.setAttribute('aria-label', label);
   button.addEventListener('click', () => drawers.toggle(name));
   return button;
-}
-
-/**
- * A line typed into a session's terminal from the page, as the box sends a prompt — a slash command the page offers.
- * Not counted as a phrase for the quick-phrases bar.
- * @param {string} sessionId
- * @param {string} text
- * @returns {Promise<boolean>} — whether the terminal took it
- */
-async function typeIntoSession(sessionId, text) {
-  const outcome = parseOutcome(await tellViewer('/api/send', { session: sessionId, text, images: [], phrase: false }));
-  return outcome?.ok === true;
 }
 
 /**
