@@ -75,7 +75,11 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
   let given;
   /** The icons at hand first are those herdr's layout tells. @returns {import('./icon-picker.js').Icons} */
   const iconsNow = () => ({ recent: given?.lit.recentIcons ?? [], lucideTags });
-  /** While the open tab is being named or closed the bar stays as it is: a look at herdr every few seconds would undo the typing. */
+  /**
+   * While the open tab is being named or closed the bar stays as it is: a look at herdr every few seconds would undo the typing.
+   * So it does while herdr is at what was asked for here, and nothing else is started meanwhile: it would be gone once herdr has
+   * answered.
+   */
   let busy = false;
   /** The open tab as drawn last. */
   /** @type {{ chip: HTMLElement, workspace: import('../model/herdr.js').HerdrWorkspace, tab: import('../model/herdr.js').HerdrTab } | undefined} */
@@ -216,6 +220,7 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
    * @param {import('../model/herdr.js').HerdrTab} tab
    */
   const startNaming = (workspace, tab) => {
+    if (busy) return;
     busy = true;
     const naming = tabNaming(workspace, tab);
     const box = h('input', { className: 'herdr-tab-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Tab name', 'aria-label': `Name of tab ${tab.label}` } });
@@ -241,9 +246,10 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
    * @param {readonly import('../model/herdr.js').HerdrTab[]} tabs — the tabs in the bar: the page goes to the one beside it
    */
   const startClosing = (item, tab, tabs) => {
+    if (busy) return;
+    busy = true;
     const at = tabs.findIndex((known) => known.id === tab.id);
     const neighbour = tabs[at + 1] ?? tabs[at - 1];
-    busy = true;
     // the item asks in its own row: Close — the title tells what that stops — or Keep
     const yes = h('button', { className: 'herdr-tab-confirm-close', text: 'Close', title: 'Close the tab: what runs in it stops', attrs: { type: 'button' } });
     const no = h('button', { className: 'herdr-tab-confirm-cancel', text: 'Keep', title: 'Keep the tab (Esc)', attrs: { type: 'button' } });
@@ -277,6 +283,7 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
    * @param {import('../model/herdr.js').HerdrTab} tab
    */
   const startDuplicating = (button, tab) => {
+    if (busy) return;
     busy = true;
     button.disabled = true;
     waitInPopup();
@@ -460,7 +467,7 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
     },
     /** Names the open tab, as its ✎ does — F2 on the page; while a tab is being named, closed or dragged, nothing. */
     nameOpenTab() {
-      if (!busy && openTab !== undefined) startNaming(openTab.workspace, openTab.tab);
+      if (openTab !== undefined) startNaming(openTab.workspace, openTab.tab);
     },
     /**
      * Opens a new tab's form beside the open tab, as "+" does — Alt+T on the page; while a tab is being named, added,

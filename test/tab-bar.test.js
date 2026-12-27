@@ -150,6 +150,26 @@ for (const [over, asked, items] of /** @type {readonly [string, readonly string[
   }
 }
 
+// Once herdr has done it the menu goes, and the page to the copy: a name begun meanwhile would be lost
+for (const [what, ask] of /** @type {const} */ ([
+  ['opens a copy of it', ['.herdr-tab-duplicate']],
+  ['changes its icon', ['.herdr-tab-icon-pick', '.herdr-icon-at-hand button']],
+])) {
+  test(`Nothing else is started from a tab's menu while herdr ${what}`, () => {
+    const never = () => new Promise(() => undefined);
+    /** What stands open once an item is pressed, and how much herdr is asked. @param {string} item */
+    const after = (item) => {
+      const { bar, asked } = barAboveSession('s3', web, { replies: { duplicateTab: never, renameTab: never } });
+      for (const selector of ['.herdr-chip.selected', ...ask, item]) page.press(window.document.querySelector(selector));
+      const open = { items: bar.element.querySelectorAll('.herdr-tab-actions > button').length, icons: shownIn(window.document, '.herdr-icon-palette'), asked: asked.length };
+      bar.element.remove();
+      return open;
+    };
+
+    for (const item of ['.herdr-tab-icon-pick', '.herdr-tab-rename', '.herdr-tab-duplicate', '.herdr-tab-add', '.herdr-tab-close']) assert.deepEqual(after(item), { items: 7, icons: false, asked: 1 }, item);
+  });
+}
+
 // The open tab's buttons open a new tab beside it too, right after the one that duplicates it: the new tab's form in
 // the popup in their place, as the strip's "+" opens it — Enter starts Claude Code beside the open tab
 test('tabBar_Should_OpenNewTabForm_FromOpenTabsButtons_BesideDuplicate', async () => {
