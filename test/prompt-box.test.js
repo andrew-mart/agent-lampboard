@@ -771,11 +771,14 @@ test('The words of a prompt whose pictures go up are not in the box of another t
   const there = [other.shown().text, other.shown().waiting.map(({ text, picturesToCome }) => [text, picturesToCome]), other.told()];
 
   other.box.takeWaiting(other.shown().waiting[0]?.id ?? '');
+  await page.box.attach([picture('since.png')]);
   await page.viewer.next('POST /api/upload').answer({ ok: true, name: 'shot.png' });
   await isSeen(page, idle);
 
+  const { images, sending, sign } = page.shown();
   assert.deepEqual(there, ['', [['Look at this', true]], ['POST /api/upload']]);
-  assert.deepEqual([other.shown().text, page.shown().images.length, page.shown().sending, page.told()], ['Look at this', 1, undefined, []]);
+  assert.deepEqual([other.shown().text, sending, sign, page.told()], ['Look at this', undefined, 'arrow', []]);
+  assert.deepEqual(images.map(({ blob }) => blob instanceof File && blob.name), ['shot.png', 'since.png']);
 });
 
 test('A prompt whose pictures go up waits for the reader once they are, if the one before it was taken back meanwhile', async (t) => {
