@@ -269,6 +269,21 @@ function promptLine(lines) {
 }
 
 /**
+ * The lines over the prompt box and its rule; none while the box is not on the screen.
+ * @param {readonly string[]} lines — the screen's, as text
+ */
+export function linesOverBox(lines) {
+  const at = promptLine(lines);
+  return at === undefined ? undefined : lines.slice(0, at - 1);
+}
+
+/** How many columns a rule across the screen spans: the last one, of the box or of what is asked in its place. @param {string} screen */
+export function ruleLength(screen) {
+  const across = screen.split('\n').findLast((line) => /^─{8,}/.test(line));
+  return across === undefined ? undefined : [...across].length;
+}
+
+/**
  * Where the last two rules of the screen are: the box is between them. One in the draft itself stands further in.
  * @param {readonly string[]} lines
  * @returns {number[]}

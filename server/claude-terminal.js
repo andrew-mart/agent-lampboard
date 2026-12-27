@@ -1,7 +1,7 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
 import { briefLooks, hasDrawn, isSameDrawn, settleOn, settleWhileChanging } from './agent-terminal.js';
-import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
+import { driveBtw, hasBtwPanel, hasPanelUnderEdge, isBoxCovered, readBtw, withBoxUncovered, withoutBoxUnderPanel } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, isBoxAtTheEdge, isBoxForShell, plainScreen, shownInBox, textInBox } from './claude-screen.js';
@@ -19,19 +19,30 @@ import { driveStop } from './stop.js';
 /**
  * Claude Code's screen is read with its styles: a reply it suggests in its empty box is drawn as typed text is, only dim.
  * With its pane scrolled up in herdr what is in view leaves out its box, and what it asks there: its last lines tell then.
+ * A box under a side question's panel is left out, for it takes no key.
  * A text is typed: of one pasted, longer than three lines, the model is told it was pasted, and a picture's path pasted
  * turns into the picture.
  * @param {import('./agent-terminal.js').PaneTerminal} pane
  * @param {number | undefined} waitingSince — when it began to wait for an answer, if it waits for one and tells since when
  */
 function claudeTerminal(pane, waitingSince) {
+  /** @param {() => Promise<string | undefined>} read */
+  const withoutCoveredBox = (read) => async () => {
+    const screen = await read();
+    return screen === undefined ? undefined : withoutBoxUnderPanel(screen);
+  };
+  const styled = withoutCoveredBox(pane.styled);
+  const lastLines = withoutCoveredBox(pane.lastLines);
   return {
     ...pane,
+    styled,
+    lastLines,
+    recent: withoutCoveredBox(pane.recent),
     async read() {
-      const styled = await pane.styled();
-      if (styled === undefined) return undefined;
-      const inView = plainScreen(styled);
-      return takesKeysOn(inView) ? inView : (await pane.lastLines()) ?? inView;
+      const screen = await styled();
+      if (screen === undefined) return undefined;
+      const inView = plainScreen(screen);
+      return takesKeysOn(inView) ? inView : (await lastLines()) ?? inView;
     },
     /** @param {string} text */
     text: (text) => pane.type(asTyped(text)),
@@ -49,11 +60,11 @@ function claudeTerminal(pane, waitingSince) {
 
 /**
  * Whether the screen shows what takes Claude Code's keys: its box, something it asks, a side question's panel. A box that its end
- * cuts off may be in the view of a pane that is scrolled up.
+ * cuts off may be in the view of a pane that is scrolled up, and so may a panel without an edge: one that the conversation shows.
  * @param {string} screen
  */
 function takesKeysOn(screen) {
-  return (shownInBox(screen) !== undefined && !isBoxAtTheEdge(screen)) || choiceDialog(screen) !== undefined || hasBtwPanel(screen);
+  return (shownInBox(screen) !== undefined && !isBoxAtTheEdge(screen)) || choiceDialog(screen) !== undefined || hasPanelUnderEdge(screen);
 }
 
 /** @type {import('./composer.js').ComposedAgent} */

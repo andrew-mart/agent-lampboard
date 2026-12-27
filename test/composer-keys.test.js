@@ -84,6 +84,20 @@ const agy = (name, { start, status = 'busy', command, sent, refused = failing(se
 const codex = (name, { start, status = 'busy', command, sent, refused = failing(sent) }) =>
   ({ name: `Codex: ${name}`, starts: (trouble, more) => simulatedCodex({ ...more, ...start, trouble }), over: codexIs(status), command, sent, refused });
 
+/** With a side question's panel open: under its edge or, where Claude Code does not draw on the alternate screen, over the box, which shows then. */
+const panelsOfClaude = /** @type {const} */ ([['under its edge', { shows: 'panel' }], ['over the box', { shows: 'panel', isOnOwnScreen: true }]]);
+const withPanelOpen = panelsOfClaude.flatMap(([where, start]) => [
+  claude(`stopped, a side question open ${where}`, { start: { ...start, stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
+  claude(`a prompt, a side question open ${where}`, { start, command: (c) => c.send(session, 'fix the flaky test'), sent: ['esc', 'fix the flaky test', 'enter'], refused: ['asking', 'send-failed', 'send-failed'] }),
+  claude(`a prompt now, a side question open ${where}`, { start, command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['esc', 'fix the flaky test', 'ctrl+x', 'ctrl+s'], refused: ['asking', 'send-failed', 'send-failed', 'send-failed'] }),
+  claude(`a side question, another open ${where}`, {
+    start,
+    command: (c) => c.btw(session, 'where is the limit?'),
+    sent: ['esc', '/btw where is the limit?', 'enter', 'down', 'esc'],
+    refused: ['screen-unreadable', 'not-asked', 'not-asked', 'ok, esc', 'ok'],
+  }),
+]);
+
 const inClaude = [
   claude('a prompt', { command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   claude('a prompt after a draft in the terminal', { start: { box: 'half a thought ' }, command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
@@ -92,6 +106,7 @@ const inClaude = [
   claude('its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['up', 'backspace×26'], refused: ['send-failed', 'ok, backspace×26'] }),
   claude('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×24', 'delete×24'] }),
   claude('a side question', { command: (c) => c.btw(session, 'where is the limit?'), sent: ['/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['not-asked', 'not-asked', 'ok, esc', 'ok'] }),
+  claude('a side question, its panel over the box', { start: { isOnOwnScreen: true }, command: (c) => c.btw(session, 'where is the limit?'), sent: ['/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['not-asked', 'not-asked', 'ok, esc', 'ok'] }),
   claude('an answer', { start: { shows: 'question' }, command: answering('Green'), sent: ['2'] }),
   claude('an answer in own words', { start: { shows: 'question' }, command: answering('Type something', 'Purple'), sent: ['3', 'Purple', 'enter'] }),
   claude('the model picker opened', { command: (c) => c.send(session, '/model'), sent: ['/model', 'enter'] }),
@@ -113,7 +128,7 @@ const inClaude = [
   claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering('Restore conversation'), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
   claude('its rewind answered, the cursor on a summary', { start: { shows: 'confirmation', action: 1 }, status: 'idle', command: answering('Restore conversation'), sent: ['up', 'enter', 'esc×2'], refused: ['send-failed', 'send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
-  claude('stopped, a side question open', { start: { shows: 'panel', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
+  ...withPanelOpen,
   // of a prompt back in the box that ends in a file the list of files is open, and takes the first of the two
   claude('stopped, the prompt ending in a file', { start: { stopped: 'look at @garden.md' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2', 'esc'], refused: ['send-failed', 'box-not-cleared', 'box-not-cleared'] }),
   // what Claude Code has open of its own takes an Esc, and the turn goes on
@@ -315,6 +330,17 @@ for (const [place, screen] of screensOfClaude) {
     const inTheWay = { ok: false, error: 'box-not-empty' };
     // /rewind is typed into the box: the draft there goes first
     assert.deepEqual({ outcomes, left: rewound.box() }, { outcomes: [inTheWay, inTheWay, { ok: true, restoredPrompt: true }], left: '' });
+  });
+}
+
+for (const [where, start] of panelsOfClaude) {
+  test(`Claude Code: no key meant for the box goes to the panel of a side question open ${where}`, async () => {
+    const terminal = simulatedClaude({ ...start, queue: ['Check the limits'] });
+    const [atWork, atRest] = [claudeIs('busy')(terminal), claudeIs('idle')(terminal)];
+
+    const outcomes = [await atWork.clearInput(session), await atWork.takeBackQueue(session), await atWork.send(session, '/model'), await rewinding('Add a price filter', 'conversation')(atRest)];
+
+    assert.deepEqual({ outcomes: outcomes.map((one) => (one.ok ? 'ok' : one.error)), sent: terminal.sent }, { outcomes: ['asking', 'asking', 'asking', 'screen-unreadable'], sent: [] });
   });
 }
 

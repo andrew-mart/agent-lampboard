@@ -429,7 +429,10 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts'],
     question: () => asking(own),
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
-    panel: () => ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close'],
+    // without an edge it stands over the box, which takes no key then
+    panel: () => (isOnOwnScreen
+      ? ['● Working on it', '', `  /btw ${aside}`, '', '    It is in src/config.ts.', '', '  c to copy · f to fork · esc to close', '', ...boxWith('')]
+      : ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close']),
     messages: () => ['▔'.repeat(40), '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', `  ${cursor === 1 ? '❯' : ' '} ${message.split('\n')[0]}`, '', `  ${cursor === 0 ? '❯' : ' '} (current)`, '', '  Enter to continue · Esc to cancel'],
     confirmation: () => [
       '▔'.repeat(40),
@@ -522,6 +525,8 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   };
   /** @param {string} text @param {{ isPasted: boolean }} how */
   const putInto = (text, how) => {
+    // the letters are keys of the panel's: f forks the conversation
+    if (view === 'panel') return;
     if (view === 'question') own.type(text);
     else if (view !== 'transcript') putInBox(text, how);
     else if (text.includes('q')) [box, view] = [text.slice(text.indexOf('q') + 1), 'box'];
