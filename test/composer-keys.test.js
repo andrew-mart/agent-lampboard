@@ -485,6 +485,17 @@ test('A prompt is sent though the box is not made out, once it stands on the scr
   assert.deepEqual({ outcome, sent: terminal.sent.length, last: terminal.sent.at(-1) }, { outcome: { ok: true, pane: 'w1:p1' }, sent: 2, last: 'enter' });
 });
 
+// Something the viewer does not know took the keys, and shows none of them: no Enter follows
+test('A prompt that shows nowhere on the screen is not entered', async () => {
+  const outcomes = await Promise.all([atWork['Claude Code'], atWork.agy].map(async ({ starts, over }) => {
+    const terminal = starts();
+    const composer = over(showing(terminal, ({ sent }) => (sent > 0 ? ['  Settings', '', '  Theme    dark'] : undefined)));
+    return [await composer.send(session, 'Water the beans'), terminal.sent];
+  }));
+
+  assert.deepEqual(outcomes, outcomes.map(() => [{ ok: false, error: 'not-typed' }, ['Water the beans']]));
+});
+
 // A prompt that went into a question of choices stands on its line for words of one's own, the cursor there, where a digit picks no
 // answer: the letters are taken out again, and the page can answer the question. One of many lines makes the question taller than
 // the screen: its keys alone tell of it then
@@ -531,14 +542,15 @@ test('A prompt given back to the box by a question is sent', async () => {
 });
 
 // Claude Code asks already: in view; under a pane scrolled up in herdr, where what is in view tells nothing, its last lines do; or
-// with more to tell than the screen has lines for, its top out of view
+// with more to tell than the screen has lines for, its top out of view, and the keys under it broken in two in a narrow one
 test('A prompt is not typed into what Claude Code asks, however it shows', async () => {
   /** @typedef {Parameters<typeof showing>[1]} Instead */
   /** @type {Instead} */
   const scrolledUp = ({ isInView }) => (isInView ? ['● An earlier answer'] : undefined);
   /** @type {Instead} */
   const tooTall = () => ['  and the last of its forty lines', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'];
-  const outcomes = await Promise.all([() => undefined, scrolledUp, tooTall].map(async (/** @type {Instead} */ instead) => {
+  const tooTallAndNarrow = () => ['  and the last of its lines', '', ' ❯ 1. Yes', '   2. No', '', ' Tab to amend · Esc to', ' cancel'];
+  const outcomes = await Promise.all([() => undefined, scrolledUp, tooTall, tooTallAndNarrow].map(async (/** @type {Instead} */ instead) => {
     const terminal = simulatedClaude({ shows: 'question' });
     const composer = claudeIs('busy')(showing(terminal, instead));
     return { sent: await composer.send(session, 'fix the flaky test'), now: await composer.sendNow(session, ''), typed: terminal.sent };
