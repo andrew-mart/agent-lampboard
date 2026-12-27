@@ -266,7 +266,11 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   /** Where the cursor is in a list: the models, or the messages from "(current)" up. */
   let cursor = 0;
   let aside = '';
-  let escaped = false;
+  /** When Esc was pressed in its box last: soon after, it says that another one empties it. */
+  let escapedAt = -Infinity;
+  const isToBeCleared = () => box !== '' && Date.now() - escapedAt < 800;
+  /** Over its box, the files that the last word there may go on as: the list takes an Esc for itself. */
+  let listsFiles = false;
   /** Its box under a question, a text having come in as a paste: it has the keys till it is empty. */
   let underQuestion = false;
 
@@ -275,7 +279,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   const listed = ['  ! for shell mode        esc twice to clear input', '  / for commands          shift+tab to cycle modes'];
   const boxShown = () => {
     if (box === '' && queue.length > 0) return [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'];
-    const drawn = claudeBox(pasted ? '[Pasted text #1]' : box, name);
+    const drawn = [...(listsFiles ? ['  + garden.md'] : []), ...(isToBeCleared() ? ['  esc again to clear'] : []), ...claudeBox(pasted ? '[Pasted text #1]' : box, name)];
     return shortcuts ? [...drawn.slice(0, -1), ...listed] : drawn;
   };
   const screens = {
@@ -310,14 +314,14 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
       if (key === 'up' && box === '') [box, queue] = [queue.join('\n'), []];
       if (key === 'backspace') box = box.slice(0, -1);
       if (key !== 'esc') return;
-      if (shortcuts) {
-        shortcuts = false;
+      if (shortcuts || listsFiles) {
+        [shortcuts, listsFiles] = [false, false];
         return;
       }
       // Esc stops the turn and gives the prompt back; twice, it empties the box
-      if (back !== undefined) [box, back] = [back, undefined];
-      else if (escaped) [box, pasted] = ['', false];
-      escaped = !escaped;
+      if (back !== undefined) [box, back, listsFiles] = [back, undefined, /@\S+$/.test(back)];
+      else if (isToBeCleared()) [box, pasted, escapedAt] = ['', false, -Infinity];
+      else escapedAt = Date.now();
     },
     /** @param {string} key */
     question(key) {

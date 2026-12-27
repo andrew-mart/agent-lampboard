@@ -3,9 +3,10 @@
 // takes it back into its prompt box; the page takes it over from there and the box is emptied (the text stays in the
 // terminal's history). What Claude Code has open of its own — its help, a list, a search — takes an Esc for itself, and the
 // turn goes on: its screen does not always tell so, its record of the session does.
-import { briefLooks, settleLooks, settleOn, squash, stepMs } from './agent-terminal.js';
+import { briefLooks, settleLooks, squash, stepMs } from './agent-terminal.js';
 import { isBoxCovered, withBoxUncovered } from './btw.js';
 import { inputBox } from './claude-screen.js';
+import { clearBox } from './rewind.js';
 
 /**
  * @typedef {{ ok: true, prompt: string | undefined } | { ok: false, error: 'asking' | 'send-failed' | 'box-not-cleared' }} StopOutcome
@@ -32,7 +33,8 @@ export async function driveStop(terminal, sent) {
   for (let tries = 0; tries < stopTries; tries++) {
     if (!(await terminal.keys('esc'))) return { ok: false, error: 'send-failed' };
     const { goesOn, back } = await afterEsc(terminal, before ?? '');
-    if (back !== undefined) return takeOver(terminal, exactText(back, sent));
+    // the page takes it over
+    if (back !== undefined) return (await clearBox(terminal)) ? { ok: true, prompt: exactText(back, sent) } : { ok: false, error: 'box-not-cleared' };
     if (!goesOn) return { ok: true, prompt: undefined };
     before = await terminal.read();
     if (before === undefined || terminal.box.asks(before)) break;
@@ -64,18 +66,6 @@ async function afterEsc(terminal, before) {
     await terminal.wait(stepMs);
   }
   return { goesOn: false };
-}
-
-/**
- * The prompt Claude Code took back, out of its box for the page's.
- * @param {import('./agent-terminal.js').AgentTerminal} terminal
- * @param {string} prompt
- * @returns {Promise<StopOutcome>}
- */
-async function takeOver(terminal, prompt) {
-  await terminal.keys('esc', 'esc');
-  const emptied = await settleOn(terminal, (screen) => inputBox(screen) === '');
-  return emptied === undefined ? { ok: false, error: 'box-not-cleared' } : { ok: true, prompt };
 }
 
 /**

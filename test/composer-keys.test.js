@@ -105,6 +105,8 @@ const inClaude = [
   claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering([{ key: '1' }]), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
   claude('stopped, a side question open', { start: { shows: 'panel', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
+  // of a prompt back in the box that ends in a file the list of files is open, and takes the first of the two
+  claude('stopped, the prompt ending in a file', { start: { stopped: 'look at @garden.md' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2', 'esc'], refused: ['send-failed', 'box-not-cleared', 'box-not-cleared'] }),
   // what Claude Code has open of its own takes an Esc, and the turn goes on
   claude('stopped, its shortcuts open', { start: { isHelpOpen: true, stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['send-failed', 'send-failed', 'box-not-cleared'] }),
   claude('stopped, its help open', { start: { shows: 'help', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['send-failed', 'send-failed', 'box-not-cleared'] }),
