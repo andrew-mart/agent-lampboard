@@ -362,6 +362,90 @@ export function createHerdrSidebar(element, { carryOut, open, folders, lucideTag
   /** @param {PaneFacts} facts */
   const paneRowParts = ({ pane, title, where, workspace, voice, lamp }) =>
     sessionRowParts({ icon: workspace.icon, title, where }, [...voiceLamp([{ voice }]), lampOf(clock, pane, workspace.number, lamp)]);
+
+  /** @param {import('../model/herdr.js').HerdrWorkspace} workspace @param {SidebarNow} now */
+  const workspaceRow = (workspace, { recentTabs, seen }) => {
+    const panes = workspace.tabs.flatMap((tab) => tab.panes);
+    const row = link(workspaceTarget(workspace, recentTabs), 'herdr-workspace', [
+      h('span', { className: 'herdr-number', text: String(workspace.number) }),
+      ...workspaceIconOf(workspace.icon),
+      h('span', { className: 'herdr-name', text: workspaceName(workspace) }),
+      ...voiceLamp(panes),
+      lampOf(clock, workspace.id, workspace.number, groupLamp(workspace.status, panes, seen)),
+    ]);
+    row.dataset.workspace = workspace.id;
+    tintByWorkspace(row, workspace.label);
+    rowButtons.offer(row, '.herdr-name', {
+      names: 'Name this workspace',
+      closes: 'Close the workspace: what runs in its tabs stops',
+      naming: workspaceNaming(workspace),
+      close: () => carryOut('closeWorkspace', { workspace: workspace.id }),
+      hiding:
+        workspace.hidden === true
+          ? { isHidden: true, title: 'Show this workspace in the list again', change: () => carryOut('showWorkspace', { workspace: workspace.id }) }
+          : { isHidden: false, title: 'Hide this workspace from the list, open as it is: it comes back while an agent of it waits for you', change: () => carryOut('hideWorkspace', { workspace: workspace.id }) },
+      grouping: { now: workspace.group, put: (group) => carryOut('groupWorkspace', { workspace: workspace.id, group: group ?? null }) },
+    });
+    offerIcon(row, workspace);
+    return row;
+  };
+
+  /** @param {Parameters<typeof paneFacts>[0]} found @param {SidebarNow} now */
+  const sessionRow = ({ workspace, tab, pane }, { seen }) => {
+    const row = link(pane.session === undefined ? `#/pane/${pane.id}` : `#/${pane.session}`, 'herdr-tab', paneRowParts(paneFacts({ workspace, tab, pane }, seen)));
+    row.dataset.tab = tab.id;
+    tintByWorkspace(row, workspace.label);
+    // a lamp out may be one turned off, its agent at work: only an agent at rest is hidden
+    const isAtRest = paneLamp(pane, seen) === 'idle' && (pane.status === 'idle' || pane.status === 'done');
+    rowButtons.offer(row, '.herdr-tab-text', {
+      names: 'Name its tab',
+      closes: 'Close its tab: what runs in it stops',
+      naming: tabNamingInRow(workspace, tab),
+      close: () => carryOut('closeTab', { tab: tab.id }),
+      ...(isAtRest ? { hiding: { isHidden: false, title: 'Hide until its agent changes state', change: () => carryOut('hidePane', { pane: pane.id }) } } : {}),
+      ...(pane.lamps === 'off' ? {} : { keep: { isLit: pane.kept === true, toggle: () => toggleKept(pane) } }),
+    });
+    return row;
+  };
+
+  /**
+   * The workspaces by their groups. Those hidden are left out — one whose agent waits is in its place — and counted at the
+   * list's end, whose press shows them under it.
+   * @param {readonly import('../model/herdr.js').HerdrWorkspace[]} workspaces — those the lists are narrowed to
+   * @param {SidebarNow} now
+   */
+  const drawWorkspaces = (workspaces, now) => {
+    const { listed, hidden } = workspacesShown(workspaces, now.seen);
+    const groups = now.lit.groups ?? [];
+    const items = groupedItems(listed, groups, now.groups.kind === 'all' ? 'among-groups' : 'always');
+    workspacesDrawn = { items, all: now.lit.workspaces.map((workspace) => workspace.id), groups };
+    workspaceRows = [];
+    /** @param {import('../model/herdr.js').HerdrWorkspace} workspace */
+    const rowOf = (workspace) => {
+      const row = workspaceRow(workspace, now);
+      workspaceRows.push({ row, workspace });
+      return row;
+    };
+    /** @param {import('../model/workspace-groups.js').ListItem} item */
+    const rowOfItem = (item) => {
+      if (item.kind === 'workspace') return rowOf(item.workspace);
+      return item.name === undefined ? restHead(now.groups) : groupHead(item.name, now.groups);
+    };
+    workspacesList.replaceChildren(...items.map(rowOfItem), ...hiddenAtEnd(hidden, rowOf));
+  };
+
+  /**
+   * The sessions of every workspace. Those their user hid while idle are left out until their agents change state.
+   * @param {ReturnType<typeof sessionsByActivity>} sessions — those the lists are narrowed to
+   * @param {SidebarNow} now
+   */
+  const drawSessions = (sessions, now) => {
+    const listed = sessions.filter(({ pane }) => pane.hidden !== true);
+    sessionRows = listed.map((found) => ({ row: sessionRow(found, now), pane: found.pane }));
+    head.replaceChildren(`Sessions · ${listed.length}`, orderButton(now.sessionOrder), ...hiddenShown(sessions.length - listed.length));
+    tabsList.replaceChildren(...sessionRows.map(({ row }) => row));
+  };
+
   const sidebar = {
     newButton,
     /**
@@ -379,87 +463,26 @@ export function createHerdrSidebar(element, { carryOut, open, folders, lucideTag
     show(now) {
       given = now;
       if (busy) return;
-      const { lit, opened, recentTabs, search, sessionOrder, seen } = now;
+      const { lit, groups, opened, recentTabs, search, sessionOrder, seen } = now;
       // the lists leave out the groups hidden and, narrowed to a folder, what is open outside it
       const workspaces = searchLayout(withoutOutside(lit.workspaces), search);
       const sessions = sessionsByActivity(lit.workspaces, search, seen, sessionOrder);
       const place = opened === undefined ? undefined : placeOf(lit, opened);
-      const look = JSON.stringify([workspaces, lit.groups, now.groups, sessionOrder, sessions.map(({ pane }) => pane.id), [...seen], hiddenOpen]);
+      const look = JSON.stringify([workspaces, lit.groups, groups, sessionOrder, sessions.map(({ pane }) => pane.id), [...seen], hiddenOpen]);
       const pick = JSON.stringify([place?.workspace.id, opened, recentTabs]);
+      if (look === shown && pick === picked) return;
       // the buttons are the open row's as it was drawn: they go as herdr has news, or another row is the open one, and the
       // lists are drawn anew as they close
-      if ((look !== shown || pick !== picked) && rowButtons.putAway()) return;
-      if (look === shown) {
-        // the same rows: only which one is open moves — made anew, a long list and its robots cost a phone a moment
-        if (pick !== picked) markOpen(place, now);
-        picked = pick;
-        return;
+      if (rowButtons.putAway()) return;
+      // with nothing new in them the rows stay, and only which one is open moves: made anew, a long list and its robots cost a
+      // phone a moment
+      if (look !== shown) {
+        drawWorkspaces(workspaces, now);
+        drawSessions(sessions, now);
       }
+      markOpen(place, now);
       shown = look;
       picked = pick;
-      workspaceRows = [];
-      sessionRows = [];
-      /** @param {import('../model/herdr.js').HerdrWorkspace} workspace */
-      const workspaceRow = (workspace) => {
-        const row = link(workspaceTarget(workspace, recentTabs), 'herdr-workspace', [
-          h('span', { className: 'herdr-number', text: String(workspace.number) }),
-          ...workspaceIconOf(workspace.icon),
-          h('span', { className: 'herdr-name', text: workspaceName(workspace) }),
-          ...voiceLamp(workspace.tabs.flatMap((tab) => tab.panes)),
-          lampOf(clock, workspace.id, workspace.number, groupLamp(workspace.status, workspace.tabs.flatMap((tab) => tab.panes), seen)),
-        ]);
-        workspaceRows.push({ row, workspace });
-        row.dataset.workspace = workspace.id;
-        tintByWorkspace(row, workspace.label);
-        rowButtons.offer(row, '.herdr-name', {
-          names: 'Name this workspace',
-          closes: 'Close the workspace: what runs in its tabs stops',
-          naming: workspaceNaming(workspace),
-          close: () => carryOut('closeWorkspace', { workspace: workspace.id }),
-          hiding:
-            workspace.hidden === true
-              ? { isHidden: true, title: 'Show this workspace in the list again', change: () => carryOut('showWorkspace', { workspace: workspace.id }) }
-              : { isHidden: false, title: 'Hide this workspace from the list, open as it is: it comes back while an agent of it waits for you', change: () => carryOut('hideWorkspace', { workspace: workspace.id }) },
-          grouping: { now: workspace.group, put: (group) => carryOut('groupWorkspace', { workspace: workspace.id, group: group ?? null }) },
-        });
-        offerIcon(row, workspace);
-        return row;
-      };
-      // the workspaces hidden are left out — one whose agent waits is in its place — counted at the list's end, whose
-      // press shows them under it
-      const { listed: listedWorkspaces, hidden: hiddenWorkspaces } = workspacesShown(workspaces, seen);
-      const groups = lit.groups ?? [];
-      const items = groupedItems(listedWorkspaces, groups, now.groups.kind === 'all' ? 'among-groups' : 'always');
-      workspacesDrawn = { items, all: lit.workspaces.map((workspace) => workspace.id), groups };
-      /** @param {import('../model/workspace-groups.js').ListItem} item */
-      const rowOfItem = (item) => {
-        if (item.kind === 'workspace') return workspaceRow(item.workspace);
-        return item.name === undefined ? restHead(now.groups) : groupHead(item.name, now.groups);
-      };
-      const list = [...items.map(rowOfItem), ...hiddenAtEnd(hiddenWorkspaces, workspaceRow)];
-      // the sessions their user hid while idle are left out, until their agents change state
-      const listed = sessions.filter(({ pane }) => pane.hidden !== true);
-      const rows = listed.map(({ workspace, tab, pane }) => {
-        const row = link(pane.session === undefined ? `#/pane/${pane.id}` : `#/${pane.session}`, 'herdr-tab', paneRowParts(paneFacts({ workspace, tab, pane }, seen)));
-        sessionRows.push({ row, pane });
-        row.dataset.tab = tab.id;
-        tintByWorkspace(row, workspace.label);
-        // a lamp out may be one turned off, its agent at work: only an agent at rest is hidden
-        const isAtRest = paneLamp(pane, seen) === 'idle' && (pane.status === 'idle' || pane.status === 'done');
-        rowButtons.offer(row, '.herdr-tab-text', {
-          names: 'Name its tab',
-          closes: 'Close its tab: what runs in it stops',
-          naming: tabNamingInRow(workspace, tab),
-          close: () => carryOut('closeTab', { tab: tab.id }),
-          ...(isAtRest ? { hiding: { isHidden: false, title: 'Hide until its agent changes state', change: () => carryOut('hidePane', { pane: pane.id }) } } : {}),
-          ...(pane.lamps === 'off' ? {} : { keep: { isLit: pane.kept === true, toggle: () => toggleKept(pane) } }),
-        });
-        return row;
-      });
-      markOpen(place, now);
-      workspacesList.replaceChildren(...list);
-      head.replaceChildren(`Sessions · ${listed.length}`, orderButton(sessionOrder), ...hiddenShown(sessions.length - listed.length));
-      tabsList.replaceChildren(...rows);
     },
   };
   return sidebar;
