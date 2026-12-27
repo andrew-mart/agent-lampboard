@@ -36,11 +36,14 @@ const eraseTries = 3;
  * The looks at a box being erased: while it changes, it is still emptying. An agent draws it anew once it has gone through all the
  * keys that came together, which takes it seconds in a long text.
  * @param {number} count — of the keys
+ * @param {number} [still] - the looks it may stand still after a few of them
  */
-export const erasedLooks = (count) => ({ still: settleLooks + Math.ceil(count / 400), most: typedLooks.most });
-/** How many times a draft taller than its box is erased at most, a part of it in view each time. */
-const clearPasses = 6;
-/** The looks such a draft may stand still, before the lines that came into view are erased as well. */
+export const erasedLooks = (count, still = settleLooks) => ({ still: still + Math.ceil(count / 400), most: typedLooks.most });
+/** How many times a draft taller than its box is erased at most, twice as much of it each time: some hundred boxes in all. */
+const clearPasses = 8;
+/** The letters it is erased by at first, though fewer show: the lines in view may be blank. */
+const clearedAtLeast = 40;
+/** The looks it may stand still, before the lines that came into view are erased as well. */
 const scrolledStill = 4;
 
 /** The mark that Codex puts into its box for a long text of the page's: one is pasted there. */
@@ -254,12 +257,12 @@ export async function erase(terminal, count, key = 'backspace') {
 
 /**
  * Clears the box of a draft, nothing sent and no turn stopped. The cursor may be in its middle: it is erased on both sides of that.
- * One taller than the box shows a part alone, and is erased again as more of it comes into view.
+ * One taller than the box shows a part alone, and does not tell how long it is: it is erased by more each time, until nothing is left.
  * @param {Pick<Terminal, 'read' | 'wait'>} terminal
  * @param {object} box
  * @param {DraftOf} box.draftOf
- * @param {(shown: string) => Promise<boolean>} box.eraseAround — as much as shows, before the cursor and behind it; false: herdr did
- *   not take the keys
+ * @param {(text: string) => Promise<boolean>} box.eraseAround — as much as a text is long, before the cursor and behind it; false:
+ *   herdr did not take the keys
  * @param {Terminal['read']} [box.lookToPress] - the look right before the keys, where they are to be brought to the box first
  * @returns {Promise<import('../public/model/composer.js').ClearInputOutcome>}
  */
@@ -268,8 +271,9 @@ export async function clearDraft(terminal, { draftOf, eraseAround, lookToPress =
     const draft = await steadyDraft({ read: lookToPress, wait: terminal.wait }, draftOf);
     if (!draft.ok) return draft;
     if (isEmpty(draft)) return { ok: true, cleared: pass > 0 };
-    if (!(await eraseAround(draft.text))) return { ok: false, error: 'send-failed' };
-    if (await emptied(terminal, draftOf, draft.isCut === true ? scrolledStill : briefLooks)) return { ok: true, cleared: true };
+    const text = draft.isCut === true ? draft.text.padEnd(clearedAtLeast).repeat(2 ** pass) : draft.text;
+    if (!(await eraseAround(text))) return { ok: false, error: 'send-failed' };
+    if (await emptied(terminal, draftOf, erasedLooks(text.length, draft.isCut === true ? scrolledStill : briefLooks))) return { ok: true, cleared: true };
     if (draft.isCut !== true) break;
   }
   return { ok: false, error: 'box-not-cleared' };
@@ -284,11 +288,11 @@ export function isEmpty(draft) {
  * Erases a text letter by letter, where Ctrl+U and Ctrl+K are not to be pressed: in agy the latter approves what a sub-agent asks, and
  * in Claude Code its user may have given either of them something else to do.
  * @param {Terminal} terminal
- * @returns {(shown: string) => Promise<boolean>}
+ * @returns {(text: string) => Promise<boolean>}
  */
 export function byLetters(terminal) {
-  return async (shown) => {
-    const count = [...shown].length + eraseMore;
+  return async (text) => {
+    const count = [...text].length + eraseMore;
     return (await erase(terminal, count)) && erase(terminal, count, 'delete');
   };
 }
@@ -311,15 +315,15 @@ async function steadyDraft(terminal, draftOf) {
  * Whether the box empties once its text is being erased: while it changes, it is still emptying.
  * @param {Pick<Terminal, 'read' | 'wait'>} terminal
  * @param {DraftOf} draftOf
- * @param {number} still — the looks it may stand still with text in it
+ * @param {ReturnType<typeof erasedLooks>} looks
  * @returns {Promise<boolean>}
  */
-async function emptied(terminal, draftOf, still) {
+async function emptied(terminal, draftOf, looks) {
   const text = (/** @type {string} */ screen) => {
     const draft = draftOf(screen);
     return draft.ok ? draft.text : undefined;
   };
-  return (await settleWhileChanging(terminal, (screen) => isEmpty(draftOf(screen)), text, { still, most: typedLooks.most })) !== undefined;
+  return (await settleWhileChanging(terminal, (screen) => isEmpty(draftOf(screen)), text, looks)) !== undefined;
 }
 
 /**

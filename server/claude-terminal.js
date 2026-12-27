@@ -1,6 +1,6 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
-import { endsDrawn, hasDrawn, settleOn, settleWhileChanging } from './agent-terminal.js';
+import { briefLooks, endsDrawn, hasDrawn, settleOn, settleWhileChanging } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
@@ -140,7 +140,8 @@ async function takeOut(terminal, prompt) {
   if (!isThere) return true;
   const count = backspacesFor(prompt);
   await erase(terminal, count);
-  await settleWhileChanging(terminal, (now) => inputBox(now) === '', shownInBox, erasedLooks(count));
+  // with somebody's words in it the box stands still at last
+  await settleWhileChanging(terminal, (now) => inputBox(now) === '', shownInBox, erasedLooks(count, briefLooks));
   const after = (await terminal.read()) ?? '';
   return inputBox(after) === '' || !hasDrawn(prompt, shownInBox(after) ?? '');
 }

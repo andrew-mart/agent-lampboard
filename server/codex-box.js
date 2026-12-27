@@ -97,7 +97,7 @@ async function eraseShown(terminal, shown, text) {
 export function clearCodexDraft(terminal) {
   return clearDraft(terminal, {
     draftOf: (screen) => draftIn(screen, terminal.column),
-    eraseAround: (shown) => terminal.keys(...lineErasers(shown, 'ctrl+u'), ...lineErasers(shown, 'ctrl+k'), ...shellMarkEraser(shown)),
+    eraseAround: (text) => terminal.keys(...lineErasers(text, 'ctrl+u'), ...lineErasers(text, 'ctrl+k'), ...shellMarkEraser(text)),
     lookToPress: terminal.focus,
   });
 }

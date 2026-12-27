@@ -1391,6 +1391,7 @@ for (const [agent, simulated, is] of /** @type {const} */ ([['Claude Code', simu
 for (const [place, screen] of screensOfClaude) {
   for (const [what, box] of [
     ['of many lines', tall],
+    ['of a thousand lines', Array.from({ length: 1000 }, (_, at) => `Water bed ${at + 1}`).join('\n')],
     ['with blank lines alone in view', `Water the beds${'\n'.repeat(30)}`],
     ['with blank lines in its middle', `Water the beds${'\n'.repeat(30)}and the pots`],
   ]) {
