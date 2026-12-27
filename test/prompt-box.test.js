@@ -598,6 +598,38 @@ test('A prompt cut short once more, at another place, comes back though the term
   assert.equal(page.shown().text, 'Check the totals');
 });
 
+test('A prompt cut short may go through a file for as long as it is in the box, or on its way from it', async (t) => {
+  /** @type {Record<string, (page: Page) => Promise<void> | void>} */
+  const ways = {
+    deleted: (page) => page.box.type(''),
+    'set aside': (page) => page.box.setAside(),
+    async 'gone to wait'(page) {
+      await page.isLookedAt(outOfReach);
+      await page.send();
+    },
+    async refused(page) {
+      await page.send({ throughFile: true });
+      await page.viewer.next('POST /api/send').answer(refused);
+    },
+    async taken(page) {
+      await page.send({ throughFile: true });
+      await page.viewer.next('POST /api/send').answer(taken);
+    },
+  };
+  const offered = [];
+
+  for (const [what, act] of Object.entries(ways)) {
+    const page = openPage(t);
+    await page.open({ ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } });
+    const before = page.shown().wasCut;
+    await act(page);
+    offered.push([what, before, page.shown().wasCut]);
+    page.leave();
+  }
+
+  assert.deepEqual(offered, [['deleted', true, false], ['set aside', true, false], ['gone to wait', true, false], ['refused', true, true], ['taken', true, false]]);
+});
+
 // ---------- Prompts set aside, and side questions
 
 test('A prompt set aside is in the list of the box shown by then, and out of the draft', async (t) => {

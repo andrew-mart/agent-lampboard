@@ -60,7 +60,7 @@ import { messagePlaceholder } from './composer.js';
  * @property {boolean} isStopping
  * @property {boolean} isReopening — the session is being opened again in herdr
  * @property {Notice | undefined} notice
- * @property {boolean} wasCut — the agent got the prompt cut short: it may go again through a file
+ * @property {boolean} wasCut — the agent got the prompt in the box cut short: it may go again through a file
  * @property {Aside | undefined} sideQuestion
  * @property {readonly Aside[]} answered — the side questions answered, the earliest first
  * @property {readonly Waiting[]} waiting — the prompts that go once the viewer answers

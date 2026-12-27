@@ -92,6 +92,7 @@ function createPromptBox(session, page) {
   /** @param {Partial<Held>} change */
   const set = (change) => {
     held = { ...held, ...change };
+    if (held.text === '' && held.sending === undefined) held.wasCut = false;
     if (held.text !== draft) {
       draft = held.text;
       isDraftKept = remember(draftKey, draft);
@@ -234,7 +235,7 @@ function createPromptBox(session, page) {
     unanswered = sent.kind === 'unanswered' && hasPictures ? prompt : undefined;
     signal(sent.kind === 'taken' ? 'sent' : 'arrow');
     if (sent.kind === 'taken') {
-      set({ sending: undefined, wasCut: false });
+      set({ sending: undefined });
       if (text !== '' || hasPictures) page.onTaken(session, text, sentAt);
     } else if (sent.kind === 'unanswered' && text !== '' && !hasPictures) {
       set({ sending: undefined });
