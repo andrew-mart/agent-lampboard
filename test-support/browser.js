@@ -44,11 +44,12 @@ export function createBrowser(device, kept = {}) {
   for (const [name, stores] of Object.entries(kept.databases ?? {})) {
     databases.set(name, new Map(Object.entries(stores).map(([store, values]) => [store, new Map(Object.entries(values))])));
   }
-  /** What the pages left in its caches, by the cache's name: the addresses held. @type {Map<string, Set<string>>} */
+  /** What the pages left in its caches, by the cache's name: the addresses held, and what a page put there itself. */
+  /** @type {Map<string, Map<string, string | undefined>>} */
   const caches = new Map();
   /** @param {string} name */
   const cacheNamed = (name) => {
-    const held = caches.get(name) ?? new Set();
+    const held = caches.get(name) ?? new Map();
     caches.set(name, held);
     return held;
   };
@@ -75,7 +76,7 @@ export function createBrowser(device, kept = {}) {
     sounds: () => sounds,
     tabs: () => tabs,
     /** What it holds to open the page with out of reach of its viewer, as the service worker finds it (public/sw.js). */
-    cached: () => ({ page: cacheNamed('viewer-page').has('/'), files: [...cacheNamed('viewer-files')] }),
+    cached: () => ({ page: cacheNamed('viewer-page').get('/'), files: [...cacheNamed('viewer-files').keys()] }),
     /**
      * A page's window given what jsdom lacks, and what the pages before it left.
      * @param {import('jsdom').DOMWindow} window
@@ -97,8 +98,8 @@ export function createBrowser(device, kept = {}) {
         open: (/** @type {string} */ address) => void tabs.push(address),
         caches: {
           open: async (/** @type {string} */ name) => ({
-            put: async (/** @type {string} */ address) => void cacheNamed(name).add(address),
-            addAll: async (/** @type {readonly string[]} */ addresses) => addresses.forEach((address) => cacheNamed(name).add(address)),
+            put: async (/** @type {string} */ address, /** @type {Response} */ response) => void cacheNamed(name).set(address, await response.text()),
+            addAll: async (/** @type {readonly string[]} */ addresses) => addresses.forEach((address) => cacheNamed(name).set(address, undefined)),
           }),
         },
       });

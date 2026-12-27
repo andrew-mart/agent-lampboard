@@ -159,6 +159,28 @@ test('A press no second one follows within a few seconds is forgotten', (t) => {
   assert.deepEqual([soon, row.offers()], [['Restart', 'Press again to restart', 'Press again to exit'], ['Restart', 'Restart the session', 'Exit to the terminal']]);
 });
 
+test('What was pressed once asks for the second press though herdr is looked at meanwhile, and no more once the session is in no tab', () => {
+  const row = rowOfSession();
+  row.show(runningIn('claude'));
+  for (const button of [row.button('Restart the session'), row.button('Exit to the terminal')]) button.click();
+
+  row.show(runningIn('claude'));
+  const looked = row.offers();
+  row.show(inNoTab);
+  row.show(runningIn('claude'));
+
+  assert.deepEqual([looked, row.offers()], [['Restart', 'Press again to restart', 'Press again to exit'], ['Restart', 'Restart the session', 'Exit to the terminal']]);
+});
+
+test('Herdr is asked once while it is at a restart, or has the agent quit', async () => {
+  const row = rowOfSession(() => new Promise(() => undefined));
+  row.show(runningIn('claude'));
+
+  for (const words of ['Restart the session', 'Exit to the terminal']) for (let time = 0; time < 2; time += 1) await row.pressTwice(words);
+
+  assert.deepEqual(row.asked.map(([name]) => name), ['restartSession', 'exitSession']);
+});
+
 test('A restart that failed says so until it is pressed again', async () => {
   const row = rowOfSession(async () => ({ ok: false, error: 'failed' }));
   row.show(runningIn('claude'));

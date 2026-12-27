@@ -301,6 +301,23 @@ test('The home-screen app come back to after a moment asks whether its stream st
   assert.deepEqual(await lastMessages(page, { awayMs: 5000 }), ['It waits for a real clock.', 'Fixed.']);
 });
 
+for (const { how, event } of [
+  { how: 'back on the line', event: { type: 'online' } },
+  { how: 'taken from the pages the phone had put by', event: { type: 'pageshow', persisted: true } },
+]) {
+  test(`The home-screen app ${how} asks whether its stream still delivers, and shows what it missed`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'home-screen app' });
+    page.viewer.dropsStreams();
+    await page.viewer.writes(checkout, answer('Fixed.'));
+    const before = page.feed().at(-1);
+
+    await page.hears(event);
+    await page.passes(2000);
+
+    assert.deepEqual([before, page.feed().at(-1)], ['It waits for a real clock.', 'Fixed.']);
+  });
+}
+
 test('In the home-screen app a session the phone let go of opens at the message it was read at', async (t) => {
   const page = await openPage(t, { sessions: [questions] }, { at: `#/${questions.id}`, device: 'home-screen app' });
   await page.scrollTo('Question 3');

@@ -1,0 +1,95 @@
+import { beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { browsedProjectAt, foldersIn, foldersThere, projectAt } from '../public/view/viewer-files.js';
+
+Object.assign(globalThis, { location: { origin: 'https://viewer.example' } });
+/** What the viewer answers, by the address asked: out of its reach where there is nothing. @type {Record<string, unknown>} */
+let told = {};
+/** What it was asked. @type {string[]} */
+let asked = [];
+beforeEach(() => {
+  told = {};
+  asked = [];
+});
+globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
+  asked.push(decodeURIComponent(String(address)));
+  const answer = told[String(address).split('?')[0] ?? ''];
+  if (answer === undefined) throw new TypeError('Failed to fetch');
+  return Response.json(answer);
+};
+
+const entries = [{ name: 'shop', kind: 'folder' }, { name: 'notes.md', kind: 'file' }];
+
+test('Of what is in a folder its folders alone are there to open a tab in', async () => {
+  told = { '/api/dir': { ok: true, path: '/home/ann', entries, more: false } };
+
+  assert.deepEqual(await foldersIn('/home/ann'), ['shop']);
+});
+
+test('Which folders are gone nobody can tell out of reach of the viewer', async () => {
+  const outOfReach = await foldersThere(['/home/ann/shop']);
+  told = { '/api/folders/existing': { existing: ['/home/ann/shop'] } };
+
+  assert.deepEqual([outOfReach, await foldersThere(['/home/ann/shop', '/home/ann/gone'])], [undefined, ['/home/ann/shop']]);
+});
+
+test('A folder opened by its path is listed as the path was looked for, in the order chosen, apart from a project in the same folder', async () => {
+  told = { '/api/browse': { ok: true, kind: 'folder', path: '/home/ann', entries, more: false } };
+  const project = browsedProjectAt('/home/ann');
+
+  const listing = await project.listFolder('/home/ann', 'modified');
+
+  assert.deepEqual([listing?.ok, asked], [true, ['/api/browse?path=/home/ann&order=modified']]);
+  assert.notEqual(project.key, projectAt('/home/ann').key);
+});
+
+test('A file downloads in Safari from the app of a phone, which cannot save it itself', (t) => {
+  const { transfer } = projectAt('/home/ann');
+  const inBrowser = transfer.address('/home/ann/notes.md', 'file');
+  Object.defineProperty(globalThis.navigator, 'standalone', { configurable: true, value: true });
+  t.after(() => void Reflect.deleteProperty(globalThis.navigator, 'standalone'));
+
+  const address = '/api/file/download?path=%2Fhome%2Fann%2Fnotes.md';
+  assert.deepEqual([inBrowser, transfer.address('/home/ann/notes.md', 'file')], [address, `x-safari-https://viewer.example${address}`]);
+});
+
+/** The browser's request that tells how much of it has gone: answered at once, seven bytes sent before that. */
+class Upload extends EventTarget {
+  upload = new EventTarget();
+  /** @type {unknown} */
+  response = null;
+  /** @type {string[]} */
+  how = [];
+  /** @param {string} method @param {string} address */
+  open(method, address) {
+    this.how.push(method, decodeURIComponent(address));
+  }
+  /** @param {string} name @param {string} value */
+  setRequestHeader(name, value) {
+    this.how.push(`${name}: ${value}`);
+  }
+  send() {
+    asked.push(this.how.join(' '));
+    this.upload.dispatchEvent(Object.assign(new Event('progress'), { loaded: 7 }));
+    this.response = told['/api/file/upload'] ?? null;
+    this.dispatchEvent(new Event('loadend'));
+  }
+}
+
+test("A file is uploaded as the page's own, how much has gone told, and takes the place of one there only if its user says so", async (t) => {
+  Object.assign(globalThis, { XMLHttpRequest: Upload });
+  t.after(() => void Reflect.deleteProperty(globalThis, 'XMLHttpRequest'));
+  const { transfer } = projectAt('/home/ann');
+  const file = new File(['A shop.'], 'README.md');
+  /** @type {number[]} */
+  const gone = [];
+  const upload = (/** @type {'keep' | 'replace'} */ existing) => transfer.upload('/home/ann', file, 'README.md', existing, (sent) => void gone.push(sent));
+
+  const lost = await upload('keep');
+  told = { '/api/file/upload': { ok: true, path: '/home/ann/README.md', size: 7 } };
+  const replaced = await upload('replace');
+
+  const [address, headers] = ['POST /api/file/upload?folder=/home/ann&name=README.md', 'Content-Type: application/octet-stream X-Viewer: 1'];
+  assert.deepEqual([lost.ok, replaced.ok, gone], [false, true, [7, 7]]);
+  assert.deepEqual(asked, [`${address} ${headers}`, `${address}&replace=1 ${headers}`]);
+});

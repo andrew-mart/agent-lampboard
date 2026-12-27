@@ -59,8 +59,18 @@ test('The page and the files it is made of are left with the browser, to open ou
   const page = await openPage(t, {});
 
   const left = page.leftToOpenOffline();
-  assert.equal(left.page, true);
+  assert.match(left.page ?? '', /<title>Agent Lampboard<\/title>/);
   assert.deepEqual(left.files.map((file) => file.replace(/^\/b\/\w+\//, '')), ['app.js', 'style.css']);
+});
+
+test('What a proxy answers with while the viewer is away is not kept to open the page with', async (t) => {
+  const page = await openPage(t, {});
+  const { page: left } = page.leftToOpenOffline();
+
+  await page.viewer.leaves({ isBehindProxy: true });
+  await page.reload();
+
+  assert.equal(page.leftToOpenOffline().page, left);
 });
 
 test('How busy the computer of the viewer is stands beside the tabs', async (t) => {

@@ -68,10 +68,14 @@ test('Continue has the tab go on, says so if it does not, and can be pressed aga
   const settled = () => new Promise((done) => setTimeout(done, 0));
   going.show({ layout, history, sessions });
 
-  for (let press = 0; press < 2; press += 1) {
+  for (let time = 0; time < 2; time += 1) {
+    button?.click();
+    // herdr is looked at while it is at that, and a press meanwhile asks for nothing more
+    going.show({ layout, history, sessions });
     button?.click();
     await settled();
   }
+  going.show({ layout, history, sessions });
   const refused = said();
   const moved = { ...restarted, tabs: restarted.tabs.map((tab) => (tab.label === 'deploy' ? { ...tab, id: 'w3:t1' } : tab)) };
   going.show({ layout: { herdr: true, workspaces: [moved] }, history, sessions });
