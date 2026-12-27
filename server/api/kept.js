@@ -39,6 +39,7 @@ export function keptAddresses({ state, desks, computersOf }) {
       '/api/seen': async ({ response }) => sendRevalidated(response, await state.seen.all()),
       '/api/kept': async ({ response }) => sendRevalidated(response, await state.kept.all()),
     },
+    topics: { seen: state.seen.all, kept: state.kept.all },
     post: {
       // an answer seen in a page: its lamp goes out on every device
       '/api/seen': async ({ body, response }) => {

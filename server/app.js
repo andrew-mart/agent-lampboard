@@ -47,7 +47,7 @@ import { isTrouble } from './state-file.js';
  *   & import('./api/vscode.js').VsCodeDeps} AddressesDeps
  *
  * @typedef {ServerOptions
- *   & Omit<AddressesDeps, 'computersOf' | 'origins' | 'isFromViewer'>
+ *   & Omit<AddressesDeps, 'computersOf' | 'origins' | 'isFromViewer' | 'topics'>
  *   & { state: Pick<import('./viewer-state.js').ViewerState, 'changesMade'> }} ServerParts
  */
 
@@ -66,10 +66,9 @@ export async function startServer({ host, port, publicAddresses, palette, comput
   /** The addresses the viewer's own pages are opened at. @type {Set<string>} */
   const origins = new Set();
   const page = await createPageFiles(palette);
-  /** @type {AddressesDeps} */
+  /** @type {Omit<AddressesDeps, 'topics'>} */
   const deps = { ...parts, computersOf: computersByRequest(computers), origins, isFromViewer: (request) => isFromViewer(request, 'request') };
-  const groups = [
-    await feedAddresses(deps),
+  const answering = [
     promptAddresses(deps),
     keptAddresses(deps),
     herdrAddresses(deps),
@@ -79,6 +78,9 @@ export async function startServer({ host, port, publicAddresses, palette, comput
     computerAddresses(deps),
     vscodeAddresses(deps),
   ];
+  /** A page is told over its stream of feeds what changed of the rest. @type {import('./http.js').Topics} */
+  const topics = Object.assign({}, ...answering.map((group) => group.topics));
+  const groups = [await feedAddresses({ ...deps, topics }), ...answering];
   const answers = {
     any: addressBook(groups.map((group) => group.any)),
     get: addressBook(groups.map((group) => group.get)),

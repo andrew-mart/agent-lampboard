@@ -24,8 +24,8 @@ import { readTaskOutput, seenTasks } from '../tasks.js';
  * @property {import('../transcripts.js').Transcripts} transcripts
  * @property {Pick<import('../sessions.js').SessionIndex, 'snapshot'>} sessions
  * @property {Readonly<Record<import('../../public/model/composer.js').Agent, Pick<import('../agents.js').Agent, 'holds' | 'statusOf'>>>} agents
- * @property {Pick<import('../herdr-view.js').HerdrView, 'layout' | 'workspacesOf' | 'history'>} herdrView
- * @property {Pick<ViewerState, 'seen' | 'kept' | 'statusTold'>} state
+ * @property {Pick<ViewerState, 'statusTold'>} state
+ * @property {import('../http.js').Topics} topics What every page shows, of all the groups of addresses.
  * @property {number} pollMs How often a transcript that a page follows is read.
  * @property {number} changesEveryMs How often what every page shows is looked at.
  *
@@ -41,7 +41,7 @@ import { readTaskOutput, seenTasks } from '../tasks.js';
  * @param {FeedsDeps} deps
  * @returns {Promise<import('../http.js').Addresses>}
  */
-export async function feedAddresses({ transcripts, sessions, agents, herdrView, state, pollMs, changesEveryMs }) {
+export async function feedAddresses({ transcripts, sessions, agents, state, topics, pollMs, changesEveryMs }) {
   // a page goes on from its copy of a feed while the entries are read as they were for it (feed-version.js)
   const readers = ['../transcript-cache.js', '../stream.js'].map((file) => fileURLToPath(new URL(file, import.meta.url)));
   const version = await feedVersion(readers);
@@ -74,17 +74,10 @@ export async function feedAddresses({ transcripts, sessions, agents, herdrView, 
   function lookForChanges() {
     const changes = createChanges({
       snapshot: sessions.snapshot,
-      topics: {
-        herdr: (read) => herdrView.layout(async () => (await read()).sessions),
-        seen: () => state.seen.all(),
-        kept: () => state.kept.all(),
-        workspaces: async (read) => herdrView.workspacesOf((await read()).sessions),
-        history: () => herdrView.history(),
-        sessions: async (read) => (await read()).revision,
-      },
-      async tell(topics, read) {
-        const observed = topics.includes('sessions') ? (await read()).observed : undefined;
-        pages.tellAll('changed', { topics, observed });
+      topics,
+      async tell(changed, read) {
+        const observed = changed.includes('sessions') ? (await read()).observed : undefined;
+        pages.tellAll('changed', { topics: changed, observed });
       },
     });
     /** @type {ReturnType<typeof setTimeout> | undefined} */

@@ -43,6 +43,11 @@ export function herdrAddresses({ herdrView, sessions, transcripts, terminals, ta
       },
       '/api/pane/stream': streamPane,
     },
+    topics: {
+      herdr: (read) => shownLayout(async () => (await read()).sessions),
+      workspaces: async (read) => herdrView.workspacesOf((await read()).sessions),
+      history: herdrView.history,
+    },
     post: {
       '/api/pane/input': typeIntoPane,
       [`${commandsAddress}*`]: carryOut,
@@ -52,10 +57,11 @@ export function herdrAddresses({ herdrView, sessions, transcripts, terminals, ta
   /**
    * herdr's layout as the page shows it: an agent at rest whose subagents work on — it ended a turn told one's report,
    * waiting for the others — shown at work, its lamp not lit green, no chime (subagent-turns.js).
+   * @param {Parameters<typeof herdrView.layout>[0]} [readSessions]
    * @returns {Promise<HerdrLayout>}
    */
-  async function shownLayout() {
-    const layout = await herdrView.layout();
+  async function shownLayout(readSessions) {
+    const layout = await herdrView.layout(readSessions);
     const resting = panesOf(layout).filter(({ status }) => status === 'done' || status === 'idle');
     const now = Date.now();
     /** @type {Set<string>} */

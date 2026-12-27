@@ -1034,6 +1034,33 @@ test('feeds_Should_TellEveryPageWhatChanged_AnAnswerSeenElsewhere', async (t) =>
   assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: ['workspaces', 'history'] } });
 });
 
+// An agent at rest is shown at work while a subagent of its is (subagent-turns.js). herdr has no news as the subagent falls
+// silent, or writes again: a page out of sight, which asks nothing by itself, chimes when it is told
+test('Every page is told as an agent at rest is shown at work no more, its subagent silent for long, and as it is again', async (t) => {
+  const { file, base, looksAtHerdr } = await withServer(t, { resting: sessionId });
+  const wroteAt = await launchSubagent(file);
+  const shown = async () => (await (await fetch(`${base}/api/herdr`)).json()).workspaces[0].tabs[0].panes[0].status;
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const response = await fetch(`${base}/api/feeds?page=p1`, { signal: controller.signal });
+  assert.ok(response.body);
+  const next = sseEvents(response.body, 'skipped', 'read');
+  // looked at twice: the first look, which notes what each is, is over
+  for (let tries = 0; looksAtHerdr() < 2; tries++) {
+    assert.ok(tries < 200, 'herdr is not looked at');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const before = await shown();
+
+  await wroteAt(new Date(Date.now() - 16 * 60_000));
+  const silent = [await nextWithin(next, 2000), await shown()];
+  await wroteAt(new Date());
+  const again = [await nextWithin(next, 2000), await shown()];
+
+  const told = { event: 'changed', data: { topics: ['herdr'] } };
+  assert.deepEqual({ before, silent, again }, { before: 'working', silent: [told, 'done'], again: [told, 'working'] });
+});
+
 test('What every page shows is looked at while a page is open, and left alone otherwise', async (t) => {
   const { base, looksAtHerdr } = await withServer(t);
   await new Promise((resolve) => setTimeout(resolve, 200));

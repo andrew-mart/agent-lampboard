@@ -45,6 +45,7 @@ export function sessionAddresses({ sessions, agents, herdrView }) {
       }),
       ...ofAgents(),
     },
+    topics: { sessions: async (read) => (await read()).revision },
     ofSession: {
       get: {
         // its agent's commands, and the skills of the folder it started in — its project's, where Claude Code finds them, though
