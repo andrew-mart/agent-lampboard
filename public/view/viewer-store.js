@@ -301,7 +301,7 @@ function createHolder(key, kept) {
     },
     async tell({ change, id }, name) {
       const turn = takeTurn();
-      const answer = await tellViewer(address, { session, ...body(change, name) }, { withinMs: answerMs, changeId: id });
+      const answer = await tellViewer(address, { session, ...body(change, name) }, { changeId: id });
       return { turn, answer };
     },
     hear(answered) {

@@ -43,7 +43,7 @@ const momentMs = 3000;
  * @property {Ask<Answer>} ask — one that fails is told on the console, and the poll goes on
  * @property {(answer: Answer | undefined) => void} [told] - does what follows of an answer, or of there being none. An
  *   answer waited for no more is not told
- * @property {number} everyMs — how long after an answer it asks again
+ * @property {number | (() => number)} everyMs — how long after an answer it asks again: a function is asked once that is told
  * @property {'now' | 'after-a-while'} first — the first ask at once, or everyMs after the poll starts: the page looks
  *   itself before that
  */
@@ -84,7 +84,7 @@ export function pollWhileShown(page, { ask, told = () => undefined, everyMs, fir
   let isStopped = false;
   const isInSight = () => page.document.visibilityState !== 'hidden';
   const askInAWhile = () => {
-    timer = page.setTimeout(() => isInSight() && start(ask), everyMs);
+    timer = page.setTimeout(() => isInSight() && start(ask), typeof everyMs === 'number' ? everyMs : everyMs());
   };
 
   /** @param {Ask<Answer>} request */

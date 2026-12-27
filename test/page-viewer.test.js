@@ -55,6 +55,17 @@ test('The page offers to load anew once the viewer has been updated', async (t) 
   assert.deepEqual([before, page.texts('.update-notice')], [[], ['The viewer was updated Reload']]);
 });
 
+test('The page offers to load anew once the viewer has been put back to the version before, which names no run of its own', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  const { said: _, ...listed } = checkout;
+
+  page.viewer.isUpdated();
+  page.viewer.answers('GET /api/sessions', { version: 5, total: 1, sessions: [listed] });
+  await page.passes(60_000);
+
+  assert.deepEqual([page.texts('.update-notice'), page.texts('.offline-notice'), page.list()], [['The viewer was updated Reload'], [], [checkout.title]]);
+});
+
 test('The page has its worker keep it, to open out of reach of the viewer, as it runs and again once the viewer is updated', async (t) => {
   const page = await openPage(t, {});
   const asked = () => page.toldWorker().splice(0);

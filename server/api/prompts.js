@@ -6,7 +6,7 @@ import { withAttachedImages } from '../../public/model/attachments.js';
 import { parseDialogAnswer } from '../../public/model/dialog.js';
 import { text } from '../../public/model/narrow.js';
 import { unansweredPrompt } from '../branch.js';
-import { fieldsOf, readBody, refuse, sendJson, sendPicture } from '../http.js';
+import { fieldsOf, readBody, refuse, sendJson, sendOnceDone, sendPicture } from '../http.js';
 import { needsPromptFileForImages, readPromptLine } from '../prompt-files.js';
 import { createCutWatch } from '../prompt-cuts.js';
 import { menuMessages, rewindTarget } from '../rewind.js';
@@ -37,8 +37,6 @@ const maxSendBytes = 48 * 1024 * 1024;
 /** How often a transcript is read for the prompt sent into it, and how long the prompt is waited for: Claude Code writes
  * one it queued only once it takes it. */
 const cutPace = { pollMs: 250, giveUpMs: 15 * 60_000 };
-/** How often a reply that is waited for shows that it is still coming. */
-const keepAliveMs = 15_000;
 
 /** What is told of a prompt that was refused for good, or taken back into a box: nothing is typed under the id it went by any more. */
 const isBack = /** @type {const} */ ({ ok: true, isBack: true });
@@ -79,7 +77,7 @@ export function promptAddresses({ composer, transcripts, state }) {
         '/api/interrupt': interrupt,
         '/api/input/clear': async ({ session, response }) => sendJson(response, await composer.clearInput(session)),
         // a Codex side conversation archived, as Codex archives it (composer.js: archiveSide)
-        '/api/side/archive': async ({ session, response }) => sendJson(response, await composer.archiveSide(session)),
+        '/api/side/archive': ({ session, response }) => sendOnceDone(response, composer.archiveSide(session)),
         // what waits in the session's queue, taken out of its terminal for the page's box (composer.js: takeBackQueue)
         '/api/queue/back': async ({ session, body, response }) => {
           return sendJson(response, await composer.takeBackQueue(session, text(fieldsOf(body).shown)));
@@ -221,10 +219,13 @@ export function promptAddresses({ composer, transcripts, state }) {
     // A message sent while Claude was working joined that turn: the menu does not list it.
     if (target === undefined) return sendJson(response, { ok: false, error: 'not-listed' }, 404);
     const { stepsUp, prompt, sentAt } = target;
-    const reply = await composer.rewind(session, { stepsUp, prompt, sentAt, action });
-    if (!reply.ok) return sendJson(response, reply);
-    if (action === 'both' || action === 'conversation') await transcripts.of(session).noteRewind(target.rewind);
-    return sendJson(response, reply.restoredPrompt ? { ok: true, prompt } : { ok: true });
+    const inTheTerminal = async () => {
+      const outcome = await composer.rewind(session, { stepsUp, prompt, sentAt, action });
+      if (!outcome.ok) return outcome;
+      if (action === 'both' || action === 'conversation') await transcripts.of(session).noteRewind(target.rewind);
+      return outcome.restoredPrompt ? { ok: true, prompt } : { ok: true };
+    };
+    return sendOnceDone(response, inTheTerminal());
   }
 
   /**
@@ -242,22 +243,14 @@ export function promptAddresses({ composer, transcripts, state }) {
   }
 
   /**
-   * A side question, as /btw in the session's terminal. Claude may think for minutes — longer than a proxy in front of the
-   * viewer waits for a reply that has not started (Cloudflare gives up after 100 s) — so the reply starts at once and gets a
-   * space every few seconds until the answer comes: JSON allows spaces before the value.
+   * A side question, as /btw in the session's terminal. Claude may think for minutes.
    * @param {ToldOfSession} told — { question, resume }, resume: the question was asked before, and the page lost its request
    *   for it: its answer is read, and nothing is asked anew
    */
-  async function askAside({ session, body, response }) {
+  function askAside({ session, body, response }) {
     const { question: asked, resume } = fieldsOf(body);
     const question = text(asked) ?? '';
-    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-    const keepAlive = setInterval(() => response.write(' '), keepAliveMs);
-    try {
-      response.end(JSON.stringify(await (resume === true ? composer.resumeBtw(session, question) : composer.btw(session, question))));
-    } finally {
-      clearInterval(keepAlive);
-    }
+    return sendOnceDone(response, resume === true ? composer.resumeBtw(session, question) : composer.btw(session, question));
   }
 
   /** A picture uploaded for a prompt, for the feed to show. @param {Asked} asked — rest: its name */

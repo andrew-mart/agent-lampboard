@@ -2,7 +2,7 @@
 // The page's list of sessions kept up with the viewer's. What changed since the version the page has is all that is asked for:
 // the whole list, of a thousand sessions, takes seconds over a slow link. The browser keeps a copy of it, with the version it
 // is of: the next page shows it at once and goes on from there, and it can be read out of reach of the viewer.
-import { isRecord } from '../model/narrow.js';
+import { isRecord, text } from '../model/narrow.js';
 import { mergeSessions, parseSessions } from '../model/session-list.js';
 import { answerOf } from './ask-viewer.js';
 import { pollWhileShown } from './polling.js';
@@ -58,11 +58,13 @@ export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
     if (from !== undefined && observed !== undefined) query.set('observed', observed);
     return answerOf(`/api/sessions?${query}`, patience, async (response) => {
       const reply = response.ok ? await response.json() : undefined;
-      if (!isRecord(reply) || typeof reply.run !== 'string' || typeof reply.version !== 'number' || typeof reply.total !== 'number') return undefined;
+      if (!isRecord(reply) || typeof reply.version !== 'number' || typeof reply.total !== 'number') return undefined;
+      // a viewer put back to a version before runs were told names none
+      const run = text(reply.run) ?? '';
       const build = response.headers.get('x-viewer-build');
       // one started anew since cannot say what changed, and tells the whole list as well
-      const isWhole = reply.run !== from?.run;
-      return { isWhole, cursor: { run: reply.run, version: reply.version }, sessions: parseSessions(reply.sessions), total: reply.total, build };
+      const isWhole = run !== from?.run;
+      return { isWhole, cursor: { run, version: reply.version }, sessions: parseSessions(reply.sessions), total: reply.total, build };
     });
   };
 
@@ -85,11 +87,13 @@ export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
     const { isWhole, total, build } = answer;
     const next = isWhole ? answer.sessions : mergeSessions(sessions, answer.sessions);
     if (next.length !== total) {
-      // some are gone, and what changed does not tell which: neither the list nor its copy goes on from here
+      // some are gone, and what changed does not tell which; or the viewer, put back to a version before, told what changed by its
+      // own clock: neither the list nor its copy goes on from here
+      const wasAskedForWhole = cursor === undefined;
       cursor = undefined;
       savedCursor = undefined;
       tell({ isInReach: true, build });
-      if (!isWhole) poll.poke();
+      if (!wasAskedForWhole) poll.poke();
       return;
     }
     cursor = answer.cursor;

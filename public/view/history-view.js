@@ -6,6 +6,7 @@
 // tabs it finds — open or closed — by a tab's name, its workspace, folder, or a conversation's title, note or id. A conversation is drawn as the session list draws a session
 // (session-row.js), its workspace's colour on its edge; the heads as the list's.
 import { formatAgo } from '../model/format.js';
+import { whyNotDone } from '../model/herdr-commands.js';
 import { closedTabs, conversationBefore, foundTabs, tabConversations } from '../model/history.js';
 import { sessionAddress } from '../model/page-address.js';
 import { splitTabIcon } from '../model/tab-icon.js';
@@ -135,7 +136,7 @@ export function createHistoryView(source) {
       section.querySelector('.history-error')?.remove();
       void source.reopen(restores).then((opened) => {
         restore.disabled = false;
-        if (!opened.ok) section.append(h('div', { className: 'history-error', text: 'herdr did not open the tab.' }));
+        if (!opened.ok) section.append(h('div', { className: 'history-error', text: whyNotDone(opened, 'herdr did not open the tab.') }));
       });
     });
     return section;

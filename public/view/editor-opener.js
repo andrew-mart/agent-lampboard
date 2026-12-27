@@ -9,6 +9,8 @@ import { isRecord } from '../model/narrow.js';
 import { refusalIn, tellViewer } from './ask-viewer.js';
 import { isByTouch } from './dom.js';
 
+/** How long an editor is waited for: Windows is asked twice for it, up to 20 s each time (server/system-editor.js). */
+const openingMs = 45_000;
 /** What the browser found out last time: { instance, place } — kept per browser, the answer is the browser's. */
 const keptKey = 'viewer.browserPlace';
 
@@ -69,7 +71,7 @@ export function createEditorOpener(own, places = createPlaceFinder(own)) {
     reach: () => withEditor(places.known),
     check: () => withEditor(places.find),
     async open(path, line) {
-      const error = refusalIn(await tellViewer('/api/open-in-editor', { path, line }));
+      const error = refusalIn(await tellViewer('/api/open-in-editor', { path, line }, { withinMs: openingMs }));
       return error === undefined ? { ok: true } : { ok: false, error };
     },
   };

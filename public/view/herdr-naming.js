@@ -1,6 +1,7 @@
 // @ts-check
 // Names typed for herdr's tabs, workspaces and groups, and icons picked for its workspaces: from the sidebar and from the tab
 // bar alike. What a tab's name is made of is told in model/tab-name.js.
+import { whyNotDone } from '../model/herdr-commands.js';
 import { parseIcon } from '../model/icon-choice.js';
 import { labelWithIcon, splitTabIcon } from '../model/tab-icon.js';
 import { workspaceHue } from '../model/workspace-color.js';
@@ -11,8 +12,8 @@ import { forWorkspace, openIconPalette } from './icon-picker.js';
  * What a name is asked with (askName).
  * @typedef {object} NameAsked
  * @property {import('./overlays.js').OpenOverlay} within what the box stands in, open until a click elsewhere
- * @property {() => Promise<{ ok: boolean }> | undefined} send sends the name typed; none when it is as it was
- * @property {string} refused told by the box when the name was not taken
+ * @property {() => Promise<import('../model/herdr-commands.js').Done> | undefined} send sends the name typed; none when it is as it was
+ * @property {string} refused told by the box when herdr did not take the name
  */
 
 /**
@@ -29,12 +30,12 @@ export function askName(box, { within, send, refused }) {
     const sent = send();
     if (sent === undefined) return within.close();
     box.disabled = true;
-    void within.keepOpen(sent).then(({ ok }) => {
-      if (ok) return within.close();
+    void within.keepOpen(sent).then((outcome) => {
+      if (outcome.ok) return within.close();
       // left meanwhile, there is no one to tell
       if (!within.isOpen()) return;
       box.classList.add('failed');
-      box.title = refused;
+      box.title = whyNotDone(outcome, refused);
       box.disabled = false;
       box.focus();
     });
@@ -66,7 +67,7 @@ export function idToggle({ id, now }, className) {
  * @param {import('../model/herdr.js').HerdrWorkspace} workspace
  * @param {string} words — its name without an emoji ahead of it
  * @param {import('./icon-picker.js').Picked} [picked] - none: the emoji ahead of its name, if there is one, stays
- * @returns {Promise<{ ok: boolean }> | undefined} — none: all of it is as it was
+ * @returns {Promise<import('../model/herdr-commands.js').Done> | undefined} — none: all of it is as it was
  */
 export function nameWorkspace(carryOut, { id, label }, words, picked) {
   const emoji = picked === undefined ? splitTabIcon(label).icon : emojiOf(picked.icon);
@@ -75,6 +76,7 @@ export function nameWorkspace(carryOut, { id, label }, words, picked) {
   const isRenamed = named !== label;
   if (!isRenamed && !isKept) return undefined;
   const change = async () => {
+    /** @type {import('../model/herdr-commands.js').Done} */
     const outcome = isRenamed ? await carryOut('renameWorkspace', { workspace: id, label: named }) : { ok: true };
     if (outcome.ok && isKept) await carryOut('setWorkspaceIcon', { workspace: id, icon: picked.icon ?? null });
     return outcome;

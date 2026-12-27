@@ -14,7 +14,8 @@ export const viewerBackEvent = 'viewer:back';
 export const whyPartIsMissing = 'the viewer is out of reach, or was updated since this page was opened';
 /**
  * How long an answer is waited for where another question, or a change, waits for it to end: a phone loses requests under way
- * as its browser is put away, and nothing comes of one, not even that it failed.
+ * as its browser is put away, and nothing comes of one, not even that it failed. What takes the viewer longer says meanwhile
+ * that it is under way (server/http.js: sendOnceDone).
  */
 export const answerMs = 20_000;
 /** …and as much longer for each character of what is told: a slow line is minutes at a long note. */
@@ -51,17 +52,17 @@ export async function askViewer(address, query = {}, patience = {}) {
  * @param {string} address
  * @param {Readonly<Record<string, unknown>>} what
  * @param {{ keepalive?: boolean, withinMs?: number, changeId?: string }} [how] - keepalive: it goes though the page is
- *   closed meanwhile; withinMs: given up when nothing of an answer comes for so long, and a second more for each thousand
- *   characters told; changeId: a change's own, for it to be made once however often it is told (server/told-once.js)
+ *   closed meanwhile; withinMs: given up when nothing of an answer comes for so long, answerMs unless told, and a second more
+ *   for each thousand characters told; changeId: a change's own, for it to be made once however often it is told
+ *   (server/told-once.js)
  * @returns {Promise<unknown>} — what the viewer answered, as askViewer gives it; a refusal in plain words is an answer here,
  *   those words its reason, { ok: false, error }, and so is that the viewer failed at it: its log says why
  */
-export async function tellViewer(address, what, { withinMs, changeId, ...how } = {}) {
+export async function tellViewer(address, what, { withinMs = answerMs, changeId, ...how } = {}) {
   // the viewer takes these from its own page alone, and knows it by the headers (server/app.js: takeTold)
   const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1', ...(changeId === undefined ? {} : { 'X-Viewer-Change': changeId }) };
   const body = JSON.stringify(what);
-  const inTime = withinMs === undefined ? {} : { withinMs: withinMs + body.length * msPerCharacter };
-  return answerOf(address, { ...how, ...inTime, method: 'POST', headers, body }, readTold);
+  return answerOf(address, { ...how, withinMs: withinMs + body.length * msPerCharacter, method: 'POST', headers, body }, readTold);
 }
 
 /**

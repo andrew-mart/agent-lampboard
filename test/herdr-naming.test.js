@@ -108,7 +108,7 @@ for (const { what, start } of [...namings, { what: 'the empty name of a tab', st
 
 /** The open workspace being named, herdr answering when it is told to. */
 function namingAtSlowHerdr() {
-  /** @type {(outcome: import('../public/model/herdr-commands.js').Done) => void} */
+  /** @type {(reply: unknown) => void} */
   let answer = () => undefined;
   const { element, sidebar, asked } = changingSidebar({ replies: { renameWorkspace: () => new Promise((resolve) => (answer = resolve)) } });
   sidebar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
@@ -118,9 +118,9 @@ function namingAtSlowHerdr() {
     element,
     asked,
     box: () => element.querySelector('.herdr-row-name'),
-    /** @param {import('../public/model/herdr-commands.js').Done} outcome */
-    herdrAnswers: async (outcome) => {
-      answer(outcome);
+    /** @param {unknown} reply — none: the viewer did not answer */
+    herdrAnswers: async (reply) => {
+      answer(reply);
       await settled();
     },
   };
@@ -128,23 +128,28 @@ function namingAtSlowHerdr() {
 
 // herdr takes a moment to rename: a click elsewhere meanwhile leaves the box, and Enter asks no second time. The box tells
 // that the name was not taken, and it is typed on there, or left by a click as before
-test('A name on its way to herdr stays to tell that it was not taken, and is sent anew', async () => {
-  const { element, asked, box, herdrAnswers } = namingAtSlowHerdr();
-  const elsewhere = window.document.createElement('button');
-  window.document.body.append(elsewhere);
+for (const { what, reply, told } of [
+  { what: 'was not taken', reply: { ok: false, error: 'failed' }, told: 'herdr did not rename it.' },
+  { what: 'may be taken, nothing being heard of it', reply: undefined, told: 'The viewer did not answer: it may be done all the same.' },
+]) {
+  test(`A name on its way to herdr stays to tell that it ${what}, and is sent anew`, async () => {
+    const { element, asked, box, herdrAnswers } = namingAtSlowHerdr();
+    const elsewhere = window.document.createElement('button');
+    window.document.body.append(elsewhere);
 
-  nameIn(element, 'shop');
-  nameIn(element, 'shop');
-  page.press(elsewhere);
-  const onItsWay = box() !== null;
-  await herdrAnswers({ ok: false, error: 'failed' });
-  const refused = { told: box()?.getAttribute('title'), marked: box()?.classList.contains('failed'), cursor: window.document.activeElement === box() };
-  nameIn(element, 'web shop');
-  await herdrAnswers({ ok: false, error: 'failed' });
-  page.press(window.document.body);
+    nameIn(element, 'shop');
+    nameIn(element, 'shop');
+    page.press(elsewhere);
+    const onItsWay = box() !== null;
+    await herdrAnswers(reply);
+    const refused = { told: box()?.getAttribute('title'), marked: box()?.classList.contains('failed'), cursor: window.document.activeElement === box() };
+    nameIn(element, 'web shop');
+    await herdrAnswers(reply);
+    page.press(window.document.body);
 
-  assert.deepEqual({ onItsWay, refused, asked, left: box() }, { onItsWay: true, refused: { told: 'herdr did not rename it.', marked: true, cursor: true }, asked: [['renameWorkspace', { workspace: 'w2', label: 'shop' }], ['renameWorkspace', { workspace: 'w2', label: 'web shop' }]], left: null });
-});
+    assert.deepEqual({ onItsWay, refused, asked, left: box() }, { onItsWay: true, refused: { told, marked: true, cursor: true }, asked: [['renameWorkspace', { workspace: 'w2', label: 'shop' }], ['renameWorkspace', { workspace: 'w2', label: 'web shop' }]], left: null });
+  });
+}
 
 test('A name left on its way to herdr is not come back to when herdr does not take it', async () => {
   const { element, box, herdrAnswers } = namingAtSlowHerdr();

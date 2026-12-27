@@ -5,7 +5,7 @@ import { commandsAddress, readCommand } from '../../public/model/herdr-commands.
 import { isPaneId } from '../../public/model/ids.js';
 import { endingOf } from '../../public/model/open-tabs.js';
 import { createAttempts } from '../attempts.js';
-import { eventStream, fieldsOf, refuse, sendJson, sendRevalidated } from '../http.js';
+import { eventStream, fieldsOf, refuse, sendJson, sendOnceDone, sendRevalidated } from '../http.js';
 import { subagentsWorkOn, withSubagentsAtWork } from '../subagent-turns.js';
 
 /**
@@ -100,7 +100,7 @@ export function herdrAddresses({ herdrView, sessions, transcripts, terminals, ta
     const asked = readCommand(rest, body);
     if (asked === undefined) return refuse(response, 404, 'Not found');
     if ('refusal' in asked) return refuse(response, 400, asked.refusal);
-    return sendJson(response, await herdrView.carryOut(asked.name, asked.parts));
+    return sendOnceDone(response, herdrView.carryOut(asked.name, asked.parts));
   }
 
   /**
