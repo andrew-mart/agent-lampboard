@@ -193,6 +193,24 @@ test('A side question refused comes back to the box beside the words typed meanw
   assert.equal(page.box().text, '/btw Which clock?\n\nThen commit');
 });
 
+// a phone loses the requests under way as its browser is put away: such a one neither ends nor fails
+test('The answer of a side question is asked for again once the viewer is back: the request for it may be lost', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  page.viewer.hold('POST /api/btw', { times: 1 });
+  await page.type('/btw Which clock?');
+  await page.key('Enter');
+  const before = page.texts('.side-answer-text');
+
+  await page.viewer.leaves();
+  await page.viewer.comesBack();
+  const answered = page.texts('.side-answer-text');
+  await page.press('Close', { in: '.side-answer' });
+  await page.viewer.release('POST /api/btw');
+
+  assert.deepEqual([before, answered, page.texts('.side-answer-text')], [['Answering…'], ['Nothing on the side.'], []]);
+  assert.deepEqual(page.viewer.asked('POST /api/btw').map(({ body }) => body.resume), [undefined, true]);
+});
+
 test('A prompt set aside that the viewer refused is back in the box, which says why, and nothing else does', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   page.viewer.answers('POST /api/later', { ok: false, error: 'Too long' }, { status: 413 });

@@ -3,7 +3,7 @@
 // it is kept until it is closed: over a reload of the tab too, and so is a question still being answered — the page opened
 // anew asks for its answer again. The questions answered are kept besides, in the browser, to be read again.
 import { parseBtwReply } from '../model/composer.js';
-import { tellViewer } from './ask-viewer.js';
+import { tellViewer, viewerBackEvent } from './ask-viewer.js';
 
 /**
  * @typedef {import('../model/box-state.js').Aside} Aside
@@ -51,27 +51,53 @@ export function createSideQuestion(session, { onChange }) {
     onChange();
   };
   /**
-   * How a question is answered, however many requests fail on the way: the viewer joins one that asks for the answer again to
-   * the one that asked.
+   * How a question is answered, however many requests are lost on the way: the first reply counts. The viewer joins one that
+   * asks for the answer again to the one that asked.
    * @param {string} question
    * @param {{ isAsked: boolean }} how — isAsked: the question was asked before, its answer alone is asked for
    * @returns {Promise<BtwReply | undefined>}
    */
-  const replyTo = async (question, { isAsked }) => {
-    /** @type {{ resume?: true }} */
-    let how = isAsked ? { resume: true } : {};
-    for (let failures = 0; ; failures += 1) {
-      const reply = parseBtwReply(await tellViewer('/api/btw', { session, question, ...how }));
-      if (reply !== undefined || failures === failuresAtMost) return reply;
-      await new Promise((done) => setTimeout(done, askAgainMs));
-      how = { resume: true };
-    }
-  };
+  const replyTo = (question, { isAsked }) =>
+    new Promise((resolve) => {
+      let isOver = false;
+      let requests = 0;
+      let failures = 0;
+      /** @param {{ resume?: true }} how */
+      const request = async (how) => {
+        requests += 1;
+        const turn = requests;
+        const reply = parseBtwReply(await tellViewer('/api/btw', { session, question, ...how }));
+        if (reply === undefined) {
+          // one made after it is under way: what becomes of that one counts
+          if (turn !== requests) return;
+          failures += 1;
+          if (failures <= failuresAtMost) return void setTimeout(askForAnswer, askAgainMs);
+        }
+        isOver = true;
+        window.removeEventListener(viewerBackEvent, askForAnswer);
+        resolve(reply);
+      };
+      const askForAnswer = () => {
+        if (!isOver) void request({ resume: true });
+      };
+      // a phone loses the requests under way as its browser is put away: such a one does not even fail
+      window.addEventListener(viewerBackEvent, askForAnswer);
+      void request(isAsked ? { resume: true } : {});
+    });
+  /** How many questions were asked: the reader may have closed one, and asked the next, before it was answered. */
+  let asked = 0;
   /** @param {string} question @param {Promise<BtwReply | undefined>} replying */
   const answeredBy = async (question, replying) => {
+    asked += 1;
+    const turn = asked;
     const reply = await replying;
     // Codex answers in a side conversation, a session of its own: nothing to show here
-    put(reply?.ok === true && 'answer' in reply ? { question, answer: reply.answer } : undefined);
+    const answered = reply?.ok === true && 'answer' in reply ? { question, answer: reply.answer } : undefined;
+    if (turn === asked) put(answered);
+    else if (answered !== undefined) {
+      keepAnswered(session, answered);
+      onChange();
+    }
     return reply;
   };
 
