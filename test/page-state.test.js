@@ -103,6 +103,66 @@ test('A part that changes what it is drawn from itself is drawn to its end first
   assert.deepEqual(drawn, ['', 'api', 'docs']);
 });
 
+// Drawn without an end, the page would stand still for good and say nothing
+test('A part that changes, each time it is drawn, what it is drawn from is left off and named on the console, the others drawn', (t) => {
+  const complaints = t.mock.method(console, 'error', () => undefined);
+  const state = createPageState();
+  let times = 0;
+  state.watch(['rowsAtMost', 'folder'], ({ rowsAtMost }) => {
+    times += 1;
+    state.change({ rowsAtMost: rowsAtMost === 1 ? 2 : 1 });
+  });
+  /** @type {string[]} */
+  const searches = [];
+  state.watch(['search'], ({ search }) => void searches.push(search));
+
+  state.change({ search: 'api', folder: '/srv/shop' });
+
+  assert.ok(times < 100, `drawn ${times} times`);
+  assert.deepEqual(searches, ['', 'api']);
+  const said = complaints.mock.calls.map(({ arguments: [error] }) => String(error));
+  // as it came, and as the folder changed
+  assert.equal(said.length, 2);
+  assert.match(String(said[0]), /rowsAtMost, folder/);
+});
+
+test('Of the parts drawn again and again the one that changes something is named, once, and the others show what it told last', (t) => {
+  const complaints = t.mock.method(console, 'error', () => undefined);
+  const state = createPageState();
+  // it changed something too, to an end
+  state.watch(['folder'], ({ folder }) => folder !== undefined && state.change({ closedOnly: true }));
+  state.change({ folder: '/srv/shop' });
+  // before the one that has no end, and so drawn as often
+  /** @type {string | null | undefined} */
+  let shown;
+  state.watch(['build'], ({ build }) => (shown = build));
+  state.watch(['minute'], ({ minute }) => minute > 0 && state.change({ minute: minute + 1, build: String(minute) }));
+
+  state.change({ minute: 1, build: 'another' });
+
+  const said = complaints.mock.calls.map(({ arguments: [error] }) => String(error));
+  assert.equal(said.length, 1);
+  assert.match(String(said[0]), /drawn from minute /);
+  assert.equal(shown, state.now().build);
+});
+
+test('A part that comes anew each time another is drawn, and has that one drawn again, is left off too', (t) => {
+  const complaints = t.mock.method(console, 'error', () => undefined);
+  const state = createPageState();
+  let made = 0;
+  /** @type {(() => void) | undefined} */
+  let letGo;
+  state.watch(['opened'], () => {
+    letGo?.();
+    made += 1;
+    // far past any bound, for the test to end without one
+    letGo = made > 1000 ? undefined : state.watch(['minute'], () => state.change({ opened: { kind: 'session', id: `s-${made}` } }));
+  });
+
+  assert.ok(made < 100, `made ${made} times`);
+  assert.deepEqual(complaints.mock.calls.map(({ arguments: [error] }) => /drawn from (\w+)/.exec(String(error))?.[1]), ['minute']);
+});
+
 test('A part that comes as another one is drawn is drawn with it', () => {
   const state = createPageState({ search: 'api' });
   /** @type {string[]} */

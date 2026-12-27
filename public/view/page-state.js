@@ -154,6 +154,9 @@ const following = [
  * @property {PageNow | undefined} drawnFrom — the state it was drawn from last
  */
 
+/** So often a part may change something as it is drawn, for one change told: once or twice is usual, and what goes on has no end. */
+const changesAtMost = 20;
+
 /** @param {Partial<Told>} [told] - what is known as the page opens */
 export function createPageState(told = {}) {
   /** @type {PageNow} */
@@ -164,22 +167,38 @@ export function createPageState(told = {}) {
 
   /** The first part that is not drawn from the state as it is. */
   const nextToDraw = () => [...parts].find(({ names, drawnFrom }) => drawnFrom === undefined || names.some((name) => !Object.is(drawnFrom[name], now[name])));
-  /** @param {Part} part */
+  /** @param {Part} part @returns {boolean} — whether it changed something as it was drawn */
   const draw = (part) => {
     const before = part.drawnFrom;
+    const from = now;
     part.drawnFrom = now;
+    isDrawing = true;
     try {
       part.draw(now, before);
     } catch (error) {
       console.error(error);
     }
+    isDrawing = false;
+    return now !== from;
   };
   const drawWhatChanged = () => {
     // changed as a part is drawn: that is drawn to its end first, and itself again if need be
     if (isDrawing) return;
-    isDrawing = true;
-    for (let part = nextToDraw(); part !== undefined; part = nextToDraw()) draw(part);
-    isDrawing = false;
+    /**
+     * How often each has changed something by now, told by what it is drawn from: one may come anew each time another is drawn.
+     * @type {Map<string, number>}
+     */
+    const changes = new Map();
+    for (let part = nextToDraw(); part !== undefined; part = nextToDraw()) {
+      const names = part.names.join(', ');
+      const times = changes.get(names) ?? 0;
+      // left as it stands, for the others to be drawn
+      if (times === changesAtMost) part.drawnFrom = now;
+      else if (draw(part)) changes.set(names, times + 1);
+    }
+    for (const [names, times] of changes) {
+      if (times === changesAtMost) console.error(new Error(`The part of the page drawn from ${names} changes, each time it is drawn, what has it drawn again`));
+    }
   };
 
   return {
