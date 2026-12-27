@@ -282,7 +282,6 @@ function mountFeed(id, agent, startAt) {
   const view = mountSession({
     scroller,
     sessionId: id,
-    agentId: undefined,
     program: askerNames[agent],
     bookmarks,
     // the check beside each bookmark flag hidden, as its user asked: the checks kept stay on the viewer (/api/checks),
