@@ -6,7 +6,7 @@ import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { byLetters, clearDraft, isInBox, sendTyped, takeOut, takeQueueOut, typeIntoBox } from './prompt-box.js';
+import { byLetters, clearDraft, isEmpty, isInBox, sendTyped, takeOut, takeQueueOut, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
 import { driveStop } from './stop.js';
 
@@ -161,7 +161,7 @@ async function openPicker(terminal) {
   if (showsModelPicker(plainScreen(styled))) return { ok: true, picker: true };
   const draft = draftOf(styled);
   if (!draft.ok) return draft;
-  if (draft.text !== '' || holdsQueued(styled)) return { ok: false, error: 'box-not-empty' };
+  if (!isEmpty(draft) || holdsQueued(styled)) return { ok: false, error: 'box-not-empty' };
   const opened = await openModelPicker(terminal);
   return opened.ok ? { ok: true, picker: true } : opened;
 }

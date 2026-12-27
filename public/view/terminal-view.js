@@ -15,6 +15,8 @@ import { createRetry } from './retry.js';
 
 /** How long the viewer is waited for to take keys: a phone may lose the request under way, and nothing comes of it. */
 const keysTakenMs = 10_000;
+/** How long the keys pressed after Paste wait for it: as long as they do for a command of the page's (server/terminal.js). */
+const behindPasteMs = 1000;
 /** An EventSource's readyState once the browser has let go of it for good. */
 const closed = 2;
 const largestFont = 14;
@@ -24,6 +26,7 @@ const charWidth = 0.6;
 /** Why no more keys go to a terminal until its reader has looked at it. */
 const keysLost = 'The last keys may not have reached the terminal, and none go there now: look at it before you type on.';
 const nothingPasted = 'Nothing was pasted: the clipboard holds no words, or the browser keeps it from the page. No keys go to the terminal now: look at it before you type on.';
+const pastedLate = 'The clipboard was a while in coming, and the keys pressed after Paste did not go to the terminal. None go there now: look at it before you type on.';
 /** What a page hears of its reader doing something. */
 const acts = /** @type {const} */ (['keydown', 'pointerdown']);
 
@@ -238,7 +241,8 @@ function followPane(pane, { draw, say }) {
  * page's to a pane go by one, whichever terminal of that pane was shown as they were typed.
  *
  * Paste has its place among them as it is pressed. The browser hands the clipboard over a moment later, or once its reader has
- * allowed it, and an Enter pressed meanwhile is for what is pasted, not for the line that stands there.
+ * allowed it, and an Enter pressed meanwhile is for what is pasted, not for the line that stands there. It is not kept waiting for
+ * long: another program may have the terminal by then.
  *
  * Once some are lost, none go any more, those that waited neither, until their reader says that they have looked at the
  * terminal. The rest of a command, its beginning gone, is another command: "rm -rf *" in place of "cd old && rm -rf *". No
@@ -246,6 +250,8 @@ function followPane(pane, { draw, say }) {
  *
  * A request given up may come to the viewer all the same, held up on the way. Each tells its turn, by which the viewer knows
  * one that comes after a later one, and types none of it (server/terminal.js).
+ * @typedef {{ words: string | undefined, at: number }} Pasted — the clipboard's, none if it gave nothing; at: when it was given, ms
+ *
  * @typedef {object} KeySender
  * @property {HTMLElement} notice — says why none go any more, with a button to type on
  * @property {(keys: string) => void} send — what the terminal produced: text, Enter as \r, arrows as escape sequences
@@ -263,23 +269,23 @@ function createKeySender(pane) {
   const typist = newId();
   let turn = 0;
   /**
-   * What waits for its turn, in order: the keys typed one after another, together, and what the clipboard is to give; undefined,
-   * if it gives nothing.
-   * @type {(string | Promise<string | undefined>)[]}
+   * What waits for its turn, in order: the keys typed one after another, together, and what the clipboard is to give; since — when
+   * they were typed, or it was asked for, ms.
+   * @type {{ data: string | Promise<Pasted>, since: number }[]}
    */
   let waiting = [];
   let isSending = false;
   let areLost = false;
   let isBegun = false;
 
-  const words = h('span');
+  const why = h('span');
   const typeOn = h('button', { className: 'terminal-type-on', text: 'Type on', attrs: { type: 'button' } });
-  const notice = h('div', { attrs: { hidden: '' } }, [words, typeOn]);
-  /** @param {string} why */
-  const lose = (why) => {
+  const notice = h('div', { attrs: { hidden: '' } }, [why, typeOn]);
+  /** @param {string} reason */
+  const lose = (reason) => {
     waiting = [];
     areLost = true;
-    words.textContent = why;
+    why.textContent = reason;
     notice.hidden = false;
     tellLoss?.();
   };
@@ -294,11 +300,19 @@ function createKeySender(pane) {
     if (isSending) return;
     isSending = true;
     for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
-      const data = await next;
-      if (data === undefined) lose(nothingPasted);
-      else if (!(await tell(data))) lose(keysLost);
+      const { words, at } = typeof next.data === 'string' ? { words: next.data, at: next.since } : await next.data;
+      // the program that has the terminal by then may be another than what was typed after Paste is for
+      const isLate = at - (waiting[0]?.since ?? Infinity) > behindPasteMs;
+      if (words === undefined) lose(nothingPasted);
+      else if (!(await tell(words))) lose(keysLost);
+      else if (isLate) lose(pastedLate);
     }
     isSending = false;
+  };
+  /** @param {string | Promise<Pasted>} data */
+  const add = (data) => {
+    waiting.push({ data, since: performance.now() });
+    void sendOn();
   };
 
   // pressed, it takes no focus: the cursor stays in the terminal, on a phone the keyboard stays up
@@ -307,8 +321,7 @@ function createKeySender(pane) {
     areLost = false;
     notice.hidden = true;
     // with no keys: the viewer is to know that whatever has not come by now comes too late
-    waiting.push('');
-    void sendOn();
+    add('');
   });
   return {
     notice,
@@ -317,16 +330,14 @@ function createKeySender(pane) {
       isBegun = !keys.endsWith('\r');
       if (areLost) return;
       const last = waiting.at(-1);
-      if (typeof last === 'string') waiting[waiting.length - 1] = last + keys;
-      else waiting.push(keys);
-      void sendOn();
+      if (typeof last?.data === 'string') last.data += keys;
+      else add(keys);
     },
     paste() {
       isBegun = true;
       if (areLost) return;
       // asked for now, not in its turn: Safari and Firefox let a page read it only right after a press
-      waiting.push(clipboardWords());
-      void sendOn();
+      add(clipboardWords().then((words) => ({ words, at: performance.now() })));
     },
     watchLoss(onLost) {
       tellLoss = onLost;

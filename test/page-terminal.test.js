@@ -44,8 +44,8 @@ const typesKeys = async (page, keys, everyMs) => {
 
 /** What the browser has for a page that asks for the clipboard. @param {{ readText: () => Promise<string> } | undefined} clipboard */
 const browserHas = (clipboard) => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
-/** A clipboard handed over three seconds after it was asked for: the browser may ask its reader first. @param {string} words */
-const comesLate = (words) => ({ readText: () => new Promise((resolve) => setTimeout(() => resolve(words), 3000)) });
+/** A clipboard handed over a while after it was asked for: the browser may ask its reader first. @param {string} words @param {number} ms */
+const comesAfter = (words, ms) => ({ readText: () => new Promise((resolve) => setTimeout(() => resolve(words), ms)) });
 
 // The rest of a command, its beginning gone, is another command: "rm *" in place of "cd old && rm *". A pause is no sign that
 // its reader has looked: at a phone they look at the keys, and a command read from elsewhere is typed with many
@@ -144,21 +144,44 @@ test('Typed on over a slow line, the keys wait for the viewer to hear that, and 
 });
 
 // The Enter would send off the line that stands there
-test('The keys pressed after Paste go to a terminal after what the clipboard holds, however late that comes', async (t) => {
+for (const { how, comes, pressed } of [
+  { how: 'a moment later', comes: 800, pressed: 0 },
+  { how: 'much later, a moment after the keys', comes: 5000, pressed: 4500 },
+  { how: 'much later, the keys after it', comes: 5000, pressed: 5100 },
+]) {
+  test(`The keys pressed after Paste go to a terminal after what the clipboard holds, that coming ${how}`, async (t) => {
+    const page = await openedAtTerminal(t, 'phone');
+    browserHas(comesAfter('npm test\nnpm start', comes));
+
+    await page.press('Paste');
+    await page.passes(pressed);
+    await page.press('Enter');
+    await page.passes(5000);
+
+    assert.deepEqual([told(page), terminal(page).says], [['npm test\rnpm start', '\r'], '']);
+  });
+}
+
+// The program that has the terminal by then may be another than they were pressed for: an agent ended, its shell is there
+test('The keys that waited for the clipboard longer than a second go nowhere, nor do any after them until their reader says that they have looked', async (t) => {
   const page = await openedAtTerminal(t, 'phone');
-  browserHas(comesLate('npm test\nnpm start'));
+  browserHas(comesAfter('npm test', 5000));
 
   await page.press('Paste');
   await page.press('Enter');
-  const meanwhile = told(page);
-  await page.passes(3000);
+  await page.passes(5000);
+  await page.press('Enter');
+  const late = [told(page), terminal(page).says];
+  await page.press('Type on');
+  await page.press('Down');
 
-  assert.deepEqual([meanwhile, told(page)], [[], ['npm test\rnpm start', '\r']]);
+  assert.deepEqual(late, [['npm test'], 'The clipboard was a while in coming, and the keys pressed after Paste did not go to the terminal. None go there now: look at it before you type on. Type on']);
+  assert.deepEqual([toldSince(page, 1), terminal(page).says], ['\u001b[B', '']);
 });
 
 test('What is pasted goes to its own terminal, after the keys pressed before it, though that is left meanwhile', async (t) => {
   const page = await openPage(t, { herdr: { shop: { server, logs: {} } } }, { at: '#/pane/w1:p1', device: 'phone' });
-  browserHas(comesLate('npm test'));
+  browserHas(comesAfter('npm test', 800));
   page.viewer.hold('POST /api/pane/input');
 
   await page.press('Ctrl+C');
