@@ -9,6 +9,7 @@ import { changeLaterPrompts, parseLaterPrompts } from '../model/later.js';
 import { newId } from '../model/new-id.js';
 import { askViewer, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { createTerminalCommands } from './box-terminal.js';
+import { createLeaving } from './leaving.js';
 import { browserLocks, browserStorage, createOutbox, waitingSessions } from './outbox.js';
 import { pollWhileShown } from './polling.js';
 import { pictureSent, readPicture } from './read-picture.js';
@@ -91,10 +92,9 @@ function createPromptBox(session, page) {
   /** @param {Partial<Held>} change */
   const set = (change) => {
     held = { ...held, ...change };
-    const words = [...held.leaving.map(({ text }) => text), held.text].reduce(oneAfterAnother);
-    if (words !== draft) {
-      draft = words;
-      isDraftKept = remember(draftKey, words);
+    if (held.text !== draft) {
+      draft = held.text;
+      isDraftKept = remember(draftKey, draft);
     }
     try {
       draw?.({ ...held, can: whatCan(held) });
@@ -103,8 +103,6 @@ function createPromptBox(session, page) {
       console.error(`The prompt box of session ${session} could not be drawn`, error);
     }
   };
-  /** The viewer has what left the box under this id, or it is in the box again. @param {string} id */
-  const letGoOf = (id) => set({ leaving: held.leaving.filter((one) => one.id !== id) });
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let saidTimer;
   /** @param {string} text @param {import('../model/box-state.js').Notice['tone']} tone */
@@ -163,9 +161,12 @@ function createPromptBox(session, page) {
 
   // ---------- The prompt that goes to the terminal
 
+  const locks = browserLocks();
+  /** What left the box and is not known to be at the viewer yet, but for what the outbox sends by itself. */
+  const leaving = createLeaving(session, locks);
   const outbox = createOutbox(session, {
     storage: browserStorage,
-    locks: browserLocks(),
+    locks,
     send: async ({ id, text, at }) => {
       const sent = await sendWords(session, { id, text });
       if (sent.kind === 'taken') {
@@ -189,27 +190,30 @@ function createPromptBox(session, page) {
   /** The upload of the pictures of the prompt on its way: the reader may give it up. @type {AbortController | undefined} */
   let upload;
   /** @param {Prompt} prompt */
-  const deliverPictured = async (prompt) => {
-    // the browser cannot keep pictures: until the viewer has them it keeps the words, with those of the box
-    set({ leaving: [...held.leaving, prompt] });
+  const sendPictured = (prompt) => {
     upload = new AbortController();
-    const delivered = await sendWithPictures(session, prompt, {
+    return sendWithPictures(session, prompt, {
       signal: upload.signal,
       onUpload: (images, progress) => {
         const isUp = progress.done === progress.total;
         set({ sending: { text: prompt.text, images, upload: isUp ? undefined : progress }, sign: isUp ? 'sending' : 'arrow' });
       },
     });
-    letGoOf(prompt.id);
-    return delivered;
   };
-  /** @param {Prompt} prompt @returns {Promise<{ sent: Sent, images: readonly AttachedImage[] }>} */
-  const deliver = async (prompt) => {
+  /** @typedef {{ sent: Sent, images: readonly AttachedImage[] }} Outcome — images: the prompt's, with what the viewer has of each */
+  /**
+   * A prompt goes, whatever the page shows meanwhile. Until what came of it is settled the browser keeps it for a page opened
+   * after this one: to be sent again by the outbox, or, with pictures, which the browser cannot keep, as words in the box.
+   * @param {Prompt} prompt
+   * @param {(outcome: Outcome) => void} settle
+   */
+  const deliver = async (prompt, settle) => {
     const { images, ...words } = prompt;
-    if (images.length > 0) return deliverPictured(prompt);
     const send = () => sendWords(session, words);
+    if (images.length > 0) await leaving.during(prompt, sendPictured(prompt).then(settle));
     // with no words it is the agent's queue that is sent: nothing to keep
-    return { sent: words.text === '' ? await send() : await outbox.carry(words.id, words.text, send), images };
+    else if (words.text === '') settle({ sent: await send(), images });
+    else await outbox.carry(words.id, words.text, send, (sent) => settle({ sent, images }));
   };
   /**
    * The prompt that came back unanswered, with its pictures. It may have been typed: sent again as it is, it goes under the
@@ -218,18 +222,15 @@ function createPromptBox(session, page) {
    */
   let unanswered;
   /**
-   * A prompt goes, whatever the page shows meanwhile. Until it is known how it went, the browser keeps it for a page opened
-   * after this one: to be sent again by the outbox, or, with pictures, as words in the box.
+   * What came of a prompt: taken, it goes on into the feed; not answered, one of words alone waits in the line; else it is in
+   * the box again, before what was typed since.
    * @param {Prompt} prompt
-   * @param {Partial<Held>} left — what is left in the box
+   * @param {number} sentAt — ms
+   * @param {Outcome} outcome
    */
-  const go = async (prompt, left) => {
-    const { text, images } = prompt;
+  const settle = (prompt, sentAt, { sent, images }) => {
+    const { text } = prompt;
     const hasPictures = images.length > 0;
-    const sentAt = Date.now();
-    signal('sending');
-    set({ ...left, sending: { text, images, upload: undefined }, notice: undefined });
-    const { sent, images: imagesNow } = await deliver(prompt);
     unanswered = sent.kind === 'unanswered' && hasPictures ? prompt : undefined;
     signal(sent.kind === 'taken' ? 'sent' : 'arrow');
     if (sent.kind === 'taken') {
@@ -239,9 +240,17 @@ function createPromptBox(session, page) {
       set({ sending: undefined });
       say('The viewer did not answer: the prompt waits here and goes once it answers again.', 'busy');
     } else {
-      set({ sending: undefined, text: oneAfterAnother(text, held.text), images: [...imagesNow, ...held.images] });
+      set({ sending: undefined, text: oneAfterAnother(text, held.text), images: [...images, ...held.images] });
       say(notSentMessage(prompt, sent.kind === 'refused' ? sent.why : noAnswer), 'error');
     }
+  };
+  /** @param {Prompt} prompt @param {Partial<Held>} left — what is left in the box */
+  const go = async (prompt, left) => {
+    const { text, images } = prompt;
+    const sentAt = Date.now();
+    signal('sending');
+    set({ ...left, sending: { text, images, upload: undefined }, notice: undefined });
+    await deliver(prompt, (outcome) => settle(prompt, sentAt, outcome));
     void look();
   };
   /**
@@ -289,21 +298,21 @@ function createPromptBox(session, page) {
     store.onChange((later) => set({ later }));
     return store;
   };
-  const setAside = async () => {
+  const setAside = () => {
     if (laterStore === undefined || !whatCan(held).setAside) return;
     const prompt = { id: newId(), text: held.text.trim(), at: new Date().toISOString() };
-    set({ text: '', leaving: [...held.leaving, prompt] });
-    const outcome = await laterStore.change({ action: 'add', prompt });
-    // the reader has taken it out of the list again
-    if (!held.leaving.some(({ id }) => id === prompt.id)) return;
-    letGoOf(prompt.id);
-    if (outcome.ok) return;
-    putBefore(prompt.text);
-    say(`Not set aside: ${outcome.error}. The text is back in the box.`, 'error');
+    const isOver = laterStore.change({ action: 'add', prompt }).then((outcome) => {
+      // the reader may have taken it out of the list again
+      if (outcome.ok || !leaving.has(prompt.id)) return;
+      putBefore(prompt.text);
+      say(`Not set aside: ${outcome.error}. The text is back in the box.`, 'error');
+    });
+    void leaving.during(prompt, isOver);
+    set({ text: '' });
   };
   /** @param {LaterPrompt} prompt */
   const takeOut = ({ id }) => {
-    letGoOf(id);
+    leaving.letGo(id);
     void laterStore?.change({ action: 'remove', id });
   };
 
@@ -399,6 +408,7 @@ function createPromptBox(session, page) {
         sideQuestion: side.now(),
         answered: side.answered(),
       });
+      void leaving.takeLeft(putBefore);
       // asked by a page before this one, reloaded since: its request went with it
       const left = side.leftAsking();
       if (left !== undefined) void side.askForAnswer(left).then((reply) => takeReply(`/btw ${left}`, reply));
@@ -438,7 +448,7 @@ function createPromptBox(session, page) {
       if (whatCan(held).sendQueue) void go({ id: newId(), text: '', images: [], now: true }, {});
     },
 
-    setAside: () => void setAside(),
+    setAside,
     /** A prompt set aside taken into the box, after what it holds. @param {LaterPrompt} prompt */
     takeLater(prompt) {
       takeOut(prompt);

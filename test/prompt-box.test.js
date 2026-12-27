@@ -613,7 +613,7 @@ test('A prompt set aside is in the list of the box shown by then, and out of the
   const meanwhile = seen();
   await change.answer([{ id: 'p1', text: 'Then commit', at: '2026-11-10T12:00:00.000Z' }]);
 
-  assert.deepEqual([meanwhile, seen()], [[['Then commit'], 'Then commit'], [['Then commit'], '']]);
+  assert.deepEqual([meanwhile, seen()], [[['Then commit'], ''], [['Then commit'], '']]);
 });
 
 test('A prompt set aside and taken into the box again, or dropped, before the viewer had it does not come back a second time as the viewer refuses it', async (t) => {
@@ -788,7 +788,7 @@ test('What is done with the words goes on though the box cannot be drawn', async
 
 // ---------- What the browser keeps, for other tabs and for a page opened after this one
 
-test('What left the box for the viewer is the browser\'s until the viewer has it: a page opened after this one finds it in the box', async (t) => {
+test('What left the box for the viewer is the page\'s until the viewer has it: another tab does not show it, and once the page is gone the next one has it in the box', async (t) => {
   const page = openPage(t);
   await page.open();
   await page.box.attach([picture('shot.png')]);
@@ -801,23 +801,59 @@ test('What left the box for the viewer is the browser\'s until the viewer has it
   await page.write('Look at this');
   setAside('Then commit');
   page.box.type('And push');
+  const beside = openPage(t, { after: page });
+  await beside.open();
+  await settled();
+  // the session looked at again in the page that is at it, and the first of them at the viewer
+  page.leave();
+  await page.open();
+  await page.viewer.next('POST /api/later').answer([]);
+  const inEach = [beside.shown().text, page.shown().text];
+  page.isGone();
   const after = openPage(t, { after: page });
   await after.open();
-  const drafts = [after.shown().text];
-  // told one after another
-  for (let times = 0; times < 2; times += 1) {
-    await page.viewer.next('POST /api/later').answer([]);
-    drafts.push(page.draft());
-  }
-  await (await uploaded(page)).answer(taken);
-  drafts.push(page.draft());
+  await settled();
+  const back = after.shown().text;
+  after.leave();
+  await after.open();
+  await settled();
 
-  assert.deepEqual(drafts.map((draft) => draft.split('\n\n')), [
-    ['First this', 'Look at this', 'Then commit', 'And push'],
-    ['Look at this', 'Then commit', 'And push'],
-    ['Look at this', 'And push'],
-    ['And push'],
-  ]);
+  assert.deepEqual(inEach, ['And push', 'And push']);
+  assert.deepEqual([back, after.shown().text, after.draft()], Array(3).fill('Look at this\n\nThen commit\n\nAnd push'));
+});
+
+test('Of two tabs that show the session after a page was gone, one has its words in the box', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  page.box.type('Then commit');
+  page.box.setAside();
+  page.isGone();
+
+  const tabs = [openPage(t, { after: page }), openPage(t, { after: page })];
+  for (const tab of tabs) tab.show();
+  await settled();
+
+  assert.deepEqual(tabs.map((tab) => tab.shown().text).toSorted(), ['', 'Then commit']);
+});
+
+test('Nothing of a prompt with pictures or of one set aside is left in the browser once it is known what became of it', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  /** @type {number[]} */
+  const kept = [];
+  for (const answers of [{ later: [], sent: taken }, { later: { ok: false, error: 'Too long' }, sent: refused }]) {
+    page.box.type('Then commit');
+    page.box.setAside();
+    await page.box.attach([picture('shot.png')]);
+    await page.write('Look at this');
+    kept.push(window.localStorage.length);
+    await page.viewer.next('POST /api/later').answer(answers.later);
+    await (await uploaded(page)).answer(answers.sent);
+    kept.push(window.localStorage.length);
+  }
+
+  assert.deepEqual(page.shown().text.split('\n\n'), ['Look at this', 'Then commit']);
+  assert.deepEqual([kept, page.draft()], [[1, 0, 1, 1], page.shown().text]);
 });
 
 test('Words are kept with the page where the browser keeps none, and go from there', async (t) => {

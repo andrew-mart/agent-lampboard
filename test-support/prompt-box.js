@@ -29,10 +29,13 @@ export function eachInItsOwnBrowser() {
     const createImageBitmap = async () => ({ width: 8, height: 8, close: nothing });
     const { document, CustomEvent, localStorage, sessionStorage } = window;
     Object.assign(globalThis, { window, document, CustomEvent, localStorage, sessionStorage, createImageBitmap });
-    Object.defineProperty(navigator, 'locks', { configurable: true, value: createBrowserLocks() });
+    letGoOfLocks();
   });
   afterEach(() => mock.timers.reset());
 }
+
+/** None is held in the browser from now on. */
+const letGoOfLocks = () => Object.defineProperty(navigator, 'locks', { configurable: true, value: createBrowserLocks() });
 
 let sessions = 0;
 
@@ -85,6 +88,11 @@ export function openPage(t, { after, agent = 'claude' } = {}) {
       putAway();
       putAway = nothing;
       drawn = undefined;
+    },
+    /** The page is closed, or loaded anew: what it held it has let go of. */
+    isGone() {
+      this.leave();
+      letGoOfLocks();
     },
     /** The terminal is looked at again. @param {unknown} live */
     async isLookedAt(live) {

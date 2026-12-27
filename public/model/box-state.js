@@ -48,8 +48,6 @@ import { messagePlaceholder } from './composer.js';
  * @property {readonly AttachedImage[]} images
  * @property {{ done: number, total: number } | undefined} reading — the pictures picked and not read yet
  * @property {Sending | undefined} sending
- * @property {readonly { id: string, text: string }[]} leaving — what left the box for the viewer and is not known to be there
- *   yet, a prompt with pictures or one set aside: the browser keeps the words with those in the box
  * @property {'arrow' | 'sending' | 'sent'} sign — on the send button; sent: for a moment, once the terminal took a prompt
  * @property {boolean} isDriving — something else is being done in the terminal: one thing at a time
  * @property {boolean} isStopping
@@ -88,7 +86,6 @@ export function boxWith(text) {
     images: [],
     reading: undefined,
     sending: undefined,
-    leaving: [],
     sign: 'arrow',
     isDriving: false,
     isStopping: false,

@@ -277,7 +277,7 @@ test('A prompt sent from one tab is left to it until it is known how it went, an
   const send = () => new Promise((/** @type {(sent: Sent) => void} */ resolve) => void (answer = resolve));
   const seen = [];
 
-  const refused = elsewhere.outbox.carry('p1', 'Run the tests', send);
+  const refused = elsewhere.outbox.carry('p1', 'Run the tests', send, () => undefined);
   void here.outbox.flush();
   await settled();
   seen.push(here.onTheirWay());
@@ -285,7 +285,7 @@ test('A prompt sent from one tab is left to it until it is known how it went, an
   await refused;
   await here.going().answer(taken);
   seen.push(here.onTheirWay());
-  const lost = elsewhere.outbox.carry('p2', 'Then commit', send);
+  const lost = elsewhere.outbox.carry('p2', 'Then commit', send, () => undefined);
   await settled();
   answer(unanswered);
   await lost;
@@ -325,7 +325,7 @@ test('A prompt given back is in the box before the browser lets go of it: the pa
   assert.deepEqual([keptAsGiven, kept()], [[['p1']], []]);
 });
 
-test('A prompt sent past those that wait is kept for a page opened anew until it is answered, and is not of the line meanwhile; not answered, it goes first', async () => {
+test('A prompt sent past those that wait is kept for a page opened anew until what came of it is settled, and is not of the line meanwhile; not answered, it goes first', async () => {
   const { outbox, kept, going, onTheirWay } = outboxByHand();
   outbox.add('p1', 'Run the tests');
   const first = outbox.flush();
@@ -335,17 +335,22 @@ test('A prompt sent past those that wait is kept for a page opened anew until it
   let answer = () => undefined;
   const send = () => new Promise((/** @type {(sent: Sent) => void} */ resolve) => void (answer = resolve));
 
-  const refused = outbox.carry('p2', 'Then commit', send);
+  /** What came of each, and what a page opened anew finds as that is settled. @type {[string, string[]][]} */
+  const outcomes = [];
+  const settle = (/** @type {Sent} */ { kind }) => void outcomes.push([kind, kept()]);
+
+  const refused = outbox.carry('p2', 'Then commit', send, settle);
   const meanwhile = [kept(), outbox.waiting().map(({ id }) => id)];
   answer(ended);
   await refused;
   const afterRefusal = kept();
-  const lost = outbox.carry('p3', 'Then push', send);
+  const lost = outbox.carry('p3', 'Then push', send, settle);
   answer(unanswered);
   await lost;
   void outbox.flush();
 
   assert.deepEqual(meanwhile, [['p2', 'p1'], ['p1']]);
+  assert.deepEqual(outcomes, [['refused', ['p2', 'p1']], ['unanswered', ['p3', 'p1']]]);
   assert.deepEqual([afterRefusal, outbox.waiting().map(({ id }) => id)], [['p1'], ['p3', 'p1']]);
   // it may be in the terminal by now: the one refused before it does not keep it from being asked about
   assert.deepEqual(onTheirWay(), ['p3']);

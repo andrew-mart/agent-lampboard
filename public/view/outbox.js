@@ -32,9 +32,9 @@ import { isRecord, text } from '../model/narrow.js';
  * @property {(id: string) => Promise<void>} sendAgain — a refused one sent again, those behind it after it
  * @property {(id: string, into: (words: string) => void) => Promise<boolean>} takeBack — one given back to the box, and
  *   whether it was: not one on its way, from another tab too, or gone meanwhile
- * @property {(id: string, words: string, send: () => Promise<Sent>) => Promise<Sent>} carry — a prompt sent on its
- *   own, past those in the line, kept meanwhile: a page opened after this one was gone sends it again under its id. Not
- *   answered, it is the first in the line
+ * @property {(id: string, words: string, send: () => Promise<Sent>, settle: (sent: Sent) => void) => Promise<void>} carry — a
+ *   prompt sent on its own, past those in the line, kept until what came of it is settled: a page opened after this one was
+ *   gone sends it again under its id. Not answered, it is the first in the line
  */
 
 /**
@@ -158,15 +158,19 @@ export function createOutbox(sessionId, { storage, locks, send, onChange }) {
       });
       return isBack === true;
     },
-    carry(id, words, sendIt) {
+    carry(id, words, sendIt, settle) {
       carried.add(id);
       // its lock is asked for before another tab can see the prompt: none has it first
       const carrying = locks.inTurn(lockOf(id), async () => {
         const sent = await sendIt();
-        carried.delete(id);
-        if (sent.kind === 'unanswered') onChange(waiting());
-        else remove(id);
-        return sent;
+        try {
+          // refused, it is in the box again before it is kept no more: the page may be closed in between
+          settle(sent);
+        } finally {
+          carried.delete(id);
+          if (sent.kind === 'unanswered') onChange(waiting());
+          else remove(id);
+        }
       });
       // it goes past those that wait: first to be asked about again, should it not be answered
       write([{ id, text: words, at: new Date().toISOString() }, ...read()]);
