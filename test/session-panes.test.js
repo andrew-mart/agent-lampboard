@@ -393,15 +393,15 @@ test('find_Should_TellWhySessionIsInNoPane', async () => {
 /** A thread of the first one's name, as a fork has it. @param {Session} thread @returns {Session} */
 const forkOf = (thread) => ({ ...thread, id: applesId });
 
-// Codex gives a fork the name of the thread it goes on from, in the title too: each of the two is told by the terminal it was
-// seen in, whatever the order herdr lists the tabs in — it lists one moved to another workspace after the others
+// Codex gives a fork the name of the thread it goes on from, in the title too: a copy of a tab, made by codex fork <id>, is told by
+// that, whatever the order herdr lists the tabs in — it lists one moved to another workspace after the others
 test('Codex threads of one name keep to their own tabs when one is moved to another workspace', async () => {
-  const { beans } = agents[1];
+  const beans = { ...agents[1].beans, said: ['› Water the beans', '', '• Done.', ''] };
   const herdr = simulatedHerdr();
   const tab = herdr.open('w1', beans);
   const { composer, shown } = viewerOver(herdr, { refreshMs: 0 });
   await shown();
-  const copy = herdr.open('w1', forkOf(beans));
+  const copy = herdr.open('w1', { ...forkOf(beans), argv: ['codex', 'fork', beansId] });
   await shown();
 
   herdr.move(tab, 'w2');
@@ -426,6 +426,27 @@ test('Codex threads of one name are told by what they were resumed as once herdr
   herdr.start(first, { ...forkOf(beans), argv: ['codex', 'resume', applesId] });
 
   assert.deepEqual(await shown(), { 'w1:p1': applesId, 'w1:p2': beansId });
+});
+
+// Both quit, and each opened again in the other's tab, picked from Codex's list: where they ran before tells nothing now
+test('Codex threads of one name are told by what their terminals show, though they ran in each other\'s tabs before', async () => {
+  const beans = { ...agents[1].beans, said: ['› Water the beans', '', '• Done.', ''] };
+  const fork = { ...forkOf(beans), said: [...beans.said, '› Prune the roses', '', '• Done.', ''] };
+  const herdr = simulatedHerdr();
+  const [first, second] = [herdr.open('w1', beans), herdr.open('w1', fork)];
+  const { composer, shown } = viewerOver(herdr, { refreshMs: 0 });
+  const before = await shown();
+
+  for (const tab of [first, second]) herdr.quit(tab);
+  await shown();
+  herdr.start(first, fork);
+  herdr.start(second, beans);
+  const sent = await composer.send(beansId, 'And the peas');
+
+  assert.deepEqual(
+    { before, shown: await shown(), sent, typed: [sentTo(first), sentTo(second)] },
+    { before: { 'w1:p1': beansId, 'w1:p2': applesId }, shown: { 'w1:p1': applesId, 'w1:p2': beansId }, sent: { ok: true, pane: 'w1:p2' }, typed: [[], ['And the peas', 'enter']] },
+  );
 });
 
 // /fork, typed in Codex or sent from the page, opens a thread in the first one's place, with its name; /resume may lead back to the

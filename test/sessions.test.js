@@ -806,6 +806,28 @@ test('codexPrompts_Should_TellWhatWasSaidInAThread_WhatAForkWasMadeWithIncluded'
   );
 });
 
+// Rewound, a thread goes on in a file of its own: its last prompt is the one there, whether or not the list was read since
+test('codexPrompts_Should_TellTheLastPrompt_When_ItIsInAFileThatCameSinceTheSessionsWereListed', async () => {
+  const codexRoot = tempDir('csv-codex-');
+  const id = '01a2b4b1-1f27-71d2-9b76-82d0833b7fb1';
+  const day = join(codexRoot, '2026', '12', '27');
+  await mkdir(day, { recursive: true });
+  const text = (/** @type {readonly unknown[]} */ records) => records.map((record) => `${line(record)}\n`).join('');
+  const meta = (/** @type {object} */ more = {}) => ({ timestamp: at, type: 'session_meta', payload: { id, cwd: '/home/ann/garden', source: 'cli', ...more } });
+  const prompt = (/** @type {string} */ said) => ({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: said }] } });
+  const kept = text([meta(), prompt('Water the beans')]);
+  await writeFile(join(day, `rollout-2026-12-27T04-30-36-${id}.jsonl`), kept + text([prompt('Prune the roses')]));
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
+  await index.list();
+
+  const { last } = index.codexPrompts;
+  const before = await last(id);
+  const next = meta({ history_base: { thread_id: id, end_byte_offset: Buffer.byteLength(kept) } });
+  await writeFile(join(day, `rollout-2026-12-27T04-40-00-${id}_01a2b4b9-6035-7851-ac0d-fba569172c88.jsonl`), text([next, prompt('Dig the bed')]));
+
+  assert.deepEqual([before, await last(id)], ['Prune the roses', 'Dig the bed']);
+});
+
 // The model of a session's last answer is found however much follows the answer: service records, a screenshot of more than a
 // megabyte. It is read anew once the transcript grows. Another agent's session tells no model of Claude Code's
 test('claudeModelOf_Should_KeepLatestRealModel_WhenServiceRecordsFollow_AndRefreshWhenItChanges', async () => {
