@@ -2,10 +2,10 @@
 // herdr as the page shows it: its workspaces and tabs with the agents in them, how those stand, where sessions ran; the
 // commands of the page's to herdr; and a pane's terminal, its screen and its keys.
 import { commandsAddress, readCommand } from '../../public/model/herdr-commands.js';
+import { isPaneId } from '../../public/model/ids.js';
 import { endingOf } from '../../public/model/open-tabs.js';
 import { createAttempts } from '../attempts.js';
 import { eventStream, fieldsOf, refuse, sendJson, sendRevalidated } from '../http.js';
-import { isPaneId } from '../ids.js';
 import { subagentsWorkOn, withSubagentsAtWork } from '../subagent-turns.js';
 
 /**

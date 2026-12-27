@@ -3917,11 +3917,11 @@ test('kept_Should_KeepAgentLitFromViewerPage_ForEveryDevice_UntilTakenOff', asyn
   const marked = await kept();
   await post(port, '/api/kept', pageHeaders(port), JSON.stringify({ pane: 'w1:p1', count: null }));
   const takenOff = await kept();
-  const odd = await post(port, '/api/kept', pageHeaders(port), JSON.stringify({ pane: 'w1:p1', count: 'five' }));
+  const odd = [{ pane: 'w1:p1', count: 'five' }, { pane: '../w1 p1', count: 5 }].map((mark) => post(port, '/api/kept', pageHeaders(port), JSON.stringify(mark)));
 
   assert.deepEqual(
-    { elsewhere: elsewhere.status, marked, takenOff, odd: odd.status },
-    { elsewhere: 403, marked: { 'w1:p1': 5, 'w1:p2': 3 }, takenOff: { 'w1:p2': 3 }, odd: 400 },
+    { elsewhere: elsewhere.status, marked, takenOff, odd: (await Promise.all(odd)).map(({ status }) => status) },
+    { elsewhere: 403, marked: { 'w1:p1': 5, 'w1:p2': 3 }, takenOff: { 'w1:p2': 3 }, odd: [400, 400] },
   );
 });
 

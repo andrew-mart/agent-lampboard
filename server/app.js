@@ -4,6 +4,7 @@
 // Transcripts contain everything the agent saw, secrets included, so the server listens only on a local address
 // and answers only requests whose Host is that address: a page from another site cannot read it via DNS rebinding.
 import http from 'node:http';
+import { isSessionId } from '../public/model/ids.js';
 import { computerAddresses } from './api/computer.js';
 import { feedAddresses } from './api/feeds.js';
 import { fileAddresses } from './api/files.js';
@@ -15,7 +16,6 @@ import { sessionAddresses } from './api/sessions.js';
 import { vscodeAddresses } from './api/vscode.js';
 import { computersByRequest } from './computers.js';
 import { fieldsOf, parseJson, readBody, refuse, refuseSocket, refuseStranger } from './http.js';
-import { isSessionId } from './ids.js';
 import { createPageFiles } from './page-files.js';
 import { isTrouble } from './state-file.js';
 

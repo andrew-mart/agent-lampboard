@@ -4,12 +4,12 @@
 // page shows. And what a page asks about a feed besides: a picture in it, an entry whole, the prompts before those shown, the
 // subagents and the commands that its session has at work in the background.
 import { fileURLToPath } from 'node:url';
+import { isSessionId, isSubagentId } from '../../public/model/ids.js';
 import { holderOf } from '../agents.js';
 import { createChanges } from '../changes.js';
 import { feedVersion } from '../feed-version.js';
 import { createFeedPages } from '../feeds.js';
 import { eventStream, fieldsOf, refuse, sendJson, sendPicture, sendRevalidated } from '../http.js';
-import { isSessionId, isSubagentId } from '../ids.js';
 import { imageLinks, withImageLinks } from '../images.js';
 import { earlierPrompts, openingPart, streamTranscript } from '../stream.js';
 import { readTaskOutput, seenTasks } from '../tasks.js';
