@@ -7,7 +7,7 @@ import { currentIndex, stepTarget } from './model/outline.js';
 import { leftOut } from './model/folder-filter.js';
 import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
 import { parseWorkspaces } from './model/session-list.js';
-import { actionLabel, choices, nextChoice } from './model/view-settings.js';
+import { actionLabel, nextChoice } from './model/view-settings.js';
 import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
 import { createVoiceDock } from './view/voice.js';
@@ -52,7 +52,7 @@ import { mountTerminal } from './view/terminal-view.js';
 import { openOfflineStore } from './view/offline-store.js';
 import { createRewindDialog } from './view/rewind-dialog.js';
 import { createPaneHeader, createSessionHeader, powerButtons } from './view/session-header.js';
-import { createTextSizeControl } from './view/text-size.js';
+import { createSettings } from './view/settings.js';
 import { createDocDock } from './view/doc-dock.js';
 import { rewindMessage } from './model/rewind.js';
 import { createOutline } from './view/outline-view.js';
@@ -93,7 +93,7 @@ import { onComputer } from './view/on-computer.js';
 import { relabelTables } from './view/markdown.js';
 import { createResizer, restoreWidth } from './view/resizer.js';
 import { icon } from './view/icons.js';
-import { activityModeEvent, jumpMarginPx, mountSession, openSubagentTranscript } from './view/session-view.js';
+import { jumpMarginPx, mountSession, openSubagentTranscript } from './view/session-view.js';
 import { createFeedHub } from './view/feed-hub.js';
 import { createFeedKeeper } from './view/feed-keeper.js';
 import { createSessionRelay } from './view/session-relay.js';
@@ -115,7 +115,6 @@ import { lockPageZoom } from './view/zoom-lock.js';
  * @typedef {import('./model/session-list.js').SessionInfo} SessionInfo
  * @typedef {import('./view/page-state.js').PageNow} PageNow
  * @typedef {import('./view/ask-viewer.js').Patience} Patience
- * @typedef {import('./model/view-settings.js').SettingKey} SettingKey
  */
 
 /**
@@ -224,14 +223,8 @@ watchCloseSwipe(window, {
   },
   close: () => drawers.close(),
 });
-/** The editor of the notes chosen anew in the view settings: the notes open are made anew with it. */
-const notesEditorEvent = 'viewer:notes-editor';
 /** Where this browser keeps the documents put away under the feed, over a reload (file-panel.js). */
 const keptDocsKey = 'viewer.docs';
-/** The diagnostics turned on or off behind ⋯. */
-const diagnosticsEvent = 'viewer:diagnostics';
-/** The phrases' row over the box turned on or off behind ⋯. */
-const phrasesEvent = 'viewer:phrases';
 // A view setting that resizes the feed keeps the reader at the message they were at.
 const settings = createSettings((change) => page.keepPlace(change));
 // a chime when an agent finishes a turn, while the page is open — muted behind ⋯, on this device (view/chime.js)
@@ -250,7 +243,7 @@ const diagnostics = createDiagnostics({
   send: (report) => void tellViewer('/api/diagnostics', report, { keepalive: true }),
 });
 diagnostics.turn(settings.get('diagnostics') === 'on');
-document.addEventListener(diagnosticsEvent, () => diagnostics.turn(settings.get('diagnostics') === 'on'));
+settings.onChange('diagnostics', () => diagnostics.turn(settings.get('diagnostics') === 'on'));
 /** The notes' editor — a live preview or blocks — switched, for the notes and the markdown files alike. */
 /** @type {import('./view/file-editor.js').NotesEngine} */
 const notesEngine = { title: () => actionLabel('notes', settings.get('notes')), switch: () => settings.set('notes', nextChoice('notes', settings.get('notes'))) };
@@ -353,7 +346,7 @@ const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor:
 docsChanged();
 // the notes' editor switched — behind ⋯, over a note, over a markdown file: what the side panel has goes over to it, the
 // file being edited and its notes
-document.addEventListener(notesEditorEvent, () => {
+settings.onChange('notes', () => {
   filePanel.notesEditorChanged();
   for (const note of filePanel.notes()) note.remakeEditor();
 });
@@ -763,14 +756,6 @@ function createPage() {
       size: pane?.size,
     };
   };
-  /** The settings controls shown behind ⋯ in both session and terminal headers. */
-  const rareTools = () => [
-    createTextSizeControl({ label: 'Text size', size: () => settings.get('size'), choose: (size) => settings.set('size', size) }),
-    createTextSizeControl({ label: 'Note text size', size: () => settings.get('noteSize'), choose: (size) => settings.set('noteSize', size) }),
-    ...settings.rareButtons(),
-    powerButtons(machine),
-  ];
-
   const sessionList = createSessionList(list, {
     more() {
       const { rowsAtMost, rowsAtOnce } = state.now();
@@ -809,8 +794,8 @@ function createPage() {
       leading: drawerButton('sessions', 'menu', 'Sessions'),
       navigation,
       folds,
-      tools: settings.buttons(),
-      rare: rareTools(),
+      tools: settings.controls(),
+      rare: [...settings.rareControls(), powerButtons(machine)],
       rareOpeners: [labelled(vscode)],
       details: [system.row],
       going: going.element,
@@ -1188,7 +1173,7 @@ function createPage() {
     /** @type {Set<import('./view/note-editor.js').NoteEditor>} */
     const noteEditors = new Set();
     const remakeNoteEditors = () => noteEditors.forEach((editor) => editor.remake());
-    document.addEventListener(notesEditorEvent, remakeNoteEditors);
+    const stopRemaking = settings.onChange('notes', remakeNoteEditors);
     /**
      * A note's editor, as it reads — the one chosen in the settings: CodeMirror's live preview, its marks giving way
      * where the cursor is, or Milkdown's blocks; its source CodeMirror's always.
@@ -1353,10 +1338,7 @@ function createPage() {
       phrases: {
         count: phraseCount,
         shown: () => settings.get('phrases') === 'on',
-        watch: (listener) => {
-          document.addEventListener(phrasesEvent, listener);
-          return () => document.removeEventListener(phrasesEvent, listener);
-        },
+        watch: (listener) => settings.onChange('phrases', listener),
       },
       // a dialog in the terminal — /mcp sent opened it: the slash commands sent may never be written down
       onDialog: () => view?.forgetSentCommands(),
@@ -1387,8 +1369,8 @@ function createPage() {
       leading: drawerButton('sessions', 'menu', 'Sessions'),
       navigation,
       folds,
-      tools: settings.buttons(),
-      rare: rareTools(),
+      tools: settings.controls(),
+      rare: [...settings.rareControls(), powerButtons(machine)],
       rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])],
       chips: sides.chips,
       details: [restart.row, system.row],
@@ -1484,7 +1466,7 @@ function createPage() {
       unsubscribe();
       notes.dispose();
       desk.dispose();
-      document.removeEventListener(notesEditorEvent, remakeNoteEditors);
+      stopRemaking();
       pins.dispose();
       spy.dispose();
     };
@@ -1696,153 +1678,6 @@ function createScrollSpy(scroller, prompts, onCurrent) {
       cancelAnimationFrame(frame);
     },
   };
-}
-
-/**
- * The view buttons in the header and their icons, in groups: what the feed shows, how it is laid out, what copying
- * takes, how the page looks.
- * @type {readonly (readonly (readonly [SettingKey, string])[])[]}
- */
-const headerSettingGroups = [
-  [
-    ['activity', 'unfold'],
-    ['edits', 'edit'],
-    ['service', 'eye'],
-    ['outline', 'list'],
-    ['copy', 'copy'],
-  ],
-];
-/** The view settings used rarely: behind ⋯, even on a wide screen. */
-/** @type {readonly (readonly [SettingKey, string])[]} */
-const rareSettings = [
-  ['width', 'widen'],
-  ['tables', 'table'],
-  ['lamps', 'agent'],
-  ['notes', 'type'],
-  ['theme', 'moon'],
-  ['sound', 'bell'],
-  ['phrases', 'type'],
-  ['meters', 'gauge'],
-  ['diagnostics', 'sliders'],
-];
-const headerSettings = [...headerSettingGroups.flat(), ...rareSettings];
-
-/**
- * View settings remembered by the browser: agent actions brief or detailed, theme, service messages, following, SDK
- * sessions in the list.
- */
-/** @param {(change: () => void) => void} keepPlace — runs a change keeping the reader's place in the feed */
-function createSettings(keepPlace) {
-  /** @param {SettingKey} key */
-  const get = (key) => {
-    const stored = readStorage(`viewer.${key}`);
-    /** @type {readonly string[]} */
-    const options = choices[key];
-    return stored !== undefined && options.includes(stored) ? stored : (options[0] ?? '');
-  };
-  /** @param {SettingKey} key @param {string} value */
-  const set = (key, value) => {
-    writeStorage(`viewer.${key}`, value);
-    keepPlace(applyAll);
-  };
-  const applyAll = () => {
-    const root = document.documentElement;
-    const theme = get('theme');
-    if (theme === 'auto') delete root.dataset.theme;
-    else root.dataset.theme = theme;
-    root.dataset.service = get('service');
-    root.dataset.outline = get('outline');
-    root.dataset.tables = get('tables');
-    root.dataset.width = get('width');
-    root.dataset.lamps = get('lamps');
-    // how busy the computer is, in full or a share alone each (style.css: .system-meters)
-    root.dataset.meters = get('meters');
-    // the conversation's text at the size chosen, in percent of the usual one (style.css: .session)
-    root.style.setProperty('--text-size', String(Number(get('size')) / 100));
-    root.style.setProperty('--note-text-size', String(Number(get('noteSize')) / 100));
-    // the notes open made anew with the editor chosen
-    if (root.dataset.notes !== get('notes')) {
-      root.dataset.notes = get('notes');
-      document.dispatchEvent(new Event(notesEditorEvent));
-    }
-    // the phrases' row over the box shown or hidden as set, in every box (phrase-bar.js)
-    if (root.dataset.phrases !== get('phrases')) {
-      root.dataset.phrases = get('phrases');
-      document.dispatchEvent(new Event(phrasesEvent));
-    }
-    // the diagnostics started or stopped as set
-    if (root.dataset.diagnostics !== get('diagnostics')) {
-      root.dataset.diagnostics = get('diagnostics');
-      document.dispatchEvent(new Event(diagnosticsEvent));
-    }
-    relabelTables(document);
-    const activity = get('activity');
-    const edits = get('edits');
-    if (root.dataset.activity !== activity || root.dataset.edits !== edits) {
-      root.dataset.activity = activity;
-      root.dataset.edits = edits;
-      document.dispatchEvent(new Event(activityModeEvent));
-    }
-    // A button's text and tooltip name what the click will do, so they change after each toggle.
-    for (const button of document.querySelectorAll('button[data-setting]')) if (button instanceof HTMLButtonElement) labelButton(button);
-  };
-  /** @param {HTMLButtonElement} button */
-  const labelButton = (button) => {
-    const key = settingKeyOf(button.dataset.setting);
-    if (key === undefined) return;
-    const label = actionLabel(key, get(key));
-    button.title = label;
-    button.setAttribute('aria-label', label);
-    // The actions and width buttons show what a click does: unfold the folded actions or fold them back, widen the
-    // conversation or narrow it back to a column.
-    const glyph = key === 'activity' ? (nextChoice(key, get(key)) === 'detailed' ? 'unfold' : 'fold') : key === 'width' ? (nextChoice(key, get(key)) === 'full' ? 'widen' : 'narrow') : headerSettings.find(([setting]) => setting === key)?.[1];
-    // the label is hidden beside the title and shown in the menu the buttons fold into on a narrow screen
-    if (glyph !== undefined) button.replaceChildren(icon(glyph), h('span', { className: 'head-tool-label', text: label }));
-  };
-  /** @param {SettingKey} key */
-  const cycle = (key) => set(key, nextChoice(key, get(key)));
-  /**
-   * @param {SettingKey} key
-   * @param {HTMLButtonElement} button
-   */
-  const settingButton = (key, button) => {
-    button.dataset.setting = key;
-    button.addEventListener('click', () => cycle(key));
-    labelButton(button);
-    return button;
-  };
-  const buttons = () => headerSettingGroups.map((group) => headGroup(group.map(([key, glyph]) => settingButton(key, iconButton(glyph)))));
-  /** The buttons of the settings used rarely, for behind ⋯. */
-  const rareButtons = () => rareSettings.map(([key, glyph]) => settingButton(key, iconButton(glyph)));
-  return { get, set, applyAll, buttons, rareButtons };
-}
-
-/**
- * @param {string | undefined} value — the button's data-setting
- * @returns {SettingKey | undefined}
- */
-function settingKeyOf(value) {
-  switch (value) {
-    case 'activity':
-    case 'edits':
-    case 'outline':
-    case 'theme':
-    case 'service':
-    case 'follow':
-    case 'sdk':
-    case 'tables':
-    case 'width':
-    case 'copy':
-    case 'lamps':
-    case 'notes':
-    case 'diagnostics':
-    case 'sound':
-    case 'phrases':
-    case 'meters':
-      return value;
-    default:
-      return undefined;
-  }
 }
 
 /**
