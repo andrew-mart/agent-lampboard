@@ -13,8 +13,7 @@ import { isRecord, text } from './narrow.js';
  *
  * @typedef {{ current: DeskRef | undefined, offered: readonly DeskRef[] }} DeskState — current: none before the first
  *   note or file pinned makes one
- * @typedef {'no-desk' | 'no-folder' | 'exists' | 'not-found' | 'not-a-folder' | 'not-absolute' | 'unsaved' | 'viewer-failed' | 'failed'} DeskRefusal
- *   — unsaved: what was changed at the desk the session is at waits to be saved there
+ * @typedef {'no-desk' | 'no-folder' | 'exists' | 'not-found' | 'not-a-folder' | 'not-absolute' | 'viewer-failed' | 'failed'} DeskRefusal
  * @typedef {{ action: 'choose', path: string } | { action: 'create', name: string } | { action: 'move', path: string | undefined, folder: string }} DeskChange
  *   — path: the file of the desk taken up, or of the one that is moved, as the page shows it
  */
@@ -28,7 +27,6 @@ export const deskRefusals = {
   'not-found': 'There is no such folder.',
   'not-a-folder': 'That is a file, not a folder.',
   'not-absolute': 'Give the whole path of the folder, from its drive or from ~.',
-  unsaved: 'What was changed at this desk is not saved yet. Try again once it is.',
   'viewer-failed': 'The viewer could not do it: its log says why.',
   failed: 'The viewer did not answer.',
 };

@@ -132,14 +132,13 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
 
     const deskView = createDeskView({
       async change(what) {
-        // what was changed at this desk goes first: once another one shows, nobody sees here that it waits, or is refused
+        // what was changed at this desk goes first. What the viewer does not take now waits for this one, wherever the session is
         notesView.save();
         for (const note of inPanel(sessionId)) note.save();
-        const [hasNotes, hasPins] = await Promise.all([notes.flush(), pins.flush()]);
-        if (!hasNotes || !hasPins) return 'unsaved';
+        await Promise.all([notes.flush(), pins.flush()]);
         const outcome = await desk.change(what);
-        // whatever came of it: one the viewer did not answer may have been made all the same. Put in another folder, it has its notes
-        notes.reload(what.action === 'move' ? undefined : desk.now().current?.path);
+        // whatever came of it: one the viewer did not answer may have been made all the same
+        notes.reload(desk.now().current?.path);
         pins.reload();
         return outcome.ok ? undefined : deskRefusalOf(outcome.error);
       },
