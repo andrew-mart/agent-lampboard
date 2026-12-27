@@ -6,7 +6,7 @@
 import { folderAddress } from '../model/folder-address.js';
 import { createCodeNames } from './code-names.js';
 import { copyTicked } from './copy-ticked.js';
-import { h, isDark } from './dom.js';
+import { h, isByTouch, isDark } from './dom.js';
 import { createFileBlame } from './file-blame.js';
 import { createFileEditor } from './file-editor.js';
 import { linkFileRefs, linkRelativeRefs, markFileLink } from './file-links.js';
@@ -315,7 +315,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
         dress(kind, hasSource(kind));
         // on a touch screen a page's frame grows as tall as the page and the panel scrolls it: an iPhone scrolls no
         // frame in the sheet, the swipe going to the session behind it
-        const frames = window.matchMedia('(pointer: coarse)').matches ? 'grow' : 'scroll';
+        const frames = isByTouch() ? 'grow' : 'scroll';
         /** @param {import('file-views').PageScroll} [scroll] */
         const ready = (scroll) => {
           if (drawing !== mine) return;

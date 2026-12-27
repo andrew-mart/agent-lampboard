@@ -6,7 +6,7 @@ import { leftOut } from '../model/folder-filter.js';
 import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from '../model/group-filter.js';
 import { parseEndings, parseMemory } from '../model/open-tabs.js';
 import { askViewer } from './ask-viewer.js';
-import { byId, h } from './dom.js';
+import { byId, h, isByTouch } from './dom.js';
 import { createFolderFilter } from './folder-filter.js';
 import { createGroupFilter } from './group-filter.js';
 import { createHerdrSidebar } from './herdr-sidebar.js';
@@ -59,7 +59,7 @@ export function createSidebar({ layout, state, herdr, folders, go, pathButton },
   const closedOnly = optionBox('closed-only', { key: 'viewer.closed', yes: 'only', no: 'all' });
   /** @returns {Partial<Told>} */
   const options = () => ({ isFollowing: following.checked, withSdk: withSdk.checked, byWorkspace: byWorkspace.checked, closedOnly: closedOnly.checked });
-  const rowsAtOnce = matchMedia('(pointer: coarse)').matches ? rowsOnTouch : Number.POSITIVE_INFINITY;
+  const rowsAtOnce = isByTouch() ? rowsOnTouch : Number.POSITIVE_INFINITY;
   // a search the browser kept over a reload goes on
   state.change({ ...kept(), ...options(), search: search.value, rowsAtOnce });
   for (const option of [following, withSdk, byWorkspace, closedOnly]) option.addEventListener('change', () => state.change(options()));

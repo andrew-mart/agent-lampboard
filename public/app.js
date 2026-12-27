@@ -20,7 +20,7 @@ import { createComposer } from './view/composer-view.js';
 import { createComputer } from './view/computer.js';
 import { createDiagnostics } from './view/diagnostics.js';
 import { createDocDock } from './view/doc-dock.js';
-import { byId, h, isNarrow } from './view/dom.js';
+import { byId, h, isByTouch, isNarrow } from './view/dom.js';
 import { createDrawers } from './view/drawers.js';
 import { watchCloseSwipe, watchEdgeSwipe, watchTableScroll } from './view/edge-swipe.js';
 import { createFeedColumn } from './view/feed-column.js';
@@ -86,7 +86,6 @@ const main = byId('main', HTMLElement);
 const isFromHomeScreen = isHomeScreenApp();
 /** The page runs as an app, in a window of its own. */
 const isApp = isFromHomeScreen || matchMedia('(display-mode: standalone)').matches;
-const isByTouch = () => matchMedia('(pointer: coarse)').matches;
 /** What is open over the page, and in what order: Escape closes the one opened last. */
 const overlays = createOverlays();
 /** Of the view. One that resizes the feed keeps the reader at the message they were at. */
@@ -321,7 +320,6 @@ const pathOpener = createPathOpener({
   openFile: filePanel.open,
   openFolder: (path) => filePanel.showProject(browsedProjectAt(path)),
   iconOf,
-  byTouch: isByTouch,
 }, overlays);
 const sidebar = createSidebar({ layout, state, herdr, folders, go: address.go, pathButton: pathOpener.button }, overlays);
 document.body.append(pathOpener.element);

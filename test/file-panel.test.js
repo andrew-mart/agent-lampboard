@@ -5,8 +5,14 @@ import { JSDOM } from 'jsdom';
 // DOMPurify binds to window on import (through file-views), so the DOM is set up before the panel loads.
 const { window } = new JSDOM('<!doctype html><html><body><main id="layout"><aside id="panel" hidden></aside></main></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, NodeFilter: window.NodeFilter, Text: window.Text, Element: window.Element, HTMLAnchorElement: window.HTMLAnchorElement });
-// jsdom has no media queries: the page's theme is light
-window.matchMedia = () => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: false }));
+/** jsdom has no media queries. @param {(query: string) => boolean} holds */
+const setScreen = (holds) => {
+  window.matchMedia = (query) => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: holds(query) }));
+  globalThis.matchMedia = window.matchMedia;
+};
+/** The page's theme is light, it is wide, and used by a mouse. */
+const usualScreen = () => setScreen(() => false);
+usualScreen();
 // nor a layout: nothing is ever resized
 const noResizes = class { observe() {} disconnect() {} };
 Reflect.set(globalThis, 'ResizeObserver', noResizes);
@@ -928,15 +934,11 @@ test('A page linked at a line of it opens as its source, there', async () => {
 test('filePanel_Should_LetPagesFrameGrow_OnTouchScreen_PanelScrollingIt', async (t) => {
   serveTexts({ 'D:/dev/x/site/page.html': '<p>hi</p>\n' });
   const grows = async (/** @type {boolean} */ touch) => {
-    const asked = window.matchMedia;
-    window.matchMedia = (query) => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: touch && query === '(pointer: coarse)' }));
-    t.after(() => {
-      window.matchMedia = asked;
-    });
+    setScreen((query) => touch && query === '(pointer: coarse)');
+    t.after(usualScreen);
     const { panel, open } = filePanel();
     open('D:/dev/x/site/page.html');
     await settled();
-    window.matchMedia = asked;
     return panel.querySelector('.panel-body > .fv-document')?.classList.contains('fv-grows');
   };
 
@@ -2557,8 +2559,8 @@ test('That a computer does not answer is not said over a file opened meanwhile',
 
 for (const { where, isNarrow, goesDown } of [{ where: 'On a phone', isNarrow: true, goesDown: 'translateY(40px)' }, { where: 'On a wide screen', isNarrow: false, goesDown: '' }]) {
   test(`${where} the panel ${isNarrow ? 'goes down with the finger that pulls its top, and back up' : 'stays in its place'} if it was not pulled far`, (t) => {
-    globalThis.matchMedia = /** @type {typeof matchMedia} */ (/** @type {unknown} */ (() => ({ matches: isNarrow })));
-    t.after(() => void Reflect.deleteProperty(globalThis, 'matchMedia'));
+    setScreen(() => isNarrow);
+    t.after(usualScreen);
     const { panel, files } = filePanel();
     files.showProject(shop);
     const top = panel.querySelector('.panel-top');

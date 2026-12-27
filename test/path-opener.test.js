@@ -35,6 +35,7 @@ async function opener({ given = ['/srv/projects', '/srv/notes'], elsewhere = Pro
   const asked = [];
   /** @type {unknown[]} */
   const opened = [];
+  Object.assign(globalThis, { matchMedia: () => ({ matches: byTouch }) });
   const { button, element } = createPathOpener({
     folders: Promise.resolve(given),
     foldersElsewhere: elsewhere,
@@ -45,7 +46,6 @@ async function opener({ given = ['/srv/projects', '/srv/notes'], elsewhere = Pro
     openFile: (target) => void opened.push(target),
     openFolder: (path) => void opened.push(path),
     iconOf: () => window.document.createElement('span'),
-    byTouch: () => byTouch,
   }, around.overlays);
   window.document.body.replaceChildren(button, element);
   await settled();

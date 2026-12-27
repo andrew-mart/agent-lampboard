@@ -6,6 +6,7 @@
 // the page changes, the requests it makes, how big it is, the device and the view's settings — summed up every so often
 // and sent to the viewer, which writes them down (server/diagnostics.js). Nothing of the sessions' text goes.
 import { summarizeDelays, summarizeLateness, summarizeRequests } from '../model/diagnostics.js';
+import { isByTouch } from './dom.js';
 
 /** A session switched to is watched this long: its first frame, and the page's worst standstill while it settles. */
 const switchWatchMs = 3000;
@@ -120,7 +121,7 @@ function start(send, everyMs) {
         feeds: [...document.querySelectorAll('.scroller')].map((scroller) => ({ parked: scroller.classList.contains('parked'), elements: scroller.getElementsByTagName('*').length })),
         session: location.hash,
       },
-      device: { width: window.innerWidth, height: window.innerHeight, pixelRatio: window.devicePixelRatio, cores: navigator.hardwareConcurrency, touch: window.matchMedia('(pointer: coarse)').matches },
+      device: { width: window.innerWidth, height: window.innerHeight, pixelRatio: window.devicePixelRatio, cores: navigator.hardwareConcurrency, touch: isByTouch() },
       view: { ...document.documentElement.dataset },
     });
     lateness = [];

@@ -8,7 +8,7 @@
 import { addressOf, openedAt, placeOf, tabBeside } from '../model/herdr.js';
 import { isRecord } from '../model/narrow.js';
 import { agentOf, nameOf } from '../model/opened.js';
-import { h, isNarrow } from './dom.js';
+import { h, isByTouch, isNarrow } from './dom.js';
 import { watchFeedSwipe } from './edge-swipe.js';
 import { createFeedPager } from './feed-pager.js';
 import { recall, remember } from './remembered.js';
@@ -303,7 +303,7 @@ const elementsIn = (scroller) => scroller.getElementsByTagName('*').length;
  */
 function elementsAtMost() {
   if (isNarrow()) return 8_000;
-  return matchMedia('(pointer: coarse)').matches ? 20_000 : 200_000;
+  return isByTouch() ? 20_000 : 200_000;
 }
 
 /**

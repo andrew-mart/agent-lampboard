@@ -11,7 +11,7 @@ import { askViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createCommandMenu } from './command-menu.js';
 import { createDialogCard } from './dialog-card.js';
-import { h } from './dom.js';
+import { h, isByTouch } from './dom.js';
 import { icon } from './icons.js';
 import { createLaterList } from './later-view.js';
 import { createPasteButton } from './paste-button.js';
@@ -44,7 +44,7 @@ import { createWaitingList } from './waiting-list.js';
  * @param {ComposerParts} parts
  */
 export function createComposer(box, { agent, takesFocus, placeOf, phrases, voices, onDialog, onAtPrompt }) {
-  const isTouch = matchMedia('(pointer: coarse)').matches;
+  const isTouch = isByTouch();
   const offers = boxOffers[agent];
 
   const field = createPromptField({ placeholder: messagePlaceholder(agent), isTouch, onType: box.type });

@@ -50,6 +50,11 @@ export function isNarrow() {
   return matchMedia('(max-width: 820px)').matches;
 }
 
+/** Whether the page is used by a finger rather than a mouse: on a phone, on a tablet, however wide. */
+export function isByTouch() {
+  return matchMedia('(pointer: coarse)').matches;
+}
+
 /** Whether the page shows its dark theme: the one chosen, or else the system's. */
 export function isDark() {
   const { theme } = document.documentElement.dataset;
