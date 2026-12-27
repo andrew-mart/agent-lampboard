@@ -6,9 +6,10 @@
 // come back to. An answer to what was asked before the latest one answered comes too late, and is dropped.
 //
 // A list may have a name, as the notes have that of their desk. Every answer names the list that the session has by then, and
-// is taken by that one, whichever was asked for: another desk may have been taken up meanwhile. What was changed in a list
-// stays with it, and goes on being told though no session has it any more. What sessions have in common is one list here,
-// whichever of them it is shown and changed beside.
+// is taken by that one, whichever was asked for: another desk may have been taken up meanwhile. One that cannot be read is
+// named all the same, and what was changed is made then. What was changed in a list stays with it, and goes on being told
+// though no session has it any more. What sessions have in common is one list here, whichever of them it is shown and changed
+// beside.
 //
 // A change of a session that was left goes on being told, and one of those left last shows at once what it showed as it is
 // come back to. Of any other session left the page holds no list, unless somebody has it still: the side panel has the notes
@@ -36,16 +37,18 @@ export const unsavedEvent = 'viewer:unsaved';
  *   is: made within what shows it, they would hold all of that
  * @property {string} address — the viewer tells it there, and is told its changes
  * @property {string} session
- * @property {(answer: unknown) => boolean} [isKept] - whether an answer is what the viewer keeps there, and not of something
- *   that answers in its place: a list unless given
+ * @property {(answer: unknown) => boolean} [isKept] - whether an answer is what the viewer keeps there, all of it, and not of
+ *   something that answers in its place: a list unless given
  * @property {(answer: unknown) => string | undefined} [nameIn] - the name of the list that the session has, by an answer: one
- *   that the viewer cannot read is named too. None: the session's own has no name, as no list has where this is not given
+ *   that the viewer cannot read is named too, and is asked for again soon. None: the session's own has no name, as no list has
+ *   where this is not given
  * @property {boolean} [isInCommon] - whether the sessions that have a list of one name have the same one: what each has by
  *   a name is its own unless told
  * @property {(change: Change) => boolean} [goesAlong] - whether such a change is of the session itself, and so of whichever list
  *   it has by the time the viewer hears of it: none is of a list in common. Any other stays with the list that it was made in
- * @property {(answer: unknown) => Value} parse — what the viewer answered, read; undefined, nothing answered yet: as when
- *   nothing is kept
+ * @property {(answer: unknown, before?: Value) => Value} parse — what the viewer answered, read; undefined, nothing answered yet:
+ *   as when nothing is kept. before: what it told before, which stays of what it does not tell now, and is given back itself
+ *   where it tells nothing
  * @property {(value: Value, change: Change) => Value} [apply] - a change made on what shows, and nothing changed where it is
  *   made already: what the viewer told may have it. Without it a change shows once the viewer has made it, and one not
  *   answered is told once more and then given up: its reader has seen nothing come of it, and may have gone on
@@ -251,7 +254,7 @@ function createHolder(key, kept) {
     const name = nameIn?.(answer);
     if (!isKept(answer) && name === undefined) return undefined;
     const named = listNamed(name);
-    const isTaken = isKept(answer) && named.take({ turn, answer });
+    const isTaken = named.take({ turn, answer });
     if (turn >= namedTurn) {
       namedTurn = turn;
       goTo(named);
@@ -326,7 +329,7 @@ function createHolder(key, kept) {
  *   is told as; id: as in ViewerStore
  * @property {() => Promise<boolean>} flush
  * @property {(answered: Answered) => boolean} take — what the viewer answered takes the place of what it told before: whether
- *   it does, for it may come too late
+ *   it does, for it may come too late, or tell nothing of what is in the list
  * @property {(turn: number) => void} takesFrom — no answer to what was asked for or told before this turn takes that place
  * @property {() => void} look — what waits told at once
  * @property {(holder: Holder<Value, Change>) => boolean} tellsNextAs — whether the change on its way, or told next, is told as
@@ -408,6 +411,8 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
     asking = [];
   };
 
+  /** Why a change was not made: a list named is the viewer's word that it was, though that one cannot be read. @param {unknown} answer */
+  const refusalOf = (answer) => refusalIn(answer, (told) => isKept(told) || nameIn?.(told) !== undefined);
   const unsaved = createUnsavedTeller(of, refusals);
   /**
    * The page told what its reader would not know of a change.
@@ -415,7 +420,7 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
    * @param {unknown} answer
    */
   const tellPage = (change, answer) => {
-    const error = refusalIn(answer, isKept);
+    const error = refusalOf(answer);
     // one that does not show until it is made is its maker's to speak of
     if (apply !== undefined) unsaved.answered(error, { isSaidThere: isSaidThere?.(change) === true });
     if (error !== undefined) return;
@@ -435,7 +440,7 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
   /** The viewer's answer to a change. @param {Waiting<Value, Change>} one */
   const answerTo = async (one) => {
     const answered = await one.holder.tell(one, name);
-    return apply === undefined && refusalIn(answered.answer, isKept) === 'no-answer' ? one.holder.tell(one, name) : answered;
+    return apply === undefined && refusalOf(answered.answer) === 'no-answer' ? one.holder.tell(one, name) : answered;
   };
   let isTelling = false;
   /** The first change that waits told, and those after it in their turn. */
@@ -445,7 +450,7 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
     isTelling = true;
     const answered = await answerTo(first);
     isTelling = false;
-    const isAnswered = apply === undefined || !isToCome(refusalIn(answered.answer, isKept));
+    const isAnswered = apply === undefined || !isToCome(refusalOf(answered.answer));
     if (isAnswered && waiting[0] === first) return settle(first, answered);
     first.holder.hear(answered);
     // gone along with its session, it is told again where that has it now
@@ -465,7 +470,7 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
    * @param {Answered} answered
    */
   const settle = (first, answered) => {
-    const error = refusalIn(answered.answer, isKept);
+    const error = refusalOf(answered.answer);
     // refused, it may be taken as it was before the latest change was joined to it
     const before = error === undefined ? undefined : first.before;
     waiting = before === undefined ? waiting.slice(1) : [before, ...waiting.slice(1)];
@@ -508,10 +513,11 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
       });
     },
     take({ turn, answer }) {
-      if (turn < toldTurn) return false;
+      const next = turn < toldTurn ? told : parse(answer, told);
+      if (next === told) return false;
       toldTurn = turn;
       made = made.filter((one) => one.turn >= turn);
-      told = withMade(parse(answer), made);
+      told = withMade(next, made);
       show();
       return true;
     },

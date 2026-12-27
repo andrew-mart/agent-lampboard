@@ -893,8 +893,8 @@ const named = {
   isKept: (answer) => isRecord(answer) && Array.isArray(answer.words),
   /** @param {unknown} answer */
   nameIn: (answer) => (isRecord(answer) ? text(answer.of) : undefined),
-  /** @param {unknown} answer */
-  parse: (answer) => words.parse(isRecord(answer) ? answer.words : undefined),
+  /** @param {unknown} answer @param {readonly string[]} [before] */
+  parse: (answer, before = []) => (isRecord(answer) && Array.isArray(answer.words) ? words.parse(answer.words) : before),
   /** @param {readonly string[]} list @param {{ add: string }} change */
   apply: (list, { add }) => (list.includes(add) ? list : [...list, add]),
   /** @param {{ add: string }} change @param {string | undefined} of */
@@ -1189,6 +1189,20 @@ test('A list the viewer cannot read has what is changed meanwhile, and keeps it 
 
   assert.deepEqual([name, waiting, left], [desk, ['A'], [another, []]]);
   assert.deepEqual([told.body, store.now(), viewer.waiting()], [{ session: ben, of: desk, change: { add: 'A' } }, ['Z'], []]);
+});
+
+// Made at a desk that can be read, it is answered with the one that the session is at by then
+test('A change is made though the viewer only names the list that the session has by then, for it cannot read that', async (t) => {
+  const { viewer, ben, openAt, reading, change, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  const making = store.change({ add: 'B' });
+  void store.change({ add: 'C' });
+
+  await change().answer({ of: another });
+  await change().answer({ of: another });
+  await reading().answer({ of: another });
+
+  assert.deepEqual([await making, store.name(), viewer.waiting()], [{ ok: true }, another, []]);
 });
 
 test('The list a session has by now is asked for until it is told, whatever fails at the one before', async (t) => {

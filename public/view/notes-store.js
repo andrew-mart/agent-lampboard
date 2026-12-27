@@ -44,7 +44,7 @@ const notesKept = {
   isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.notes),
   nameIn: deskIn,
   isInCommon: true,
-  parse: (/** @type {unknown} */ answer) => parseNotes(isRecord(answer) ? answer.notes : undefined),
+  parse: (/** @type {unknown} */ answer, /** @type {readonly Note[]} */ before = []) => (isRecord(answer) && Array.isArray(answer.notes) ? parseNotes(answer.notes) : before),
   apply: changeNotes,
   join: joinNoteChanges,
   body: (/** @type {NoteChange} */ change, /** @type {string | undefined} */ desk) => ({ desk, change }),

@@ -1860,18 +1860,23 @@ test('A desk whose file is broken is told to be there, and why nothing on it can
   const log = t.mock.method(console, 'error', () => undefined);
   /** @param {string} address */
   const ask = async (address) => {
-    const { status, body } = await rawGet(port, `${address}?session=${sessionId}`, {});
+    const { status, body } = await rawGet(port, `${address}session=${sessionId}`, {});
     return { status, body: String(body) };
   };
 
-  const [notes, history, pins, desk, changed] = [await ask('/api/notes'), await ask('/api/notes/history'), await ask('/api/pins'), await ask('/api/desk'), await post(port, '/api/notes', pageHeaders(port), change)];
+  const [notes, pins, desk, history] = [await ask('/api/notes?with=desk&'), await ask('/api/pins?'), await ask('/api/desk?'), await ask('/api/notes/history?')];
+  const [changed, toOlderPage] = [await post(port, '/api/notes', pageHeaders(port), change), await ask('/api/notes?')];
 
   const why = `Cannot read the desk in ${file}: it is not valid JSON; fix or remove the file`;
   const broken = { path: file, name: 'x', folder: join(work, 'x'), trouble: why };
   // which desk it is, for what is changed there meanwhile to wait for that one
-  assert.deepEqual([notes, pins, changed].map(({ status, body }) => [status, JSON.parse(body)]), Array(3).fill([500, { ok: false, error: 'viewer-failed', desk: file, why }]));
+  assert.deepEqual([notes, pins, desk].map(({ status, body }) => [status, JSON.parse(body)]), [
+    [200, { desk: file, why }],
+    [200, { desk: file, home, session: [], why }],
+    [200, { current: broken, offered: [broken] }],
+  ]);
+  assert.deepEqual([changed, toOlderPage].map(({ status, body }) => [status, JSON.parse(body)]), Array(2).fill([500, { ok: false, error: 'viewer-failed', desk: file, why }]));
   assert.deepEqual(history, { status: 500, body: why });
-  assert.deepEqual([desk.status, JSON.parse(desk.body)], [200, { current: broken, offered: [broken] }]);
   assert.deepEqual(log.mock.calls.map(({ arguments: [told] }) => told instanceof Error && told.message), [why]);
 });
 
@@ -1892,6 +1897,63 @@ test('A change of a desk that was left and cannot be read is told at which desk 
   const { status, error, desk } = await tell('/api/notes', { desk: left.path, change });
 
   assert.deepEqual([status, error, desk], [500, 'viewer-failed', taken.path]);
+});
+
+/** The pin of a file that is there. */
+const pinned = { path: thisFile, at: note.at };
+// The page goes on telling a change until it is made, over what others change there meanwhile
+for (const { what, address, made, takenBack, on, told } of [
+  { what: 'A change of the notes', address: '/api/notes?with=desk', made: { change: { action: 'add', note } }, takenBack: { change: { action: 'remove', id: note.id } }, on: 'notes', told: {} },
+  {
+    what: 'A file pinned to a desk',
+    address: '/api/pins',
+    made: { scope: 'folder', change: { action: 'add', pin: pinned } },
+    takenBack: { scope: 'folder', change: { action: 'remove', path: thisFile } },
+    on: 'pins',
+    told: { home, session: [] },
+  },
+]) {
+  test(`${what} is told to be made, though the desk that the session is at by then cannot be read, and is not made again`, async (t) => {
+    const { port, work } = await withServer(t);
+    t.mock.method(console, 'error', () => undefined);
+    const [release, ideas] = ['Release', 'Ideas'].map((name) => join(work, 'x', '.desks', `${name}.json`));
+    /** @param {string} address @param {Record<string, unknown>} told @param {Record<string, string>} [headers] */
+    const tell = async (address, told, headers = {}) => {
+      const { status, body } = await post(port, address, { ...pageHeaders(port), ...headers }, JSON.stringify({ session: sessionId, ...told }));
+      return [status, JSON.parse(body)];
+    };
+    for (const name of ['Release', 'Ideas']) await tell('/api/desk', { action: 'create', name });
+    await writeFile(String(ideas), '<<<<<<< HEAD');
+
+    const first = await tell(address, { desk: release, ...made }, { 'x-viewer-change': 'c1' });
+    await tell(address, { desk: release, ...takenBack });
+    const again = await tell(address, { desk: release, ...made }, { 'x-viewer-change': 'c1' });
+
+    const why = `Cannot read the desk in ${ideas}: it is not valid JSON; fix or remove the file`;
+    assert.deepEqual([first, again], Array(2).fill([200, { desk: ideas, ...told, why }]));
+    assert.deepEqual(JSON.parse(await readFile(String(release), 'utf8'))[on], []);
+  });
+}
+
+test("A file pinned to a desk is told to be, and those pinned there are told, though the session's own pins cannot be read", async (t) => {
+  const { base, port, root, work } = await withServer(t);
+  t.mock.method(console, 'error', () => undefined);
+  const file = join(root, 'pins.json');
+  await writeFile(file, '<<<<<<< HEAD');
+  /** @param {'folder' | 'session'} scope */
+  const pin = async (scope) => {
+    const { status, body } = await post(port, '/api/pins', pageHeaders(port), JSON.stringify({ session: sessionId, scope, change: { action: 'add', pin: pinned } }));
+    return [status, JSON.parse(body)];
+  };
+
+  const [toDesk, toSession] = [await pin('folder'), await pin('session')];
+  const listed = await (await fetch(`${base}/api/pins?session=${sessionId}`)).json();
+
+  const why = `Cannot read the pinned files in ${file}: it is not valid JSON; fix or remove the file`;
+  const desk = join(work, 'x', '.desks', 'x.json');
+  const told = { desk, home, folder: [pinned], why };
+  assert.deepEqual([toDesk, listed], [[200, told], told]);
+  assert.deepEqual(toSession, [500, { ok: false, error: 'viewer-failed', desk, why }]);
 });
 
 test('What goes wrong in the viewer itself is told to its log, and the page is told that it failed', async (t) => {

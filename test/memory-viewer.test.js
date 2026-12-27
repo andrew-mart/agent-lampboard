@@ -164,6 +164,7 @@ const questions = [
   // a desk whose file is broken
   ['GET /api/desk', { session: parts.id }],
   ['GET /api/notes', { session: parts.id }],
+  ['GET /api/notes', { session: parts.id, with: 'desk' }],
   ['GET /api/notes/history', { session: parts.id }],
   ['GET /api/pins', { session: parts.id }],
   ['POST /api/notes', { session: parts.id, change: { action: 'remove', id: 'Parts-1' } }],

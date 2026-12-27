@@ -109,7 +109,8 @@ for (const { which, make } of [
     };
     assert.deepEqual(await on(left ?? ''), { notes: ['It is the clock', 'Where the bug is'], pins: [] });
     assert.deepEqual(await on(next), { notes: ['What is next'], pins: [spec] });
-    assert.deepEqual([shown?.path, shown?.notes.map(({ text }) => text)], [next, ['What is next']]);
+    assert.ok(shown !== undefined && 'notes' in shown);
+    assert.deepEqual([shown.path, shown.notes.map(({ text }) => text)], [next, ['What is next']]);
   });
 }
 
@@ -150,9 +151,10 @@ for (const { what, putThere } of [
 
     await desks.changeNotes('task', { action: 'add', note: note('n1', 'Where the bug is') }, named);
     await desks.changePins('task', { action: 'remove', path: spec.path }, named);
-    const { path, notes, pins } = (await desks.changePins('task', { action: 'add', pin: plan }, named)) ?? {};
+    const shown = await desks.changePins('task', { action: 'add', pin: plan }, named);
 
-    assert.deepEqual([path, notes?.map(({ text }) => text), pins], [deskPathIn(folder('acme'), 'acme'), ['Where the bug is'], [plan, spec]]);
+    assert.ok(shown !== undefined && 'notes' in shown);
+    assert.deepEqual([shown.path, shown.notes.map(({ text }) => text), shown.pins], [deskPathIn(folder('acme'), 'acme'), ['Where the bug is'], [plan, spec]]);
     assert.equal(existsSync(named) && readFileSync(named, 'utf8'), before);
   });
 }

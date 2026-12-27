@@ -32,7 +32,7 @@ const isPinRefusal = (error) => Object.hasOwn(pinRefusals, error);
 /** A session's pins at each desk that it is at. @satisfies {Omit<import('./viewer-store.js').Kept<SessionPins, PinChangeMade>, 'session'>} */
 const pinsKept = {
   address: '/api/pins',
-  isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.folder),
+  isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.folder) && Array.isArray(answer.session),
   nameIn: deskIn,
   goesAlong: (/** @type {PinChangeMade} */ { scope }) => scope === 'session',
   parse: parseSessionPins,

@@ -443,11 +443,13 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
         await changed();
       },
       /**
-       * On another device a note at the desk of a session is changed.
-       * @param {Session} session @param {import('../public/model/notes.js').NoteChange} change
+       * On another device a note is changed.
+       * @param {Session} session
+       * @param {import('../public/model/notes.js').NoteChange} change
+       * @param {string} [desk] - is the file of the desk that it is on, that of the session unless told
        */
-      async noteIsChangedElsewhere({ id }, change) {
-        replies['POST /api/notes']?.({ request: 'POST /api/notes', query: {}, body: { session: id, change } });
+      async noteIsChangedElsewhere({ id }, change, desk) {
+        replies['POST /api/notes']?.({ request: 'POST /api/notes', query: {}, body: { session: id, desk, change } });
         await changed();
       },
       /** On another device a session takes up another desk. @param {Session} session @param {string} path — the desk's file */

@@ -501,6 +501,51 @@ for (const { where, takesUpIdeas } of [
   });
 }
 
+// On another device its session is taken to another desk, and a merge leaves its marks in the file of that
+test('What was changed at a desk is made there once, though the one that its session is at by then cannot be read: it undoes nothing changed there since', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+  await page.viewer.breaksDesk('Ideas');
+  await page.press('Name — its first line names the note if none');
+  await page.type('!');
+  await page.key('Enter');
+
+  await page.viewer.noteIsChangedElsewhere(checkout, { action: 'name', id: 'Release-1', name: 'Dates' }, atRelease);
+  await page.passes(60_000);
+  const said = page.texts('.unsaved-notice');
+  await page.viewer.deskIsTakenUpElsewhere(checkout, atRelease);
+  await page.isComeBackTo();
+
+  assert.deepEqual([said, desk(page).notes], [[], ['Ask Ben about the clock', 'Dates']]);
+});
+
+test('What is pinned to a session alone stands beside a desk that cannot be read, and so does what is pinned to it then', async (t) => {
+  const files = { '/home/ann/shop/todo.md': '', '/home/ann/shop/README.md': '' };
+  const page = await openPage(t, { ...knows, files }, { at: `#/${checkout.id}` });
+  /** @param {string} name */
+  const pinToSession = async (name) => {
+    await page.press('Pin a file or folder by its path');
+    await page.type(name);
+    await page.press('To this session');
+  };
+  await pinToSession('todo.md');
+  await page.viewer.breaksDesk('Release');
+  await page.isComeBackTo();
+  const asItBroke = desk(page).pins;
+
+  await page.reload();
+  const opened = desk(page).pins;
+  await pinToSession('README.md');
+  await page.passes(60_000);
+  const [pinned, said] = [desk(page).pins, [...page.texts('.pins-told'), ...page.texts('.unsaved-notice')]];
+  await page.viewer.mendsDesk('Release');
+  await page.passes(60_000);
+
+  assert.deepEqual([asItBroke, opened, pinned, said], [['todo.md', 'CHANGELOG.md'], ['todo.md'], ['README.md', 'todo.md'], []]);
+  assert.deepEqual(desk(page).pins, ['README.md', 'todo.md', 'CHANGELOG.md']);
+});
+
 test('A desk that can be read again shows what is on it, nothing written there meanwhile', async (t) => {
   const page = await openPage(t, { ...knows, desks: [{ ...release, isBroken: true }] }, { at: `#/${checkout.id}` });
 
