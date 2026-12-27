@@ -9,7 +9,7 @@ import { driveCodexBtw } from './codex-btw.js';
 import { createCodexPrompts } from './codex-prompt.js';
 import { sendLastNow, takeBackLast } from './codex-queue.js';
 import { driveCodexRewind } from './codex-rewind.js';
-import { codexColumns, codexDialog, codexDraft, codexQueued, codexSwitchKey, interruptedTurns, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
+import { asksForSubagent, codexColumns, codexDialog, codexDraft, codexQueued, codexSwitchKey, interruptedTurns, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
 import { answerDialog } from './dialog-answer.js';
 import { stopByEsc } from './stop.js';
 
@@ -136,7 +136,8 @@ function columnTerminal(pane, { column, toggle, lengthNow }) {
       dialogOf(screen) {
         const asked = codexDialog(screen);
         if (asked?.isPart !== true) return asked;
-        return length === undefined ? undefined : { ...asked, since: length };
+        // what comes of a sub-agent's command is written into a file of its own
+        return length === undefined || asksForSubagent(asked) ? undefined : { ...asked, since: length };
       },
     },
     /**

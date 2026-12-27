@@ -411,10 +411,11 @@ for (const [agent, what, asked, pressed] of alikeAtTheirEnd) {
  * next, which begins as this one and has as many lines.
  * @param {object} [asked]
  * @param {readonly string[]} [asked.end] - how the script ends on the screen: cut short, unless told
+ * @param {string} [asked.about] - what stands over it
  * @param {number} [asked.cursor]
  * @param {number} [asked.growth] - how much is written into the file with each look at it, for something else that Codex does meanwhile
  */
-function askingAboutScript({ end = ['  [… 61 lines] ^a view all'], cursor: from = 0, growth = 0 } = {}) {
+function askingAboutScript({ end = ['  [… 61 lines] ^a view all'], about = 'Environment: local', cursor: from = 0, growth = 0 } = {}) {
   let cursor = from;
   let length = 100;
   /** What is looked at, its screen or its file, and what is pressed, in order. @type {string[]} */
@@ -431,7 +432,7 @@ function askingAboutScript({ end = ['  [… 61 lines] ^a view all'], cursor: fro
     log.push(what);
   };
   const answers = ['1. Yes, proceed (y)', '2. No, and tell Codex what to do differently (esc)'];
-  const screen = () => ['  Would you like to run the following command?', '', "  $ python3 - <<'EOF'", '  import os', '', ...end, ...answers.map((answer, at) => `${at === cursor ? '›' : ' '} ${answer}`), '', '  Press enter to confirm or esc to cancel'];
+  const screen = () => ['  Would you like to run the following command?', '', `  ${about}`, '', "  $ python3 - <<'EOF'", '  import os', '', ...end, ...answers.map((answer, at) => `${at === cursor ? '›' : ' '} ${answer}`), '', '  Press enter to confirm or esc to cancel'];
   const composer = createComposer({
     find: inPane({ agent: 'codex', pane: 'w1:p1', status: 'busy' }),
     async herdr([, command, , ...keys]) {
@@ -483,11 +484,16 @@ test('Codex: no key meant for a script shown in part goes to the next one, whene
   assert.deepEqual(strays, []);
 });
 
-// Codex may write into the file for something else meanwhile. A script shown whole tells itself
-test('Codex: a script shown in part has no card while its file grows as the screen is read', async () => {
-  const whole = askingAboutScript({ growth: 1, end: ['  EOF', ''] });
+// Codex may write into the file for something else meanwhile; and what comes of a sub-agent's script goes into another one. A script shown whole tells itself
+test('Codex: a script shown in part has no card where the file does not tell it from the next one', async () => {
+  const cards = [];
+  for (const asked of [{ growth: 1 }, { about: 'Thread: /root/garden' }]) {
+    const whole = askingAboutScript({ ...asked, end: ['  EOF', ''] });
+    cards.push([await askedIn(askingAboutScript(asked).composer), await answering('Yes')(whole.composer), whole.pressed()]);
+  }
 
-  assert.deepEqual([await askedIn(askingAboutScript({ growth: 1 }).composer), await answering('Yes')(whole.composer), whole.pressed()], [undefined, { ok: true }, ['enter']]);
+  const untold = [undefined, { ok: true }, ['enter']];
+  assert.deepEqual(cards, [untold, untold]);
 });
 
 // The question may be answered in the terminal between the keys of an answer, and the next one asked in the same words about
