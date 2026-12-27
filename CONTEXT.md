@@ -91,6 +91,7 @@ A prompt goes into a terminal through these, one after another:
 - **Shared by both sides**: `public/model/`, functions and types that import nothing from outside the folder and use neither the DOM nor Node.
   Terminals: `composer.js`, `dialog.js`, `refusals.js`. herdr: `herdr.js`, `lamps.js`, `herdr-commands.js`. An entry as what the feed draws: `entry.js` (`interpretEntry`).
   What is kept of a session, read and changed: `notes.js`, `pins.js`, `bookmarks.js`, `later.js`. Values of unknown shape: `narrow.js` (`isRecord`, `text`, `count`). Ids: `ids.js`.
+  Paths compared, however they are written: `paths.js` (`pathKey`, `samePath`, `holdsPath`), and `folderKey` in `server/folders.js` for a folder of the viewer's own computer.
 - **The page as a whole**: `public/app.js` puts it together and says which part is told what. `public/sw.js`, the service worker, keeps its files, for it to open without the viewer.
 
 The rest is in `public/view/`:

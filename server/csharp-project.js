@@ -3,7 +3,7 @@
 // alone. A server told of neither knows the file by itself.
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
-import { samePath } from '../public/model/project.js';
+import { samePath } from '../public/model/paths.js';
 import { git } from './git-command.js';
 
 /**

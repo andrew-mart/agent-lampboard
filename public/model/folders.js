@@ -1,6 +1,7 @@
 // @ts-check
 // Folders to open a new herdr workspace in, offered as its folder is typed: those typed before, the latest first, then
 // those sessions ran in.
+import { pathKey, samePath } from './paths.js';
 
 /**
  * @typedef {'\\' | '/'} PathSeparator — how the viewer's computer parts a path: backslashes on Windows
@@ -12,15 +13,6 @@
 const keptFolders = 20;
 
 /**
- * A folder as it is compared: forward slashes, no slash at the end, a Windows path in one case.
- * @param {string} folder
- */
-export function folderKey(folder) {
-  const path = folder.trim().replaceAll('\\', '/').replace(/\/+$/, '');
-  return /^[a-z]:/i.test(path) ? path.toLowerCase() : path;
-}
-
-/**
  * Each folder once — as it was first met — in the order met.
  * @param {readonly string[]} folders
  * @returns {string[]}
@@ -29,7 +21,7 @@ function once(folders) {
   /** @type {Set<string>} */
   const seen = new Set();
   return folders.filter((folder) => {
-    const key = folderKey(folder);
+    const key = pathKey(folder);
     if (key === '' || seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -61,10 +53,10 @@ export function folderChoices(remembered, history) {
  * @returns {string[]}
  */
 export function folderOffers(known, found, typed, limit) {
-  const wanted = folderKey(typed);
-  const holds = (/** @type {string} */ folder) => folderKey(folder).toLowerCase().includes(wanted.toLowerCase());
+  const wanted = typed.trim();
+  const holds = (/** @type {string} */ folder) => pathKey(folder).toLowerCase().includes(pathKey(wanted).toLowerCase());
   const offers = once([...known, ...found].filter(holds));
-  const typedOne = (/** @type {string} */ folder) => folderKey(folder) === wanted;
+  const typedOne = (/** @type {string} */ folder) => samePath(folder, wanted);
   // a slash after the folder goes into it
   if (/[\\/]\s*$/.test(typed)) return offers.filter((folder) => !typedOne(folder)).slice(0, limit);
   return offers.some(typedOne) ? [] : offers.slice(0, limit);

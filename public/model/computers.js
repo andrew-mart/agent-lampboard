@@ -2,7 +2,7 @@
 // Files on other computers, opened here through the viewers that run there (--computers): which computer a path is on is
 // told by the folders given for each. The /api/computers contract, shared with the server (computers.js there).
 import { isRecord } from './narrow.js';
-import { holdsPath } from './project.js';
+import { holdsPath } from './paths.js';
 
 /**
  * @typedef {{ name: string, folders: readonly string[] }} OtherComputer — folders: whole paths there; whatever is in them

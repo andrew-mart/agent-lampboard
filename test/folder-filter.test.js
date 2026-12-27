@@ -20,22 +20,9 @@ const narrowed = markOutside(
   '/srv/shop',
 );
 
-// A folder holds itself and what is under it — a Windows path in any case, its slashes either way — not a neighbour whose
-// name merely starts the same; a place of no known folder is in none
-test('A path is within a folder and its subfolders only', () => {
-  /** @type {readonly (readonly [string | undefined, string, boolean])[]} */
-  const cases = [
-    ['D:\\dev\\shop', 'D:\\dev\\shop', true],
-    ['d:/DEV/Shop/api/', 'D:\\dev\\shop\\', true],
-    ['D:\\dev\\shop-old', 'D:\\dev\\shop', false],
-    ['D:\\dev', 'D:\\dev\\shop', false],
-    ['D:\\dev\\shop', 'D:\\', true],
-    ['/home/me/shop/api', '/home/me/shop', true],
-    ['/home/me/Shop', '/home/me/shop', false],
-    ['/home/me', '/', true],
-    [undefined, '/home/me', false],
-  ];
-  for (const [path, folder, within] of cases) assert.equal(isWithin(path, folder), within, `${path} in ${folder}`);
+// Which paths a folder holds is told by holdsPath.
+test('A tab is within a folder that holds its own, and in none while its own is not known', () => {
+  assert.deepEqual([isWithin('/srv/shop/api', '/srv/shop'), isWithin('/srv', '/srv/shop'), isWithin(undefined, '/srv')], [true, false, false]);
 });
 
 // The folders to pick from are those the tabs are open in and the ones they share, as a tree: each named from the listed

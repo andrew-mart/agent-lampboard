@@ -2,9 +2,9 @@
 // The lists narrowed to one folder: the tabs open elsewhere — and the sessions that ran elsewhere — are left out of the
 // sidebar, the tabs' row and the recent tabs, open as they are, until the folder is let go. The folder is picked from
 // those the tabs are open in and the ones they share.
-import { folderKey } from './folders.js';
 import { isLeftOut } from './herdr.js';
 import { statusOfTabs, waitingTabs } from './lamps.js';
+import { holdsPath, pathKey } from './paths.js';
 
 /**
  * @typedef {{ folder: string, name: string, depth: number, count: number }} FolderChoice — name: from the listed folder
@@ -18,10 +18,7 @@ import { statusOfTabs, waitingTabs } from './lamps.js';
  * @returns {boolean}
  */
 export function isWithin(path, folder) {
-  if (path === undefined) return false;
-  const holder = folderKey(folder);
-  const key = folderKey(path);
-  return key === holder || key.startsWith(`${holder}/`);
+  return path !== undefined && holdsPath(folder, path);
 }
 
 /**
@@ -38,7 +35,7 @@ export function foldersToPick(paths, limit) {
     /** @type {string | undefined} */
     let below;
     for (const folder of withFoldersOver(path)) {
-      const key = folderKey(folder);
+      const key = pathKey(folder);
       const met = known.get(key) ?? { folder, key, count: 0, own: false, under: new Set() };
       known.set(key, met);
       met.count += 1;
@@ -60,7 +57,7 @@ export function foldersToPick(paths, limit) {
 function withFoldersOver(path) {
   const written = path.trim().replace(/([^\\/])([\\/])[\\/]*/g, '$1$2').replace(/[\\/]$/, '');
   const ends = [...written.matchAll(/[\\/]/g)].map(({ index }) => index).filter((index) => index > 0);
-  return [written, ...ends.reverse().map((end) => written.slice(0, end))].filter((folder) => folderKey(folder) !== '');
+  return [written, ...ends.reverse().map((end) => written.slice(0, end))].filter((folder) => pathKey(folder) !== '');
 }
 
 /** A Windows disk, with nothing but its letter. @param {string} key */

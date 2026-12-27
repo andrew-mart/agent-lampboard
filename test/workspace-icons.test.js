@@ -43,6 +43,33 @@ test('iconsOf_Should_GiveWorkspaceWithoutOneAnIconNoOtherHas_AndKeepIt', async (
   assert.deepEqual({ distinct: new Set(given.values()).size, kept: [...again] }, { distinct: 3, kept: [...given] });
 });
 
+// On a Mac the two are one folder.
+test('Of two folders whose names differ in case alone, each has its own icon', { skip: process.platform === 'darwin' }, async () => {
+  const dir = tempDir('ccw-icons-');
+  await iconsIn(dir).iconsOf([{ id: 'w1', label: '🦊 App', folder: '/srv/App' }, { id: 'w2', label: '🐙 app', folder: '/srv/app' }]);
+
+  const later = await iconsIn(dir).iconsOf([{ id: 'w8', label: 'App', folder: '/srv/App' }, { id: 'w9', label: 'app', folder: '/srv/app' }]);
+
+  assert.deepEqual([...later], [['w8', '🦊'], ['w9', '🐙']]);
+});
+
+// They kept it under the folder's path in one case, on Linux too.
+test('The icon that an older version kept for a folder is found, until it is taken back or gives way to an emoji', async () => {
+  for (const label of ['App', '🦊 App']) {
+    const dir = tempDir('ccw-icons-');
+    await writeFile(join(dir, 'workspace-icons.json'), JSON.stringify({ '/srv/none/app': 'lucide:wallet@green' }));
+    const icons = iconsIn(dir);
+    const app = [{ id: 'w1', label: 'App', folder: '/srv/none/App' }];
+
+    const found = (await icons.iconsOf(app)).get('w1');
+    await icons.iconsOf(app.map((workspace) => ({ ...workspace, label })));
+    await icons.setIcon('/srv/none/App', undefined);
+    const given = [(await icons.iconsOf(app)).get('w1'), (await iconsIn(dir).iconsOf(app)).get('w1')];
+
+    assert.deepEqual([found, given], ['lucide:wallet@green', [workspaceIcons[0], workspaceIcons[0]]], label);
+  }
+});
+
 // Workspaces in one folder have its one icon, from the first look at them
 test('iconsOf_Should_GiveWorkspacesOfOneFolderOneIcon_FromTheFirstLook', async () => {
   const dir = tempDir('ccw-icons-');

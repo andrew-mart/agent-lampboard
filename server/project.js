@@ -5,7 +5,8 @@
 import { spawn } from 'node:child_process';
 // realpath: by the system's own — as realpath.native — which knows a Windows short name for the long one, as git does
 import { readdir, realpath, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { holdsPath, pathKey } from '../public/model/paths.js';
 import { builtFolders } from '../public/model/project.js';
 import { git } from './git-command.js';
 
@@ -106,7 +107,7 @@ function foldersFirst(a, b) {
 }
 
 /**
- * @typedef {{ newest: ReadonlyMap<string, number>, whole: boolean }} Look — the latest file's date by folder (folderKey), as
+ * @typedef {{ newest: ReadonlyMap<string, number>, whole: boolean }} Look — the latest file's date by folder (pathKey), as
  *   a folder was looked through; whole: whether it tells of the folders under it too (filesUnder)
  */
 
@@ -130,7 +131,7 @@ export function createFolderDates({ now, keptMs, forgetMs, maxFiles }) {
   const known = new Map();
   /** @param {string} top @returns {Promise<Look>} */
   const lookThrough = (top) => {
-    const key = folderKey(top);
+    const key = pathKey(top);
     const last = known.get(key)?.last;
     const looking = filesUnder(top, maxFiles).then(async ({ files, whole }) => ({ newest: await newestByFolder(top, files), whole }));
     known.set(key, { top, last, looking });
@@ -142,10 +143,10 @@ export function createFolderDates({ now, keptMs, forgetMs, maxFiles }) {
   };
   /** @param {string} folder @returns {Promise<Look>} */
   const lookAt = async (folder) => {
-    const key = folderKey(folder);
+    const key = pathKey(folder);
     for (const [under, { last, looking }] of known) if (looking === undefined && (last === undefined || now() - last.at >= forgetMs)) known.delete(under);
     // what is known under this folder, or under one it is in, looked through whole — or being looked through
-    const [under, kept] = [...known.entries()].find(([top, { last }]) => key === top || (last?.whole !== false && key.startsWith(`${top}${sep(top)}`))) ?? [];
+    const [under, kept] = [...known.entries()].find(([top, { last }]) => key === top || (last?.whole !== false && key.startsWith(`${top}/`))) ?? [];
     if (kept?.last !== undefined) {
       if (now() - kept.last.at >= keptMs && kept.looking === undefined) void lookThrough(kept.top);
       return kept.last;
@@ -158,23 +159,9 @@ export function createFolderDates({ now, keptMs, forgetMs, maxFiles }) {
   return {
     async newestUnder(folder) {
       const { newest } = await lookAt(folder);
-      return (path) => newest.get(folderKey(path));
+      return (path) => newest.get(pathKey(path));
     },
   };
-}
-
-/**
- * @param {string} path
- * @returns {string} — a folder's path as dates are kept by it: whole, its slashes as the system's, one case on Windows
- */
-function folderKey(path) {
-  const whole = resolve(path);
-  return process.platform === 'win32' ? whole.toLowerCase() : whole;
-}
-
-/** @param {string} key @returns {string} — the separator in it */
-function sep(key) {
-  return key.includes('\\') ? '\\' : '/';
 }
 
 /**
@@ -247,23 +234,23 @@ async function filesGitSees(folder) {
  * The latest file's date under each folder under the top, the top too.
  * @param {string} top
  * @param {readonly string[]} files — under it, whole paths
- * @returns {Promise<ReadonlyMap<string, number>>} — by folderKey
+ * @returns {Promise<ReadonlyMap<string, number>>} — by pathKey
  */
 async function newestByFolder(top, files) {
   /** @type {Map<string, number>} */
   const newest = new Map();
-  const topKey = folderKey(top);
+  const topKey = pathKey(top);
   for (let at = 0; at < files.length; at += statsAtOnce) {
     const dated = await Promise.all(files.slice(at, at + statsAtOnce).map(async (file) => ({ file, found: await stat(file).catch(() => undefined) })));
     for (const { file, found } of dated) {
       if (found === undefined) continue;
       // every folder it is in, up to the top — or to one with a file as late: so have those over it
       for (let folder = dirname(file); ; folder = dirname(folder)) {
-        const key = folderKey(folder);
+        const key = pathKey(folder);
         const known = newest.get(key);
         if (known !== undefined && known >= found.mtimeMs) break;
         newest.set(key, found.mtimeMs);
-        if (key === topKey || relative(topKey, key).startsWith('..') || dirname(folder) === folder) break;
+        if (key === topKey || !holdsPath(topKey, key) || dirname(folder) === folder) break;
       }
     }
   }

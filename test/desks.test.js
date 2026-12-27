@@ -286,6 +286,41 @@ test('desks_Should_MoveDeskToAnotherFolder_AndNoteToAnotherDesk', async () => {
   );
 });
 
+/** Whether the file system takes two names for one that differ in case alone, as those of Windows and of a Mac do. @param {string} folder */
+const isBlindToCase = (folder) => existsSync(folder) && existsSync(folder.toUpperCase()) && existsSync(folder.toLowerCase());
+
+test('Of two folders whose names differ in case alone, each has the desk chosen for it', async (t) => {
+  const { desks, folder, deskOf } = desksOf({ upper: { startedIn: 'App' }, lower: { startedIn: 'app' } });
+  if (isBlindToCase(folder('App'))) return t.skip('these two are one folder here');
+
+  await desks.create('upper', 'Release');
+  await desks.create('lower', 'Ideas');
+
+  assert.deepEqual([(await deskOf('upper'))?.name, (await deskOf('lower'))?.name], ['Release', 'Ideas']);
+});
+
+// They kept what is chosen for a folder under its path in one case, on Linux too.
+test('The desk that an older version has as chosen for a folder is found, but not for a folder of another case', async (t) => {
+  const { desks, registry, folder, deskOf } = desksOf({ session: { startedIn: 'App' }, other: { startedIn: 'shop' } });
+  const [chosen, next] = [deskPathIn(folder('elsewhere'), 'Release'), deskPathIn(folder('elsewhere'), 'Next')];
+  for (const [path, name] of [[chosen, 'Release'], [next, 'Next']]) await createDeskFiles().make(String(path), String(name));
+  const older = folder('App').replaceAll('\\', '/').toLowerCase();
+  mkdirSync(join(registry, '..'), { recursive: true });
+  const keep = () => writeFileSync(registry, JSON.stringify({ workspaces: {}, folders: { [older]: chosen }, recent: [] }));
+  keep();
+
+  const found = (await deskOf('session'))?.name;
+  await desks.choose('session', next);
+  const kept = JSON.parse(readFileSync(registry, 'utf8'));
+
+  assert.deepEqual([found, (await deskOf('session'))?.name, Object.values(kept.folders)], ['Release', 'Next', [next]]);
+  assert.deepEqual(kept.recent, [next, chosen], 'the desk left is offered next');
+  if (isBlindToCase(folder('App'))) return t.skip('there is no other folder of that path here');
+  keep();
+  mkdirSync(older, { recursive: true });
+  assert.equal(await deskOf('session'), undefined);
+});
+
 // The name of a desk may be a link to a place that is not there now.
 test('A name with no desk behind it is passed over, for the next desk or a new one', { timeout: 20_000 }, async (t) => {
   const { desks, folder, notesOf, deskOf } = desksOf({ plain: { startedIn: 'notes' } });
