@@ -1,8 +1,9 @@
 // @ts-check
 // The desk beside the session shown: its notes and the files pinned, first in the session's outline, under the name of the
 // desk, by which another is taken up (desk-view.js). A note set apart is written in the side panel, and the history of the
-// notes is there too. The panel has them still once their session is left: whatever becomes of a note, and wherever, shows
-// there as long as the page is open.
+// notes is there too. Both stay in the panel when their session is left: so the panel is told of each change to the notes of a
+// session once opened, whoever makes it, for as long as the page is open. The sessions at one desk have its notes in common
+// (viewer-store.js: haveInCommon).
 import { deskRefusalOf, parseDeskState } from '../model/desks.js';
 import { noteFilePath, parseFileCreated } from '../model/notes.js';
 import { scopesOf } from '../model/pins.js';

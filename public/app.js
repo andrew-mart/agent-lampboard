@@ -1,6 +1,7 @@
 // @ts-check
 // The page put together: what there is on it, what each part is given of the others, and who is told what. What a part does is
 // in its own file. The address names what is shown: a session, #/<id>, or the terminal of a herdr pane, #/pane/<id>.
+// A part that needs one made further down is given a function that looks for it, called only once that one is there.
 import { afterLook } from './model/after-look.js';
 import { parseSkills } from './model/command-suggest.js';
 import { askerNames } from './model/composer.js';
@@ -64,7 +65,7 @@ import { createTabSwitcher } from './view/tab-switcher.js';
 import { createTasksView } from './view/tasks-view.js';
 import { createTerminals } from './view/terminal-view.js';
 import { createUsageRows } from './view/usage-rows.js';
-import { browsed, browsedProjectAt, projectAt } from './view/viewer-files.js';
+import { browsedProjectAt, lookAt, projectAt } from './view/viewer-files.js';
 import { createVoiceDock } from './view/voice.js';
 import { lockPageZoom } from './view/zoom-lock.js';
 
@@ -322,12 +323,13 @@ document.body.append(tabSwitcher.element);
 const pathOpener = createPathOpener({
   folders: machine.then(({ browse }) => browse),
   foldersElsewhere: otherComputers.browse,
-  look: browsed,
+  look: lookAt,
   openFile: filePanel.open,
   openFolder: (path) => filePanel.showProject(browsedProjectAt(path)),
   iconOf,
 }, overlays);
 const sidebar = createSidebar({ layout, state, herdr, folders, address, pathButton: pathOpener.button }, overlays);
+// after the table of the open tabs (sidebar.js), which is after the switcher: open at once, the later one lies over the others
 document.body.append(pathOpener.element);
 const tabBar = createTabBar({
   carryOut: herdr.carryOut,

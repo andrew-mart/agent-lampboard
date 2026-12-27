@@ -59,7 +59,7 @@ export function createSettings(keepPlace) {
     remember(`viewer.${key}`, value);
     keepPlace(applyAll);
   };
-  /** Another window of the browser may have chosen some of them meanwhile. */
+  /** All of them, not only the one just chosen: another window of the browser may have chosen others meanwhile. */
   const applyAll = () => {
     const root = document.documentElement;
     const theme = get('theme');
