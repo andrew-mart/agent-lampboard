@@ -3,6 +3,7 @@
 // commands in its terminal. Here a session's terminal is given one command at a time, and the prompts the page sent are
 // remembered. Where the session runs is told by session-panes.js; how a command is carried out is each agent's own
 // (agents.js): claude-terminal.js, codex-terminal.js, agy-terminal.js.
+import { onOneLine } from '../public/model/herdr.js';
 import { paneTerminal } from './agent-terminal.js';
 import { toldOf } from './dialog-answer.js';
 import { toTerminalInput } from './herdr.js';
@@ -48,7 +49,7 @@ import { toTerminalInput } from './herdr.js';
  * @property {(text: string) => Promise<void>} takeOut — out of the box, where it holds this and nothing else
  * @property {(asked: QueueAsked) => Promise<TakeBackOutcome>} takeBackQueue
  * @property {() => Promise<ClearInputOutcome>} clearInput
- * @property {(question: string) => Promise<BtwReply>} btw
+ * @property {(question: string) => Promise<BtwReply>} btw — question: on one line
  * @property {(question: string) => Promise<BtwReply>} [resumeBtw] - the answer read off the panel open for the question
  * @property {(answer: import('../public/model/dialog.js').DialogAnswer, menu: RewindMenu) => Promise<AnswerOutcome>} answer
  * @property {() => Promise<ArchiveReply>} [archiveSide]
@@ -218,9 +219,10 @@ export function createComposer({ herdr, panes, agents }) {
      * @returns {Promise<BtwReply>}
      */
     async btw(sessionId, question) {
-      if (question.trim() === '') return { ok: false, error: 'empty' };
-      const reply = drive(sessionId, (session) => session.btw(question));
-      asidesAnswered.set(sessionId, { question, reply });
+      const asked = asideOf(question);
+      if (asked === '') return { ok: false, error: 'empty' };
+      const reply = drive(sessionId, (session) => session.btw(asked));
+      asidesAnswered.set(sessionId, { question: asked, reply });
       try {
         return await reply;
       } finally {
@@ -236,9 +238,10 @@ export function createComposer({ herdr, panes, agents }) {
      * @returns {Promise<BtwReply>}
      */
     resumeBtw(sessionId, question) {
+      const asked = asideOf(question);
       const answering = asidesAnswered.get(sessionId);
-      if (answering !== undefined && answering.question === question) return answering.reply;
-      return drive(sessionId, async (session) => session.resumeBtw?.(question) ?? { ok: false, error: 'panel-closed' });
+      if (answering !== undefined && answering.question === asked) return answering.reply;
+      return drive(sessionId, async (session) => session.resumeBtw?.(asked) ?? { ok: false, error: 'panel-closed' });
     },
     /**
      * An answer to the choice the agent waits for — Claude Code's AskUserQuestion dialog, what Codex asks — typed as the
@@ -276,6 +279,11 @@ export function createComposer({ herdr, panes, agents }) {
      */
     rewind: (sessionId, request) => drive(sessionId, (session) => session.rewind(request)),
   };
+}
+
+/** A side question as it is asked in the terminal: a command is one line, and Enter in it would ask too early. @param {string} question */
+function asideOf(question) {
+  return onOneLine(toTerminalInput(question));
 }
 
 /**

@@ -185,7 +185,7 @@ test('driveAgyBtw_Should_ExpandTruncatedAnswer_ScrollToEnd_UnwrapAndDismissWithE
   // columns 32 => wrap width = 32 - 7 = 25: lines 0, 3, 5 wrap onto 1, 4, 6; short lines and table stay separate
   const agy = fakeAgy({ answer, preview: 5, height: 8, columns: 32 });
 
-  const outcome = await driveAgyBtw(agy.terminal, 'is 955k\nrevenue?');
+  const outcome = await driveAgyBtw(agy.terminal, 'is 955k revenue?');
 
   assert.deepEqual(
     { outcome, open: agy.state.overlay !== undefined, typed: agy.state.typed, usedEsc: agy.state.keys.includes('esc'), usedTab: agy.state.keys.includes('tab'), lastKey: agy.state.keys.at(-1) },

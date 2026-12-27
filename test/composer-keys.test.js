@@ -812,6 +812,18 @@ test('A prompt that quotes a question is sent', async () => {
   assert.deepEqual([await agyIs('busy')(terminal).send(session, prompt), terminal.sent], [{ ok: true, pane: 'w1:p1' }, [prompt, 'enter']]);
 });
 
+// Its command is one line: a line break in it would ask before the question is whole. An Esc copied with the colours of a log shows
+// nowhere in the box: the question was looked for there with it, and not asked
+for (const agent of agents) {
+  test(`${agent}: a side question is asked on one line, with nothing in it that is a key`, async () => {
+    const terminal = atWork[agent].starts();
+
+    await atWork[agent].over(terminal).btw(session, 'is it \u001b[31mdry?\n\nor  wet ');
+
+    assert.equal(terminal.sent[0], '/btw is it [31mdry? or wet');
+  });
+}
+
 // A side question of many words is taken for a paste, and a paste is a prompt to the agent, no command: it is not entered, to go
 // into the conversation, but taken out again
 test('A side question too long for a command is not sent as a prompt', async () => {

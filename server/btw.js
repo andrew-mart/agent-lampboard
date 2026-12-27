@@ -35,12 +35,10 @@ const maxScrolls = 1000;
 
 /**
  * @param {import('./agent-terminal.js').AgentTerminal} terminal
- * @param {string} question
+ * @param {string} asked — on one line
  * @returns {Promise<BtwOutcome>}
  */
-export async function driveBtw(terminal, question) {
-  // the box takes one line: Enter in it would ask too early
-  const asked = question.replace(/\s+/g, ' ').trim();
+export async function driveBtw(terminal, asked) {
   const screen = await withBoxUncovered(terminal);
   const box = screen === undefined ? undefined : inputBox(screen);
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
@@ -55,11 +53,10 @@ export async function driveBtw(terminal, question) {
  * The answer of a side question already asked, read off the panel still open for it: nothing is typed. With none open
  * for it, nothing is pressed either — Esc in the prompt box would stop Claude's turn.
  * @param {import('./agent-terminal.js').Terminal} terminal
- * @param {string} question
+ * @param {string} asked — on one line
  * @returns {Promise<BtwOutcome>}
  */
-export async function readBtw(terminal, question) {
-  const asked = question.replace(/\s+/g, ' ').trim();
+export async function readBtw(terminal, asked) {
   const screen = await terminal.read();
   if (screen === undefined || sidePanel(screen, asked) === undefined) return { ok: false, error: 'panel-closed' };
   return answerOf(terminal, asked);

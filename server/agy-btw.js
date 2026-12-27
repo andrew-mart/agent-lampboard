@@ -53,11 +53,10 @@ const maxScrolls = 200;
  * Ask a side question in agy's terminal via /btw, expand/scroll if needed, recover Markdown from ANSI when available,
  * unwrap wrapped prose lines, and dismiss the overlay with Enter so the terminal is left clean.
  * @param {import('./agent-terminal.js').AgentTerminal & import('./agent-terminal.js').StyledTerminal} terminal
- * @param {string} question
+ * @param {string} asked — on one line
  * @returns {Promise<import('./btw.js').BtwOutcome>}
  */
-export async function driveAgyBtw(terminal, question) {
-  const asked = question.replace(/\s+/g, ' ').trim();
+export async function driveAgyBtw(terminal, asked) {
   const screen = await withAgyBtwClosed(terminal);
   const box = screen === undefined ? undefined : agyInputBox(screen);
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
@@ -71,11 +70,10 @@ export async function driveAgyBtw(terminal, question) {
  * Read the answer of a /btw question already open in agy's terminal (e.g. after a reload or reconnect): nothing is
  * typed, and nothing is pressed if no overlay for that question is open.
  * @param {import('./agent-terminal.js').StyledTerminal} terminal
- * @param {string} question
+ * @param {string} asked — on one line
  * @returns {Promise<import('./btw.js').BtwOutcome>}
  */
-export async function readAgyBtw(terminal, question) {
-  const asked = question.replace(/\s+/g, ' ').trim();
+export async function readAgyBtw(terminal, asked) {
   const screen = await terminal.read();
   if (screen === undefined || agySidePanel(screen, asked) === undefined) return { ok: false, error: 'panel-closed' };
   return answerOf(terminal, asked);
