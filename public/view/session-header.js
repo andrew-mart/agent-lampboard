@@ -7,7 +7,6 @@
 import { pollWhileShown } from './polling.js';
 import { formatTokens } from '../model/format.js';
 import { contextGauge, modelName } from '../model/session-facts.js';
-import { refusalIn, tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -474,53 +473,4 @@ function tablesRow(tables, rerender) {
  */
 function folderName(path) {
   return path.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? path;
-}
-
-/**
- * What the page may do with the viewer's computer, in the order of the menu; phrase: the words of it, in the middle of
- * a sentence.
- * @type {readonly Readonly<{ action: 'sleep' | 'hibernate', phrase: (computer: string) => string }>[]}
- */
-const powerActions = [
-  { action: 'sleep', phrase: (computer) => `put ${computer} to sleep` },
-  { action: 'hibernate', phrase: (computer) => `hibernate ${computer}` },
-];
-
-/**
- * The viewer's computer put to sleep or hibernated from the view menu — only what the viewer's machine reply names it for.
- * @param {Promise<import('../model/machine.js').Machine | undefined>} machine
- */
-export function powerButtons(machine) {
-  const group = h('span', { className: 'head-power', attrs: { hidden: '' } });
-  void machine.then((viewer) => {
-    if (viewer === undefined) return group.remove();
-    for (const { action, phrase } of powerActions) {
-      const computer = viewer[action];
-      if (computer !== undefined) group.append(powerButton(viewer.instance, action, phrase(computer)));
-    }
-    if (group.childElementCount === 0) return group.remove();
-    group.hidden = false;
-  });
-  return group;
-}
-
-/**
- * @param {string} instance — the run of the viewer the page is of
- * @param {'sleep' | 'hibernate'} action
- * @param {string} phrase
- */
-function powerButton(instance, action, phrase) {
-  const sentence = `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}`;
-  const title = `${sentence}…`;
-  const button = h('button', { className: `icon-button head-${action}`, title, attrs: { type: 'button', 'aria-label': title } }, [icon(action), h('span', { className: 'head-tool-label', text: title })]);
-  button.addEventListener('click', () => {
-    if (!window.confirm(`${sentence}?\n\nAll work on this PC will pause. The viewer will disconnect until the PC wakes up.`)) return;
-    button.disabled = true;
-    void tellViewer(`/api/${action}`, { instance, confirm: true }).then((answer) => {
-      button.disabled = false;
-      // a computer falling asleep takes the connection with it: no answer is what success looks like from another device
-      if (answer !== undefined && refusalIn(answer) !== undefined) window.alert(`Could not ${phrase}. The viewer's log may tell why.`);
-    });
-  });
-  return button;
 }

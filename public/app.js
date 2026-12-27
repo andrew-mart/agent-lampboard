@@ -38,15 +38,15 @@ import { parseEndings, parseMemory } from './model/open-tabs.js';
 import { createOpenTabs } from './view/open-tabs.js';
 import { createOtherComputers } from './view/other-computers.js';
 import { createPathOpener } from './view/path-opener.js';
+import { createComputer } from './view/computer.js';
 import { createSystemMeters } from './view/system-meters.js';
-import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
 import { afterLook } from './model/after-look.js';
 import { createChime } from './view/chime.js';
 import { createHerdrCatchUp } from './view/herdr-catch-up.js';
 import { mountTerminal } from './view/terminal-view.js';
 import { openOfflineStore } from './view/offline-store.js';
 import { createRewindDialog } from './view/rewind-dialog.js';
-import { createPaneHeader, createSessionHeader, powerButtons } from './view/session-header.js';
+import { createPaneHeader, createSessionHeader } from './view/session-header.js';
 import { createSettings } from './view/settings.js';
 import { createDocDock } from './view/doc-dock.js';
 import { rewindMessage } from './model/rewind.js';
@@ -62,7 +62,7 @@ import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js
 import { createNotesEditing } from './view/note-editor.js';
 import { createDesks } from './view/session-desk.js';
 import { fileLinkTarget } from './view/file-links.js';
-import { h } from './view/dom.js';
+import { h, isNarrow } from './view/dom.js';
 import { createFilePanel } from './view/file-panel.js';
 import { parseBranchChanges, parseFileDiff } from './model/branch-changes.js';
 import { projectOfFile } from './model/project.js';
@@ -71,10 +71,6 @@ import { createFileIcons } from './view/file-icons.js';
 import { parseMachine } from './model/machine.js';
 import { parseComputersNow } from './model/computers.js';
 import { tabName } from './model/tab-name.js';
-import { vscodeAddress } from './model/vscode.js';
-import { createEditorOpener, createPlaceFinder } from './view/editor-opener.js';
-import { createVsCodeOpener } from './view/vscode-opener.js';
-import { onComputer } from './view/on-computer.js';
 import { relabelTables } from './view/markdown.js';
 import { createResizer, restoreWidth } from './view/resizer.js';
 import { icon } from './view/icons.js';
@@ -109,8 +105,6 @@ import { lockPageZoom } from './view/zoom-lock.js';
 const toldEveryMs = 60_000;
 /** The account's usage is asked about this often: it is read anew at most with every reply of Claude. */
 const usageEveryMs = 60_000;
-/** How busy the viewer's computer is, asked this often. */
-const systemEveryMs = 3000;
 
 const list = byId('session-list', HTMLElement);
 const search = byId('search', HTMLInputElement);
@@ -135,8 +129,6 @@ const usageFoldsKey = 'viewer.usageFolds';
 foldUsageMeters(byId('usage-rows', HTMLElement), { read: () => readStorage(usageFoldsKey), write: (value) => writeStorage(usageFoldsKey, value) });
 /** What is open over the page, and in what order: Escape closes the one opened last (view/overlays.js). */
 const overlays = createOverlays();
-/** How busy the viewer's computer is, in the corner of the tabs' row (view/system-meters.js). */
-const systemMeters = createSystemMeters({ readProcesses }, overlays);
 const updateNotice = createUpdateNotice();
 createUnsavedNotice();
 // Out of the viewer's reach — the computer is off — the page shows what it saved: the session list and the sessions'
@@ -181,7 +173,7 @@ drawers.closeOnLinksIn(byId('sidebar', HTMLElement));
 const address = createPageAddress({ location, history: pages });
 address.followLinksIn(document);
 /** Whether a phone shows a session, nothing slid in over it: a swipe from an edge slides in what is there. */
-const swipeOpens = () => matchMedia('(max-width: 820px)').matches && document.documentElement.dataset.view === 'session' && !drawers.isOpen();
+const swipeOpens = () => isNarrow() && document.documentElement.dataset.view === 'session' && !drawers.isOpen();
 watchTableScroll(window);
 watchEdgeSwipe(window, {
   fromLeft: () => {
@@ -197,7 +189,7 @@ watchEdgeSwipe(window, {
 // a drawer slid in closes by a swipe back toward its side: the session list to the left, the outline to the right
 watchCloseSwipe(window, {
   side: () => {
-    if (!matchMedia('(max-width: 820px)').matches) return undefined;
+    if (!isNarrow()) return undefined;
     const shown = drawers.shown();
     return shown === 'sessions' ? 'left' : shown === 'outline' ? 'right' : undefined;
   },
@@ -268,6 +260,10 @@ window.addEventListener('storage', ({ key }) => {
  * parts a path — asked before the page is made, which waits for it.
  */
 const machine = askViewer('/api/machine').then(parseMachine);
+/** That computer: how busy it is, what is opened there, its power. */
+const computer = createComputer(machine);
+/** How busy it is, in the corner of the tabs' row. */
+const systemMeters = createSystemMeters({ readProcesses: computer.load.readProcesses }, overlays);
 /** The folders of its computer to open a new workspace or a new tab in. */
 const folders = createFolders(machine, () => state.now().history);
 /** The other computers whose files open here. */
@@ -285,10 +281,6 @@ const layout = byId('layout', HTMLElement);
 // a file's project: the open session's folder when the file is in it, else the file's own folder
 // files' icons, Material Icon Theme's: its light theme's own on the light page
 const iconOf = createFileIcons({ light: () => document.documentElement.dataset.theme === 'light' || (document.documentElement.dataset.theme !== 'dark' && !window.matchMedia('(prefers-color-scheme: dark)').matches) });
-// where the browser is — on the viewer's computer or not — found out once for the page
-const places = createPlaceFinder(machine);
-// VS Code: the computer's own from a browser on it, else VS Code in the browser
-const vscodeOpener = createVsCodeOpener({ places, desktop: openDesktopVsCode, web: openWebVsCode });
 /** The documents the side panel showed, put away under the feed as cards to open again, in any session (doc-dock.js). */
 const dock = createDocDock({ docs: () => filePanel.docs(), open: (key) => filePanel.showDoc(key), close: (key) => filePanel.forgetDoc(key), iconOf: (name) => iconOf(name, 'file', false) });
 /** What the notes are written in, and the markdown files in the side panel. */
@@ -313,9 +305,7 @@ const filePanel = createFilePanel({
   folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) },
   markdownEditor: notesEditing.markdownFile,
   notesEngine: notesEditing.engine,
-  editor: createEditorOpener(machine, places),
-  vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)),
-  fileManager: { places, show: (path) => void openFileManager({ path }) },
+  ...computer.file,
   computers: otherComputers,
   pins: desks.pins,
   iconOf,
@@ -331,13 +321,12 @@ settings.onChange('notes', () => {
 // On a phone the side panel is a sheet over the session: pulled down by its top it follows the finger, and drawn far
 // enough it is put away — its document docked under the feed, to come back from there
 const sidePanel = byId('file-panel', HTMLElement);
-const panelIsSheet = () => matchMedia('(max-width: 820px)').matches;
 watchPullDown(filePanel.top, {
   follow: (down) => {
-    sidePanel.style.transform = down > 0 && panelIsSheet() ? `translateY(${down}px)` : '';
+    sidePanel.style.transform = down > 0 && isNarrow() ? `translateY(${down}px)` : '';
   },
   pulled: () => {
-    if (panelIsSheet()) filePanel.close();
+    if (isNarrow()) filePanel.close();
   },
 });
 /** @type {import('./view/resizer.js').PanelWidth} */
@@ -460,7 +449,13 @@ feedHub.onChanged((topics) => {
   herdr.changed(topics);
 });
 pollWhileShown(window, { ask: refreshUsage, everyMs: usageEveryMs, first: 'now' });
-pollWhileShown(window, { ask: askForMeters, told: systemMeters.show, everyMs: systemEveryMs, first: 'now' });
+pollWhileShown(window, {
+  // a phone's screen has no room for them there: it shows them in a session's details, asked for while those are open
+  ask: async (patience) => (isNarrow() ? undefined : computer.load.read(patience)),
+  told: systemMeters.show,
+  everyMs: computer.load.everyMs,
+  first: 'now',
+});
 // The page itself opens from the browser's copy when the viewer is out of reach (sw.js); the browser is asked to keep
 // the saved copies rather than clear them to make room.
 if ('serviceWorker' in navigator) {
@@ -512,7 +507,7 @@ function createPage() {
   const historyView = createHistoryView({
     open: (id) => {
       // on a narrow screen the panel covers the feed
-      if (matchMedia('(max-width: 820px)').matches) filePanel.close();
+      if (isNarrow()) filePanel.close();
       address.go(`#/${id}`);
     },
     reopen: (session) => herdr.carryOut('reopenSession', { session }),
@@ -696,10 +691,10 @@ function createPage() {
     const keepLit = keepLitButtonFor(opened);
     // a tab with nothing running in it offers to go on with its conversation, under the terminal's name
     const going = createContinueButton((tab) => herdr.carryOut('continueTab', { tab }));
-    const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs }, overlays);
-    const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
-    const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
-    const navigation = [headGroup([tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, fileManager])];
+    const system = createSystemRow({ page: window, ...computer.load }, overlays);
+    const [tabHistory, branchChanges, { inVsCode, inFileManager }] = [historyButton(historyView), changesButton(opened), computer.folderButtons(folder)];
+    const folds = [tabHistory, branchChanges, herdrTab.button, inFileManager].map(labelled);
+    const navigation = [headGroup([tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, inFileManager])];
     const header = createPaneHeader({
       paneId,
       title,
@@ -710,8 +705,8 @@ function createPage() {
       navigation,
       folds,
       tools: settings.controls(),
-      rare: [...settings.rareControls(), powerButtons(machine)],
-      rareOpeners: [labelled(vscode)],
+      rare: [...settings.rareControls(), computer.powerButtons()],
+      rareOpeners: [labelled(inVsCode)],
       details: [system.row],
       going: going.element,
     }, overlays);
@@ -848,17 +843,17 @@ function createPage() {
       onOpen: () => headerRef?.closeDetails(),
     }, overlays);
     // how busy the viewer's computer is, on a phone: the tabs' row there has no room for it
-    const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs }, overlays);
+    const system = createSystemRow({ page: window, ...computer.load }, overlays);
     const keepLit = keepLitButtonFor(opened);
     const folder = () => sessionPlace(id, state.now()).cwd;
     // from the conversation outward: the side panels of this conversation, its tab, its branch, its project; then where
     // the session runs and its folder lie, opened outside the page
     // those used less on a phone fold into the view menu there, with the words of what they do, for the title to have room
-    const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
-    const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
+    const [tabHistory, branchChanges, { inVsCode, inFileManager }] = [historyButton(historyView), changesButton(opened), computer.folderButtons(folder)];
+    const folds = [tabHistory, branchChanges, herdrTab.button, inFileManager].map(labelled);
     // a Codex thread's side conversation open beside it, a side conversation's thread — and Archive (side-buttons.js)
     const sides = sideButtons(id, { go: (target) => address.go(`#/${target}`), archive: () => herdr.archiveSide(id), titleOf: (session) => listedSession(session, state.now())?.title });
-    const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, sides.archive, fileManager])];
+    const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, sides.archive, inFileManager])];
     const outlineElement = h('aside', { className: 'outline', attrs: { 'aria-label': 'Outline' } });
     const outline = createOutline({
       element: outlineElement,
@@ -921,8 +916,8 @@ function createPage() {
       navigation,
       folds,
       tools: settings.controls(),
-      rare: [...settings.rareControls(), powerButtons(machine)],
-      rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])],
+      rare: [...settings.rareControls(), computer.powerButtons()],
+      rareOpeners: [labelled(inVsCode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])],
       chips: sides.chips,
       details: [restart.row, system.row],
       modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel },
@@ -1313,31 +1308,6 @@ async function keepPageForOffline() {
 }
 
 /**
- * How busy the viewer's computer is, for the tabs' corner; nothing while the viewer does not tell.
- * @param {Patience} patience
- */
-async function askForMeters(patience) {
-  // a phone's screen has no room for them there: it shows them in a session's details, asked for while those are open
-  // (view/system-row.js)
-  return matchMedia('(max-width: 820px)').matches ? undefined : readSystem(patience);
-}
-
-/**
- * The viewer's computer's processes, the busiest with a resource first — a meter of it pressed; nothing while the viewer
- * does not tell.
- * @param {import('./model/system-usage.js').Resource} by
- * @param {Patience} patience
- */
-async function readProcesses(by, patience) {
-  return parseSystemProcesses(await askViewer('/api/system/processes', { by }, patience));
-}
-
-/** How busy the viewer's computer is now; nothing while the viewer does not tell. @param {Patience} patience */
-async function readSystem(patience) {
-  return parseSystemUsage(await askViewer('/api/system', {}, patience));
-}
-
-/**
  * The account's usage beside the viewer's name: the 5-hour window and the week, when each resets on hover — Claude's,
  * Codex's under it while Codex is in use, and Antigravity CLI's while its status line drops it, each row marked with its
  * agent's mark then. Hidden until read; kept as it is while the viewer is out of reach.
@@ -1448,77 +1418,6 @@ function openedQuery(opened) {
 async function fetchBranch(opened, patience) {
   const answer = await askViewer('/api/branch', openedQuery(opened), patience);
   return isRecord(answer) ? text(answer.branch) : undefined;
-}
-
-/**
- * The button over a session that opens its folder in VS Code — the computer's own from a browser on the viewer's
- * computer, else VS Code in the browser in a tab of its own — when the viewer runs VS Code (--vscode); hidden otherwise.
- * @param {() => string | undefined} folder — the session's folder now: /cd moves it
- * @returns {HTMLButtonElement}
- */
-function vscodeButton(folder) {
-  const button = iconButton('code');
-  button.classList.add('head-vscode');
-  button.title = "Open the session's folder in VS Code";
-  button.setAttribute('aria-label', button.title);
-  button.hidden = true;
-  void machine.then((known) => {
-    button.hidden = known?.vscode !== true;
-  });
-  button.addEventListener('click', () => {
-    const cwd = folder();
-    if (cwd !== undefined) vscodeOpener.open({ folder: cwd });
-  });
-  return button;
-}
-
-/**
- * The button over a session that opens its folder in the computer's file manager — Explorer, Finder — from a browser
- * on the viewer's computer only.
- * @param {() => string | undefined} folder — the session's folder now: /cd moves it
- * @returns {HTMLButtonElement}
- */
-function fileManagerButton(folder) {
-  const button = iconButton('folder-open');
-  button.classList.add('head-file-manager');
-  button.title = "Open the session's folder in the computer's file manager";
-  button.setAttribute('aria-label', button.title);
-  onComputer(button, places, () => {
-    const cwd = folder();
-    if (cwd !== undefined) void openFileManager({ folder: cwd });
-  });
-  return button;
-}
-
-/**
- * A folder opened by the viewer in the computer's file manager, or a file shown there in its folder.
- * @param {{ folder: string } | { path: string }} target
- */
-async function openFileManager(target) {
-  await tellViewer('/api/folder/open', target);
-}
-
-/**
- * VS Code in the browser, in a tab of its own: at a folder, or at a file's project — the viewer finds it and sends the
- * tab on — with the file at its line.
- * @param {import('./view/vscode-opener.js').VsCodeTarget} target
- */
-function openWebVsCode(target) {
-  if ('folder' in target) {
-    window.open(vscodeAddress(target.folder), '_blank', 'noopener');
-    return;
-  }
-  const asked = new URLSearchParams({ path: target.path, ...(target.line === undefined ? {} : { line: String(target.line) }) });
-  window.open(`/api/vscode/open?${asked}`, '_blank', 'noopener');
-}
-
-/**
- * The computer's own VS Code opened by the viewer: at a folder, or at a file's project with the file at its line.
- * @param {import('./view/vscode-opener.js').VsCodeTarget} target
- * @returns {Promise<boolean>} — whether it started
- */
-async function openDesktopVsCode(target) {
-  return refusalIn(await tellViewer('/api/vscode/desktop', target)) === undefined;
 }
 
 /**
