@@ -14,6 +14,16 @@ test('request_Should_SendMethodAndParams_AndGiveResult', async (t) => {
   assert.deepEqual(herdr.requests, [{ method: 'pane.send_text', params: { pane_id: 'w2:p2', text: 'ls\r' } }]);
 });
 
+// A long reply comes in pieces, and a piece may end in the middle of a letter
+test('request_Should_GiveEveryLetterOfALongReplyWhole', async (t) => {
+  const text = 'Привет, «сад» — 3 €\n'.repeat(20_000);
+  const herdr = await listeningHerdr(t, () => ({ result: { text } }));
+
+  const reply = await createHerdrSocket(herdr.socketPath).request('pane.read', { pane_id: 'w2:p2' });
+
+  assert.ok(reply.ok && JSON.stringify(reply.result) === JSON.stringify({ text }), 'the text came as herdr sent it');
+});
+
 // herdr serves one connection at a time: a second one opened meanwhile waits for it (a tenth of a second on Windows)
 test('request_Should_AskOneAtATime_InOrderAsked', async (t) => {
   const herdr = await listeningHerdr(t, (request) => ({ result: { echo: request.params.n } }));
