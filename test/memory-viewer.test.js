@@ -101,6 +101,8 @@ const questions = [
   ['POST /api/notes', { ...there, change: { action: 'burn' } }],
   ['GET /api/notes/history', there],
   ['POST /api/notes/move', { ...there, id: 'Release-0', to: '/home/ann/.desks/Ideas.json' }],
+  // told again, its answer lost
+  ['POST /api/notes/move', { ...there, id: 'Release-0', to: '/home/ann/.desks/Ideas.json' }],
   ['POST /api/notes/move', { ...there, id: 'Release-0', to: '/home/ann/.desks/None.json' }],
   // back again, with other words in it, it goes to the desk that has it
   ['POST /api/notes', { ...there, change: { action: 'add', note: { id: 'Release-0', text: 'Ask Ben again', at: todo.at, shown: 'panel' } } }],

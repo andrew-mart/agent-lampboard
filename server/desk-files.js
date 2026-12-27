@@ -211,7 +211,10 @@ export function createDeskFiles() {
           given = now;
           return withNoteChange(held, { action: 'remove', id });
         });
-        return desk === undefined ? undefined : { left: given.length === 0 ? undefined : desk.notes };
+        if (desk === undefined) return undefined;
+        // it may have been moved before, and the answer lost on the way
+        const isThere = given.length > 0 || (await fileAt(to).read())?.notes.some((note) => note.id === id) === true;
+        return { left: isThere ? desk.notes : undefined };
       }),
   };
 }

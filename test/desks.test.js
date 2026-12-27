@@ -408,6 +408,15 @@ for (const { what, act, become } of /** @type {Meanwhile[]} */ ([
   });
 }
 
+// Its answer was lost on the way, and the reader asks for it again. It is not to be told that the note was not moved
+test('A note moved once more to the desk that it was moved to is told to be moved', async () => {
+  const { move, shown } = await noteToMove();
+
+  const answers = [await move(), await move()];
+
+  assert.deepEqual([answers.map((left) => left?.map(({ text }) => text)), await shown()], [[['Keep'], ['Keep']], 'Keep / Rent, Food']);
+});
+
 // Each move holds the desk that the note leaves, and waits for the one it goes to: at once, the two would wait for each other.
 test("Two notes that go to each other's desks at once both get there", { timeout: 20_000 }, async () => {
   const { desks, folder, move, shown } = await noteToMove();
