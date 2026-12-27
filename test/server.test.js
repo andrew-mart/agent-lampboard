@@ -1753,6 +1753,29 @@ test('A change refused and told again under its id is looked at anew, though it 
   assert.deepEqual([pinned.status, JSON.parse(pinned.body).session.length], [200, 1]);
 });
 
+// It names the file of the desk and says what is wrong with it: over 1 KB the answer is gzipped before it goes
+test('A change that the viewer failed at is made once it is told again, though the answer that said so was a long one', async (t) => {
+  const { port, work } = await withServer(t);
+  t.mock.method(console, 'error', () => undefined);
+  const deep = join(work, 'd'.repeat(200), 'e'.repeat(200));
+  await mkdir(deep, { recursive: true });
+  /** @param {string} address @param {Record<string, unknown>} told @param {Record<string, string>} [headers] */
+  const tell = (address, told, headers = {}) => post(port, address, { ...pageHeaders(port), ...headers }, JSON.stringify({ session: sessionId, ...told }));
+  await tell('/api/desk', { action: 'create', name: 'Release' });
+  await tell('/api/desk', { action: 'move', folder: deep });
+  const file = join(deep, '.desks', 'Release.json');
+  const whole = await readFile(file, 'utf8');
+  const change = () => tell('/api/notes', { change: { action: 'add', note } }, { 'accept-encoding': 'gzip', 'x-viewer-change': 'c1' });
+
+  await writeFile(file, '<<<<<<< HEAD');
+  const failed = await change();
+  await writeFile(file, whole);
+  const again = await change();
+
+  const { notes } = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual([failed.status, again.status, notes], [500, 200, [note]]);
+});
+
 // Two tabs tell the same change, which one of them had kept waiting: the second one waits for what becomes of the first
 test('A change that is refused is refused as well to who tells it meanwhile', async (t) => {
   const pc = await viewerOnPc(t, (_, response) => {

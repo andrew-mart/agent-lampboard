@@ -112,7 +112,7 @@ export function keptAddresses({ state, desks, computersOf }) {
       } catch (error) {
         if (!isTrouble(error)) throw error;
         const { current } = await desks.state(asked.session);
-        sendJson(asked.response, { ok: false, error: 'viewer-failed', desk: current?.path, why: error.message }, 500);
+        await sendJson(asked.response, { ok: false, error: 'viewer-failed', desk: current?.path, why: error.message }, 500);
       }
     };
   }
