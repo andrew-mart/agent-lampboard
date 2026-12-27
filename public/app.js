@@ -14,12 +14,10 @@ import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
 import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
-import { createAsideStore } from './view/aside-store.js';
+import { createPromptBoxes } from './view/prompt-box.js';
 import { foldUsageMeters } from './view/usage-folds.js';
 import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
-import { createAttachmentStore } from './view/attachment-store.js';
 import { continueOffer, createContinueButton } from './view/continue-button.js';
-import { createSendingStore } from './view/sending-store.js';
 import { listenForCopies } from './view/markdown-copy.js';
 import { commandOf } from './view/command-mentions.js';
 import { pointText } from './view/point-replies.js';
@@ -73,7 +71,6 @@ import { showPicturesPressed } from './view/picture.js';
 import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
 import { createNotesView } from './view/notes-view.js';
 import { createDeskView } from './view/desk-view.js';
-import { browserLocks, browserStorage, createOutbox, waitingSessions } from './view/outbox.js';
 import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
 import { deskRefusalOf, parseDeskState } from './model/desks.js';
@@ -221,7 +218,7 @@ const offlineNotice = createOfflineNotice();
 const connection = createConnection((online) => {
   offlineNotice.hidden = online;
   page.renderList();
-  if (online) sendWaitingElsewhere(page.openId());
+  if (online) page.sendWaiting();
 });
 
 // In the iPhone's home-screen app another session takes the place of the one shown, with no page to go back to: the
@@ -305,7 +302,7 @@ const feedsHeldMostMs = 2000;
 const recentTabsKept = 40;
 const page = createPage();
 // prompts left waiting by a page closed out of the viewer's reach go as this one opens
-sendWaitingElsewhere(page.openId());
+page.sendWaiting();
 const layout = byId('layout', HTMLElement);
 // a file's project: the open session's folder when the file is in it, else the file's own folder
 // files' icons, Material Icon Theme's: its light theme's own on the light page
@@ -456,8 +453,16 @@ void moveLocalBookmarksToServer()
     });
   });
 const workspacesPoll = pollWhileShown(window, { ask: () => page.refreshWorkspaces(), everyMs: toldEveryMs, first: 'now' });
-// herdr's layout comes with the answers seen and kept: told any of them changed, the three are asked for
-const herdrPoll = pollWhileShown(window, { ask: () => page.refreshHerdr(), everyMs: toldEveryMs, first: 'now' });
+// herdr's layout comes with the answers seen and kept: told any of them changed, the three are asked for. An agent that asked
+// something may have been answered: what waits for it goes
+const herdrPoll = pollWhileShown(window, {
+  ask: async () => {
+    await page.refreshHerdr();
+    page.sendWaiting();
+  },
+  everyMs: toldEveryMs,
+  first: 'now',
+});
 feedHub.onChanged((topics) => {
   if (topics === 'all') window.dispatchEvent(new Event(viewerBackEvent));
   // out of sight — a tab behind others — the page asks no more, but for the chime: herdr's agents are asked for as they
@@ -505,7 +510,7 @@ function createPage() {
    * agent: whose the session was taken for when it was opened; putAway: out of sight, kept as shown (warm); openNote: a
    * note on its desk shown in the side panel — false for one its desk does not hold
    */
-  /** @type {{ id: string, agent: SessionInfo['agent'], pins: ReturnType<typeof createPinsStore>, openNote: (noteId: string) => boolean, answerPoint: (point: string) => void, putCommand: (command: string) => void, dispose: () => void, putAway: () => void, step: (direction: 'previous' | 'next') => void, header: ReturnType<typeof createSessionHeader>, place: () => import('./view/session-view.js').ReadingPlace, keepPlace: (change: () => void) => void, rewound: (reply: import('./model/rewind.js').RewindReply) => void, stop: () => boolean, forgetSent: () => void, showTab: () => void, showHerdr: () => void } | undefined} */
+  /** @type {{ id: string, agent: SessionInfo['agent'], pins: ReturnType<typeof createPinsStore>, openNote: (noteId: string) => boolean, answerPoint: (point: string) => void, putCommand: (command: string) => void, dispose: () => void, putAway: () => void, step: (direction: 'previous' | 'next') => void, header: ReturnType<typeof createSessionHeader>, place: () => import('./view/session-view.js').ReadingPlace, keepPlace: (change: () => void) => void, stop: () => boolean, expectPrompt: (text: string) => void, forgetSent: () => void, showTab: () => void, showHerdr: () => void } | undefined} */
   let current;
   /** The session the feed was swiped to, until it is shown. */
   /** @type {string | undefined} */
@@ -535,7 +540,15 @@ function createPage() {
       if (document.visibilityState === 'visible') remember();
     });
   }
-  const rewindDialog = createRewindDialog({ onDone: (reply) => current?.rewound(reply) });
+  const rewindDialog = createRewindDialog({
+    // like the terminal, the message rewound to comes back into the box of its session, to be edited and sent again
+    onDone: (session, reply) => {
+      const box = boxes.of(session);
+      box.say(rewindMessage(reply), 'ok');
+      if (reply.prompt !== undefined) box.giveBack(reply.prompt);
+      box.poke();
+    },
+  });
   /** The phrases sent most, the same for every tab's box: kept here, the viewer asked again when a prompt is sent. */
   const phraseCount = createPhraseCount(readPhrases);
 
@@ -798,12 +811,20 @@ function createPage() {
     moveToWorkspace: moveTabToWorkspace,
     elementAt,
   }, overlays);
-  /** The side questions (/btw) of the sessions opened: an answer outlives the session's box. */
-  const asides = createAsideStore();
-  /** The images attached in the sessions' boxes: in a box again when its session is opened again. */
-  const attached = createAttachmentStore();
-  /** The prompts the sessions' boxes sent, on their way: a box made again meanwhile shows its session's going, and how it went. */
-  const onTheWay = createSendingStore();
+  /** What the prompt boxes of the sessions hold, whichever of them is shown. */
+  const boxes = createPromptBoxes({
+    onTaken: (session, text) => {
+      // it shows in the feed at once, as sent, until the agent writes it down
+      if (session === current?.id) current.expectPrompt(text);
+      else warm.get(session)?.view.expectPrompt(text);
+      // and may be among the phrases sent most now
+      if (settings.get('phrases') === 'on') void phraseCount.reread();
+    },
+    // /btw in Codex opens a side conversation: the page goes to it
+    onSideOpened: (side) => {
+      address.go(`#/${side}`);
+    },
+  });
   /**
    * The herdr pane whose terminal the page shows (#/pane/<id>) instead of a session; sessionWhenOpened: the session in it
    * then — one Claude Code starts in it later takes the page to its feed.
@@ -1085,9 +1106,8 @@ function createPage() {
   /**
    * A session's feed, mounted: what is kept of it as it was shown while it is out of sight (warm-sessions.js), its feed
    * going on — its header, outline and box are made anew each time it is shown.
-   * @typedef {{ scroller: HTMLElement, view: import('./view/session-view.js').MountedSession, bookmarks: ReturnType<typeof createBookmarkStore>, relay: ReturnType<typeof createSessionRelay>, agent: SessionInfo['agent'], queue: { send: () => void, takeBack: () => void }, dispose: () => void }} FeedPart
-   *   relay: what the feed tells, passed on to what shows it now; queue: ⏩ on a message waiting in Claude Code's queue —
-   *   the box shown sends the queue now
+   * @typedef {{ scroller: HTMLElement, view: import('./view/session-view.js').MountedSession, bookmarks: ReturnType<typeof createBookmarkStore>, relay: ReturnType<typeof createSessionRelay>, agent: SessionInfo['agent'], dispose: () => void }} FeedPart
+   *   relay: what the feed tells, passed on to what shows it now
    */
   /**
    * The page's body for sessions, made once: in its feed column the feeds of the sessions kept out of sight stay where
@@ -1310,7 +1330,6 @@ function createPage() {
     const scroller = h('div', { className: 'scroller' });
     const bookmarks = createBookmarkStore(id);
     const relay = createSessionRelay();
-    const queue = { send: () => undefined, takeBack: () => undefined };
     const view = mountSession({
       scroller,
       sessionId: id,
@@ -1321,7 +1340,7 @@ function createPage() {
       checks: undefined,
       // Antigravity CLI is rewound in its terminal alone
       onRewind: (prompt) => rewindDialog.open(id, prompt, agent),
-      queue: { sendNow: () => queue.send(), takeBack: () => queue.takeBack() },
+      queue: { sendNow: boxes.of(id).sendQueue, takeBack: boxes.of(id).takeBackQueue },
       startAt: places.get(id),
       openFeed: feedHub.open,
       // the skills a Codex answer may name by $ — $show — made buttons as its slash commands are, once the viewer tells
@@ -1343,7 +1362,6 @@ function createPage() {
       bookmarks,
       relay,
       agent,
-      queue,
       dispose() {
         view.dispose();
         bookmarks.dispose();
@@ -1368,6 +1386,7 @@ function createPage() {
     if (kept !== undefined && kept.agent !== agent) kept.dispose();
     const part = kept !== undefined && kept.agent === agent ? kept : mountFeed(id, agent);
     const { scroller, view, bookmarks } = part;
+    const box = boxes.of(id);
     const tables = sessionTables(id, scroller, (change) => (current === undefined ? change() : current.keepPlace(change)));
     tables.apply();
     /** @type {import('./model/herdr.js').Opened} */
@@ -1380,7 +1399,7 @@ function createPage() {
     const modelPicker = createSessionModelPicker(id, {
       agent, loadAgy: fetchAgyModels,
       loadCodex: () => askViewer('/api/codex/models'),
-      send: (command) => agent === 'claude' ? composer.openClaudeModels() : typeIntoSession(id, command),
+      send: (command) => agent === 'claude' ? box.openModels() : typeIntoSession(id, command),
       onActiveChange: () => headerRef?.refresh(),
       onOpen: () => headerRef?.closeDetails(),
     }, overlays);
@@ -1575,18 +1594,10 @@ function createPage() {
     // While the history loads, finding the prompt on screen would lay out the growing feed on every frame:
     // the outline learns it once the feed is loaded.
     let loaded = false;
-    const composer = createComposer(id, {
-      agent, voices,
-      // /btw in Codex opens a side conversation: the page goes to it
-      onSideOpened: (side) => {
-        address.go(`#/${side}`);
-      },
-      focusBox: followedTo === id ? 'no' : 'when-ready',
-      asides,
-      attached,
-      onTheWay,
-      // a prompt the terminal took shows in the feed at once, until Claude Code writes it down
-      onSent: (text) => view?.expectPrompt(text),
+    const composer = createComposer(box, {
+      agent,
+      voices,
+      takesFocus: followedTo !== id,
       // the phrases sent most, over the box — on or off as this device had it last
       phrases: {
         count: phraseCount,
@@ -1632,8 +1643,6 @@ function createPage() {
       label: 'Outline width',
       className: 'outline-resizer',
     });
-    part.queue.send = () => composer.sendQueue();
-    part.queue.takeBack = () => composer.takeBackQueue();
     showSessionParts(header.element, scroller, [tasks.element, dock.element, composer.element, tabsGrip], [outlineResizer, outlineElement]);
     // shown at once as it was, the reader where they were
     // swiped to, it shows already where it is to be: not scrolled there again
@@ -1646,7 +1655,7 @@ function createPage() {
     /** @type {import('./view/session-view.js').SessionStatus | undefined} */
     let statusBefore;
     const stopHearing = feedHub.onChanged((topics) => {
-      if (topics === 'all' || topics.includes('herdr')) composer.pokeLive();
+      if (topics === 'all' || topics.includes('herdr')) box.poke();
     });
     part.relay.attach({
       onMeta(next) {
@@ -1656,7 +1665,7 @@ function createPage() {
       onStatus(next) {
         header.onStatus(next);
         if (statusBefore !== undefined && next !== statusBefore) {
-          composer.pokeLive();
+          box.poke();
           tasks.poke();
           header.pokeBranch();
         }
@@ -1677,8 +1686,6 @@ function createPage() {
     const closeShown = () => {
       stopHearing();
       part.relay.detach();
-      part.queue.send = () => undefined;
-      part.queue.takeBack = () => undefined;
       header.dispose();
       modelPicker.dispose();
       system.dispose();
@@ -1707,7 +1714,8 @@ function createPage() {
         const target = spy.target(direction);
         if (target !== undefined) void view.scrollToAnchor(target);
       },
-      stop: () => composer.stop(),
+      stop: box.stop,
+      expectPrompt: (text) => view.expectPrompt(text),
       answerPoint: (point) => composer.answerPoint(point),
       putCommand: (command) => composer.putCommand(command),
       forgetSent: () => view.forgetSent(),
@@ -1723,12 +1731,6 @@ function createPage() {
         modelPicker.show(herdrLayout);
         keepLit.show(herdrLayout, keptPanes);
         sides.show(herdrLayout, sessions.find((session) => session.id === id)?.side);
-      },
-      // Like the terminal, the rewound message comes back into the box to be edited and sent again.
-      rewound(reply) {
-        composer.say(rewindMessage(reply), 'ok');
-        if (reply.ok && reply.prompt !== undefined) composer.fill(reply.prompt);
-        composer.pokeLive();
       },
       putAway() {
         places.set(id, view.place());
@@ -1773,6 +1775,8 @@ function createPage() {
       if (current === undefined) change();
       else current.keepPlace(change);
     },
+    /** The prompts that wait for the viewer sent, those of sessions not open too. */
+    sendWaiting: boxes.sendWaiting,
     /** Stops Claude in the open session, if it is working: the page's Esc. */
     stop() {
       current?.stop();
@@ -2313,24 +2317,6 @@ async function typeIntoSession(sessionId, text) {
  */
 async function fetchAgyModels() {
   return parseAgyModelsReply(await askViewer('/api/agy/models'));
-}
-
-/**
- * The prompts waiting in this browser for sessions not open — sent out of the viewer's reach (outbox.js) — sent now, in
- * order, each gone once the viewer says it went; the open session's box sends its own and shows them.
- * @param {string | undefined} openId
- */
-function sendWaitingElsewhere(openId) {
-  for (const sessionId of waitingSessions(browserStorage)) {
-    if (sessionId === openId) continue;
-    const outbox = createOutbox(sessionId, {
-      storage: browserStorage,
-      locks: browserLocks(),
-      send: async ({ id, text }) => parseOutcome(await tellViewer('/api/send', { session: sessionId, text, images: [], id })),
-      onChange: () => undefined,
-    });
-    void outbox.flush();
-  }
 }
 
 /**

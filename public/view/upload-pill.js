@@ -19,12 +19,7 @@ export function createUploadPill({ cancel }) {
   cancelButton.addEventListener('click', cancel);
   return {
     element,
-    /**
-     * @param {object} box
-     * @param {{ done: number, total: number } | undefined} box.reading — the pictures picked and not read yet
-     * @param {{ upload: import('../model/image-upload.js').UploadProgress | undefined } | undefined} box.sending — a prompt on its
-     *   way, its pictures going up before it
-     */
+    /** @param {Pick<import('../model/box-state.js').Held, 'reading' | 'sending'>} box */
     show({ reading, sending }) {
       const upload = sending?.upload;
       // one picture is read in a moment: nothing to say of it

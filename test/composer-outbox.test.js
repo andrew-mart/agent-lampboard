@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, sessionStorage: window.sessionStorage, HTMLElement: window.HTMLElement, File: window.File, matchMedia: () => ({ matches: false }) });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 const outboxKey = `viewer.outbox.${sessionId}`;
@@ -42,7 +41,7 @@ async function boxOf(viewer) {
   localStorage.clear();
   /** @type {string[]} */
   const shownInFeed = [];
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: (text) => void shownInFeed.push(text), onDialog: () => undefined });
+  const composer = openComposer(sessionId, { onSent: (text) => void shownInFeed.push(text) });
   window.document.body.replaceChildren(composer.element);
   await settle();
   const box = composer.element.querySelector('.composer-input');

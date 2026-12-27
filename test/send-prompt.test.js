@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { sendWithPictures, sendWords } from '../public/view/send-prompt.js';
+import { createViewerByHand } from '../test-support/viewer-by-hand.js';
+
+/** What the viewer marks all its answers with; a login or a proxy in front of it has none. */
+const viewers = { 'X-Viewer-Build': 'b1' };
+const page = '<!doctype html><title>Sign in</title>';
+const unanswered = { kind: 'unanswered' };
+const settled = () => new Promise((done) => setImmediate(done));
+
+/** How a prompt went by what came back: the status, the words, the headers. */
+const answers = /** @type {const} */ ([
+  ['the terminal took it', 200, '{"ok":true,"pane":"w1:p1"}', viewers, { kind: 'taken' }],
+  ['the terminal did not take it', 200, '{"ok":false,"error":"offline"}', viewers, { kind: 'refused', why: 'The session is no longer running. The text stays in the box.', isAsking: false }],
+  ['the viewer refuses it in plain words', 413, 'Too long a prompt', viewers, { kind: 'refused', why: 'Too long a prompt The text stays in the box.' }],
+  ['the viewer explains why', 400, '{"ok":false,"error":"bad-uploads","message":"Attach fewer."}', viewers, { kind: 'refused', why: 'Attach fewer. The text stays in the box.' }],
+  ['the viewer refuses it for a reason this page does not know, being older', 200, '{"ok":false,"error":"asleep"}', viewers, { kind: 'refused', why: 'asleep The text stays in the box.' }],
+  ['an older viewer, which marks nothing, refuses it', 400, '{"ok":false,"error":"Bad session id"}', {}, { kind: 'refused', why: 'Bad session id The text stays in the box.' }],
+  ['the viewer refuses it without a word', 403, ' ', viewers, unanswered],
+  ['the viewer failed', 500, 'It failed', viewers, unanswered],
+  ['a login in front of the viewer asks who it is', 403, page, {}, unanswered],
+  ['a login in front of the viewer shows its page', 200, page, {}, unanswered],
+  ['a proxy in front of the viewer does not let it through', 403, '{"error":"Forbidden"}', {}, unanswered],
+]);
+for (const [what, status, words, headers, sent] of answers) {
+  test(`A prompt is ${sent.kind} when ${what}`, async () => {
+    Object.assign(globalThis, { fetch: async () => new Response(words, { status, headers }) });
+
+    assert.deepEqual(await sendWords('s1', { id: 'p1', text: 'Run the tests' }), sent);
+  });
+}
+
+test('Pictures that the viewer has cleaned up since are uploaded once more, those alone; missing again, the reader is asked', async () => {
+  const viewer = createViewerByHand();
+  const images = ['one', 'two'].map((name) => ({ mediaType: 'image/png', blob: new Blob([name], { type: 'image/png' }), uploaded: `${name}.png` }));
+  const sending = sendWithPictures('s1', { id: 'p1', text: 'Look', images }, { signal: new AbortController().signal, onUpload: () => undefined });
+  /** @param {readonly string[]} missing */
+  const isMissing = async (missing) => {
+    await settled();
+    const request = viewer.next('POST /api/send');
+    await request.answer({ ok: false, error: 'missing-uploads', missing }, 409);
+    return request.body.uploads;
+  };
+
+  const uploads = [await isMissing(['two.png'])];
+  await settled();
+  await viewer.next('POST /api/upload').answer({ ok: true, name: 'again.png' });
+  uploads.push(await isMissing(['again.png']));
+  const { sent, images: left } = await sending;
+
+  assert.deepEqual(uploads, [['one.png', 'two.png'], ['one.png', 'again.png']]);
+  assert.deepEqual([sent.kind, viewer.waiting(), left.map(({ uploaded }) => uploaded)], ['refused', [], ['one.png', undefined]]);
+});

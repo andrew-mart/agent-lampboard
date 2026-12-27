@@ -6,7 +6,7 @@ import { h } from './dom.js';
 export function createWaitingList({ sendAgain, takeBack }) {
   const items = h('ul', { className: 'composer-waiting-items' });
   const element = h('section', { className: 'composer-waiting', attrs: { hidden: '', 'aria-label': 'Waiting to be sent' } }, [items]);
-  /** @param {import('./outbox.js').Waiting} waiting */
+  /** @param {import('../model/box-state.js').Waiting} waiting */
   const row = ({ id, text, refused }) => {
     const again = h('button', { className: 'composer-waiting-again', text: 'Send again', attrs: { type: 'button' } });
     again.hidden = refused === undefined;
@@ -27,7 +27,7 @@ export function createWaitingList({ sendAgain, takeBack }) {
   };
   return {
     element,
-    /** @param {readonly import('./outbox.js').Waiting[]} waiting */
+    /** @param {readonly import('../model/box-state.js').Waiting[]} waiting */
     show(waiting) {
       element.hidden = waiting.length === 0;
       items.replaceChildren(...waiting.map(row));

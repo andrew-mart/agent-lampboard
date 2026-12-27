@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, sessionStorage: window.sessionStorage, HTMLElement: window.HTMLElement, File: window.File });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -31,7 +30,7 @@ async function sendHeld(answer) {
   });
   /** @type {string[]} */
   const sent = [];
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: (text) => sent.push(text), onDialog: () => undefined });
+  const composer = openComposer(sessionId, { onSent: (text) => sent.push(text) });
   window.document.body.append(composer.element);
   await settle();
   const box = composer.element.querySelector('.composer-input');
@@ -86,7 +85,7 @@ async function toldOfDialog(dialog) {
     fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1', dialog }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
   });
   let told = false;
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => void (told = true) });
+  const composer = openComposer(sessionId, { onDialog: () => void (told = true) });
   window.document.body.append(composer.element);
   await settle();
   composer.dispose();
@@ -114,12 +113,12 @@ test('composer_Should_AskWhatTheTerminalShowsAtOnce_WhenPoked', async () => {
       return new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId);
   window.document.body.append(composer.element);
   await settle();
   const atStart = asked;
 
-  composer.pokeLive();
+  composer.box.poke();
   await settle();
   const poked = asked;
   composer.dispose();

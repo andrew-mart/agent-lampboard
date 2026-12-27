@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, sessionStorage: window.sessionStorage, HTMLElement: window.HTMLElement, File: window.File, matchMedia: () => ({ matches: false }) });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 
@@ -17,8 +16,9 @@ const flush = async () => {
 /**
  * The box of a session whose state the viewer does not tell: its answer to /api/live never comes — a link lost under a
  * phone's app put away and brought back — unless the page gives the request up; the others answer.
+ * @param {Parameters<typeof openComposer>[1]} [how]
  */
-async function boxNotTold() {
+async function boxNotTold(how) {
   Object.assign(globalThis, {
     fetch: (/** @type {string} */ path, /** @type {RequestInit | undefined} */ init) => {
       if (path.startsWith('/api/live')) {
@@ -28,7 +28,7 @@ async function boxNotTold() {
     },
   });
   localStorage.clear();
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId, how);
   window.document.body.replaceChildren(composer.element);
   await flush();
   const box = composer.element.querySelector('.composer-input');
@@ -54,6 +54,18 @@ test('composer_Should_TakeTyping_BeforeViewerTellsSessionsState_SendingWaitingFo
   composer.element.remove();
 
   assert.deepEqual(told, { typing: true, sending: false, placeholder: 'Message Claude…' });
+});
+
+test('Before the viewer tells the state of a session its box offers nothing that is done with an agent at work, and says nothing of the agent', async () => {
+  /** @type {boolean[]} */
+  const said = [];
+  const { composer } = await boxNotTold({ agent: 'agy', onAtPrompt: (isAt) => said.push(isAt) });
+
+  const offered = ['.composer-stop', '.composer-send-now', '.composer-resume', '.dialog-card'].filter((part) => composer.element.querySelector(part)?.closest('[hidden]') === null);
+  composer.dispose();
+  composer.element.remove();
+
+  assert.deepEqual({ offered, said }, { offered: [], said: [] });
 });
 
 // The viewer telling nothing for ten seconds is out of reach for the box: it takes a prompt all the same, to wait in the

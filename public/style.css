@@ -3920,7 +3920,7 @@ input.herdr-row-name.failed {
   gap: 6px;
 }
 
-/* the queue back into the page's box, to change or drop (composer-view.js: takeBackQueue): a pencil, drawn in lines */
+/* the queue back into the page's box, to change or drop (box-terminal.js: takeBackQueue): a pencil, drawn in lines */
 .waiting-take-back {
   flex: none;
   width: 28px;
@@ -5610,7 +5610,7 @@ table.diff tr.gap td {
   content: '↳ ';
 }
 
-/* the last one queued can go now, into the turn under way (composer-view.js): its button after its words */
+/* the last one queued can go now, into the turn under way (queued-list.js): its button after its words */
 .composer-queued-now,
 .composer-queued-edit {
   margin-left: 8px;
@@ -6785,7 +6785,7 @@ table.diff tr.gap td {
   height: 17px;
 }
 
-/* A prompt going, told by the button in place of words under the box (composer-view.js: showSending): it keeps its
+/* A prompt going, told by the button in place of words under the box (send-button.js): it keeps its
    colour, a ring spinning in place of its arrow; taken, a tick pops in on green for a moment */
 .composer-send[data-state] {
   background: var(--accent);

@@ -5,8 +5,9 @@ import { answerBlocks, sideAnswerMarkdown } from '../model/side-answer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { renderMarkdown } from './markdown.js';
+import { isSameAside } from './side-question.js';
 
-/** @typedef {import('./aside-store.js').Aside} Aside */
+/** @typedef {import('../model/box-state.js').Aside} Aside */
 
 /** @param {{ close: () => void }} actions */
 export function createSideAnswerCard({ close }) {
@@ -50,9 +51,7 @@ export function createSideAnswerCard({ close }) {
     show(aside, answered) {
       element.hidden = aside === undefined;
       if (aside === undefined) return;
-      const last = answered.at(-1);
-      const isLast = last !== undefined && last.question === aside.question && last.answer === aside.answer;
-      leaves = isLast ? answered : [...answered, aside];
+      leaves = isSameAside(answered.at(-1), aside) ? answered : [...answered, aside];
       leaf(leaves.length - 1);
     },
   };

@@ -4,17 +4,18 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body><input id="search"></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, File: window.File });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 
 /**
- * The page with one session opened: the viewer says it runs in a herdr pane, so the box is usable.
- * @param {{ pointer: 'fine' | 'coarse', focusBox: 'when-ready' | 'no', typingInSearch: boolean }} setting — pointer: a
- *   mouse and a physical keyboard, or a phone's touch; focusBox: the user chose the session, or following switched to it
+ * The page with one session opened: the viewer says it runs in a herdr pane, so the box is usable. What has the cursor then,
+ * and once the terminal was looked at again.
+ * @param {{ pointer: 'fine' | 'coarse', takesFocus: boolean, typingInSearch: boolean, leavesTheBox?: boolean }} setting —
+ *   pointer: a mouse and a physical keyboard, or a phone's touch; takesFocus: the user chose the session, not following
+ *   switched to it; leavesTheBox: they press something else before the terminal is looked at again
  */
-async function openedSession({ pointer, focusBox, typingInSearch }) {
+async function openedSession({ pointer, takesFocus, typingInSearch, leavesTheBox = false }) {
   Object.assign(globalThis, {
     matchMedia: (/** @type {string} */ query) => ({ matches: query === '(pointer: coarse)' && pointer === 'coarse' }),
     fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
@@ -23,10 +24,15 @@ async function openedSession({ pointer, focusBox, typingInSearch }) {
   assert.ok(search instanceof window.HTMLInputElement);
   if (typingInSearch) search.focus();
   else search.blur();
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox, placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId, { takesFocus });
   window.document.body.append(composer.element);
   // the viewer's answer about the session arrives
   await new Promise((resolve) => setTimeout(resolve, 20));
+  if (leavesTheBox) {
+    composer.element.querySelector('textarea')?.blur();
+    composer.box.poke();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   const active = window.document.activeElement;
   composer.dispose();
   composer.element.remove();
@@ -38,14 +44,15 @@ async function openedSession({ pointer, focusBox, typingInSearch }) {
 test('composer_Should_FocusBox_OnlyForSessionUserOpenedOnComputer', async () => {
   /** @type {Parameters<typeof openedSession>[0][]} */
   const settings = [
-    { pointer: 'fine', focusBox: 'when-ready', typingInSearch: false },
-    { pointer: 'coarse', focusBox: 'when-ready', typingInSearch: false },
-    { pointer: 'fine', focusBox: 'no', typingInSearch: false },
-    { pointer: 'fine', focusBox: 'when-ready', typingInSearch: true },
+    { pointer: 'fine', takesFocus: true, typingInSearch: false },
+    { pointer: 'coarse', takesFocus: true, typingInSearch: false },
+    { pointer: 'fine', takesFocus: false, typingInSearch: false },
+    { pointer: 'fine', takesFocus: true, typingInSearch: true },
+    { pointer: 'fine', takesFocus: true, typingInSearch: false, leavesTheBox: true },
   ];
 
   const focused = [];
   for (const setting of settings) focused.push(await openedSession(setting));
 
-  assert.deepEqual(focused, ['box', 'nothing', 'nothing', 'search']);
+  assert.deepEqual(focused, ['box', 'nothing', 'nothing', 'search', 'nothing']);
 });

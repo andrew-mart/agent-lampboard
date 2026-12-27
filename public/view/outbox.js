@@ -5,26 +5,35 @@
 // taken back to the box. The page's tabs send what the browser keeps one after another, under one of its locks, so each
 // goes once — and the viewer types a prompt sent again under its id once as well (server/told-once.js). Where the
 // browser keeps nothing — a private window — the page holds them.
-import { outcomeMessage } from '../model/composer.js';
 import { isRecord, text } from '../model/narrow.js';
 
 /**
- * @typedef {import('../model/composer.js').SendOutcome} SendOutcome
- * @typedef {{ id: string, text: string, at: string, refused?: string }} Waiting — a prompt waiting to go: its id — the
- *   viewer types one sent again under it once; refused: why the viewer did not take it
+ * @typedef {import('../model/box-state.js').Waiting} Waiting
+ * @typedef {import('./send-prompt.js').Sent} Sent
  * @typedef {Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>} KeptStorage
  * @typedef {{ request: <T>(name: string, work: () => Promise<T>) => Promise<T> }} Locks — the browser's: one holder of a
  *   name at a time, across its tabs
- * @typedef {{ waiting: () => readonly Waiting[], add: (id: string, text: string) => void, flush: () => Promise<void>, sendAgain: (id: string) => Promise<void>, takeBack: (id: string) => string | undefined }} Outbox
+ */
+
+/**
+ * @typedef {object} Outbox
+ * @property {() => readonly Waiting[]} waiting — those in the line, the first to go first
+ * @property {(id: string, words: string) => void} add — a prompt put in the line, kept before anything else is done with it
+ * @property {() => Promise<void>} flush — those in the line sent, until one is refused, the agent asks something first or
+ *   the viewer does not answer
+ * @property {(id: string) => Promise<void>} sendAgain — a refused one sent again, those behind it after it
+ * @property {(id: string, into: (words: string) => void) => void} takeBack — one given back to the box; not one gone
+ *   meanwhile
+ * @property {(id: string, words: string, send: () => Promise<Sent>) => Promise<Sent>} carry — a prompt sent on its
+ *   own, past those in the line, kept meanwhile: a page opened after this one was gone sends it again under its id. Not
+ *   answered, it is the first in the line
  */
 
 /**
  * @param {string} sessionId
- * @param {{ storage: KeptStorage, locks: Locks, send: (waiting: Waiting) => Promise<SendOutcome | undefined>, onChange: (waiting: readonly Waiting[]) => void }} parts
- *   — send: a prompt to the viewer — none when it did not answer; onChange: the prompts waiting as they are now
- * @returns {Outbox} — add: a prompt waiting, kept before anything else is done with it; flush: those waiting sent, in
- *   order, until one is refused, the agent asks something first or the viewer does not answer; sendAgain: a refused one
- *   sent again, those behind it after it; takeBack: one taken out — its words, for the box
+ * @param {{ storage: KeptStorage, locks: Locks, send: (waiting: Waiting) => Promise<Sent>, onChange: (waiting: readonly Waiting[]) => void }} parts
+ *   — send: a prompt to the viewer; onChange: the line as it is now
+ * @returns {Outbox}
  */
 export function createOutbox(sessionId, { storage, locks, send, onChange }) {
   const key = `${keyStart}${sessionId}`;
@@ -38,7 +47,6 @@ export function createOutbox(sessionId, { storage, locks, send, onChange }) {
     try {
       return parseWaiting(JSON.parse(storage.getItem(key) ?? '[]'));
     } catch {
-      browserKeeps = false;
       return inPage;
     }
   };
@@ -54,36 +62,51 @@ export function createOutbox(sessionId, { storage, locks, send, onChange }) {
         browserKeeps = false;
       }
     }
-    onChange(next);
+    onChange(waiting());
   };
-  let flushing = false;
+  /** @param {string} id */
+  const remove = (id) => write(read().filter((one) => one.id !== id));
+
+  /** The ids of those sent on their own, kept here meanwhile. @type {Set<string>} */
+  const carried = new Set();
+  const waiting = () => read().filter(({ id }) => !carried.has(id));
+
+  /**
+   * The first of the line sent, and what came of it noted.
+   * @param {Waiting} first
+   * @returns {Promise<boolean>} — whether the next one may go
+   */
+  const sendFirst = async (first) => {
+    const sent = await send(first);
+    if (sent.kind === 'taken') remove(first.id);
+    // else the viewer is out of reach still, or the agent asks something: they wait on
+    else if (sent.kind === 'refused' && !sent.isAsking) {
+      // it is not in the box, so not that it stays there
+      const refused = sent.why.replace(/ The text stays in the box\.$/, '');
+      write(read().map((one) => (one.id === first.id ? { ...one, refused } : one)));
+    }
+    return sent.kind === 'taken';
+  };
+  let isFlushing = false;
   const flush = async () => {
-    if (flushing) return;
-    flushing = true;
+    if (isFlushing) return;
+    isFlushing = true;
     try {
       await locks.request(key, async () => {
         /** The ones sent this time: one still there after it went is not sent round again. */
         const sentNow = new Set();
         // read anew before each: another tab may have sent some meanwhile
-        for (let [next] = read(); next !== undefined && next.refused === undefined && !sentNow.has(next.id); [next] = read()) {
-          const sending = next;
-          sentNow.add(sending.id);
-          const outcome = await send(sending);
-          // the viewer out of reach still, or the agent asking something: they wait on
-          if (outcome === undefined || (!outcome.ok && outcome.error === 'asking')) return;
-          if (!outcome.ok) {
-            write(read().map((one) => (one.id === sending.id ? { ...one, refused: refusalOf(outcome) } : one)));
-            return;
-          }
-          write(read().filter((one) => one.id !== sending.id));
+        for (let [next] = waiting(); next !== undefined && next.refused === undefined && !sentNow.has(next.id); [next] = waiting()) {
+          sentNow.add(next.id);
+          if (!(await sendFirst(next))) return;
         }
       });
     } finally {
-      flushing = false;
+      isFlushing = false;
     }
   };
   return {
-    waiting: read,
+    waiting,
     add(id, words) {
       write([...read(), { id, text: words, at: new Date().toISOString() }]);
     },
@@ -92,23 +115,24 @@ export function createOutbox(sessionId, { storage, locks, send, onChange }) {
       write(read().map((one) => (one.id === id ? withoutRefusal(one) : one)));
       return flush();
     },
-    takeBack(id) {
-      const kept = read();
-      const taken = kept.find((one) => one.id === id);
-      if (taken === undefined) return undefined;
-      write(kept.filter((one) => one.id !== id));
-      return taken.text;
+    takeBack(id, into) {
+      const taken = waiting().find((one) => one.id === id);
+      if (taken === undefined) return;
+      // in the box first: the page may be closed in between
+      into(taken.text);
+      remove(id);
+    },
+    async carry(id, words, sendIt) {
+      carried.add(id);
+      // it goes past those that wait: first to be asked about again, should it not be answered
+      write([{ id, text: words, at: new Date().toISOString() }, ...read()]);
+      const sent = await sendIt();
+      carried.delete(id);
+      if (sent.kind === 'unanswered') onChange(waiting());
+      else remove(id);
+      return sent;
     },
   };
-}
-
-/**
- * Why the viewer did not take a prompt, as the outbox tells it: the prompt is not in the box, so not that it stays there.
- * @param {SendOutcome} outcome
- * @returns {string}
- */
-function refusalOf(outcome) {
-  return outcomeMessage(outcome).replace(/ The text stays in the box\.$/, '');
 }
 
 /** @param {Waiting} waiting @returns {Waiting} */

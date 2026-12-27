@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, File: window.File });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 
@@ -22,7 +21,7 @@ test('composer_Should_OfferToOpenSessionAgain_InPlaceOfBox_WhenItIsNotRunning', 
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => ({ workspace: 'trip_plans', tab: 'route planner', runningNow: undefined }), asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId, { placeOf: () => ({ workspace: 'trip_plans', tab: 'route planner', runningNow: undefined }) });
   window.document.body.append(composer.element);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const box = composer.element.querySelector('.composer-box');
@@ -61,7 +60,7 @@ test('composer_Should_OfferToResumeHereOrInNewTab_When_ItsTabWentOnWithAnotherCo
    * @param {import('../public/model/composer.js').Agent} [runsNow] - whose the one its tab runs now is
    */
   const shownFor = async (agent, runsNow = agent) => {
-    const composer = createComposer(sessionId, { agent, focusBox: 'no', placeOf: () => ({ workspace: 'web', tab: 'checkout', runningNow: { id: runningNow, title: 'Coupon codes', agent: runsNow } }), asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+    const composer = openComposer(sessionId, { agent, placeOf: () => ({ workspace: 'web', tab: 'checkout', runningNow: { id: runningNow, title: 'Coupon codes', agent: runsNow } }) });
     window.document.body.replaceChildren(composer.element);
     await new Promise((resolve) => setTimeout(resolve, 20));
     const card = composer.element.querySelector('.composer-resume');
