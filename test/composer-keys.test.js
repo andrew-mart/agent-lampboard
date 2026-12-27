@@ -774,6 +774,46 @@ test('A prompt is not typed behind a shell command that stands in the box', asyn
   assert.deepEqual(outcomes, outcomes.map(() => ({ outcome: { ok: false, error: 'box-not-empty' }, sent: [] })));
 });
 
+/** An agent into whose box somebody types a ! right before the page's words come there. @param {SimulatedAgent} agent @returns {SimulatedAgent} */
+function markedForTheShell(agent) {
+  let isMarked = false;
+  return {
+    ...agent,
+    async run(args) {
+      if (!isMarked && (args[1] === 'send-text' || args[1] === 'paste-text')) {
+        isMarked = true;
+        await agent.run(['pane', 'send-text', 'w1:p1', '!']);
+      }
+      return agent.run(args);
+    },
+  };
+}
+// Seen once the words stand behind it, at the next look: they are left there, to whoever is at the terminal
+for (const [what, agent, over, command, error] of /** @type {const} */ ([
+  ['a prompt in Claude Code', simulatedClaude(), claudeIs('busy'), (/** @type {Composer} */ c) => c.send(session, 'touch this file and the next'), 'box-not-empty'],
+  ['a prompt in agy', simulatedAgy(), agyIs('busy'), (/** @type {Composer} */ c) => c.send(session, 'touch this file and the next'), 'box-not-empty'],
+  ['a side question', simulatedClaude(), claudeIs('busy'), (/** @type {Composer} */ c) => c.btw(session, 'where is the limit?'), 'not-asked'],
+  ['the command of a rewind', simulatedClaude(), claudeIs('idle'), rewinding('Add a price filter', 'conversation'), 'menu-not-shown'],
+])) {
+  test(`Somebody typing a ! right before it, ${what} does not run in the shell`, async () => {
+    const outcome = await command(over(markedForTheShell(agent)));
+
+    assert.deepEqual({ outcome, sent: agent.sent.length }, { outcome: { ok: false, error }, sent: 2 });
+  });
+}
+
+test('A prompt left in the box, a ! put ahead of it since, does not run as it is sent again', async () => {
+  const prompt = 'touch this file and the next';
+  let terminal = simulatedClaude({ trouble: { at: 1, what: 'asked' } });
+  const composer = claudeIs('busy')({ ...terminal, run: (args) => terminal.run(args) });
+  const left = await composer.send(session, prompt);
+  terminal = simulatedClaude({ box: `!${prompt}` });
+
+  const again = await composer.send(session, prompt);
+
+  assert.deepEqual([left, again, terminal.sent], [{ ok: false, error: 'asking' }, { ok: false, error: 'box-not-empty' }, []]);
+});
+
 // A box has a few lines in view: a prompt with more scrolls in it, and shows its end, a few letters where its lines are short.
 // Claude Code marks none of its lines then, nor is a question it quotes one that is asked; Codex has an ↑ at the edge, no letter
 // of the prompt. A shell command has its ! in the mark's place. A numbered list in Codex's box looks as its lists to pick from
@@ -786,6 +826,7 @@ const drawnInPart = [
   ['Claude Code', 'taller than its box', quoting],
   ['Claude Code', 'of short lines, taller than its box', shortLines],
   ['Claude Code', 'that is a shell command', '!npm test'],
+  ['Claude Code', 'that has a ! after a blank, and is none', ' !important: water the beds'],
   ['Claude Code', 'that is a shell command of short lines, taller than its box', `!${shortLines}`],
   ['Claude Code', 'that ends in the name of a file as a Mac has it', 'look at 정원.md'.normalize('NFD')],
   ['Claude Code', 'that ends in a \\', 'look into C:\\garden\\'],

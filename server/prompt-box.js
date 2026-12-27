@@ -68,6 +68,15 @@ export function isEndOf(shown, text) {
 }
 
 /**
+ * Whether a text stands behind the ! of a shell command that is none of its own: it would run there, whoever typed the !.
+ * @param {string} shown
+ * @param {string} text
+ */
+function isForTheShell(shown, text) {
+  return shown.trimStart().startsWith('!') && !text.trimStart().startsWith('!');
+}
+
+/**
  * A text typed into the box, and a wait until the box shows it. A long text comes into Claude Code — and Codex — as a
  * paste, and a key that comes while it is still being pasted joins it — Enter as a line break, and nothing is sent; agy
  * takes it a few characters at a time. The wait goes on while the box keeps changing. A text that never shows was taken by
@@ -77,7 +86,7 @@ export function isEndOf(shown, text) {
  * @param {AgentTerminal} terminal
  * @param {string} text
  * @returns {Promise<{ ok: true, screen: string } | NotSent & { isTyped: true }>} — screen: the one that shows it; asking: the
- *   agent asks something in the box's place
+ *   agent asks something in the box's place; box-not-empty: somebody typed a ! ahead of it meanwhile
  */
 export async function typeIntoBox(terminal, text) {
   if (!(await terminal.text(text))) return { ok: false, error: 'send-failed', isTyped: true };
@@ -97,6 +106,7 @@ export async function typeIntoBox(terminal, text) {
     await takeOutOfQuestion(terminal, seen, text);
     return { ok: false, error: 'asking', isTyped: true };
   }
+  if (isForTheShell(box.textIn(seen) ?? '', text)) return { ok: false, error: 'box-not-empty', isTyped: true };
   return { ok: true, screen: seen };
 }
 
@@ -133,7 +143,8 @@ function showsTyped(box, screen, text) {
 
 /**
  * Whether a prompt stands in the box already: the page's own, left there when the agent asked something over it — behind a draft or
- * before one, as much of it as shows, its words broken where the box is narrow — or else the same words, whoever typed them.
+ * before one, as much of it as shows, its words broken where the box is narrow — or else the same words, whoever typed them. Not
+ * behind the ! of a shell command.
  * @param {PromptBox} box
  * @param {string} screen
  * @param {string} prompt
@@ -141,6 +152,7 @@ function showsTyped(box, screen, text) {
  */
 export function isInBox(box, screen, prompt, { wasLeft }) {
   const shown = box.textIn(screen) ?? '';
+  if (isForTheShell(shown, prompt)) return false;
   if (!wasLeft) return isSameWords(shown, prompt);
   if (startsDrawn(shown, prompt) || endsDrawn(shown, prompt) || pasteAlone.test(shown)) return true;
   return box.isCutAbove(screen) && isEndOf(shown, prompt);
