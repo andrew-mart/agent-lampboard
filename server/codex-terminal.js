@@ -78,21 +78,23 @@ export function codexSessions(sideToggle = process.platform === 'win32' ? 'win32
 
 /**
  * The terminal of a Codex pane as one of its two sessions has it: its column of the screen alone, and the keys brought
- * over to its box. A text is pasted: of one typed Codex takes each letter for a key — should it ask about a command by
- * then, any y allows it, any p for good.
+ * over to its box. Someone in the terminal may move them to the other one at any moment, and that one may ask something: what is
+ * for this column goes in only if it had the keys as the terminal was looked at last. A text is pasted: of one typed Codex takes
+ * each letter for a key — should it ask about a command by then, any y allows it, any p for good.
  * @param {import('./agent-terminal.js').PaneTerminal} pane
  * @param {'main' | 'side'} column — the thread's, or the side conversation's beside it
  * @param {SideToggle} toggle
  */
 function columnTerminal(pane, column, toggle) {
-  const whole = async () => {
+  /** As the terminal was looked at last. */
+  let hasKeys = false;
+  const look = async () => {
     const styled = await pane.styled();
-    return styled === undefined ? undefined : withoutStyles(styled);
+    const columns = styled === undefined ? undefined : codexColumns(withoutStyles(styled));
+    hasKeys = columns?.focus === column;
+    return { styled, columns };
   };
-  const columns = async () => {
-    const screen = await whole();
-    return screen === undefined ? undefined : codexColumns(screen);
-  };
+  const columns = async () => (await look()).columns;
   /** @param {string} key — the one Codex names for it */
   const switchKeys = (key) => (key === 'ctrl+/' && toggle === 'win32' ? pane.type(win32CtrlSlash) : pane.keys(key));
   return {
@@ -100,9 +102,16 @@ function columnTerminal(pane, column, toggle) {
     column,
     columns,
     /** Its screen, not parted into columns: what Codex draws over both. */
-    whole,
+    async whole() {
+      const styled = await pane.styled();
+      return styled === undefined ? undefined : withoutStyles(styled);
+    },
+    styled: async () => (await look()).styled,
     read: async () => (await columns())?.[column],
-    text: pane.paste,
+    /** @param {string[]} keys */
+    keys: async (...keys) => hasKeys && pane.keys(...keys),
+    /** @param {string} text */
+    text: async (text) => hasKeys && pane.paste(text),
     box: codexBox,
     /**
      * The keys moved to the column's box where they go to the other: Ctrl+/ — or the key Codex names for it — and a wait

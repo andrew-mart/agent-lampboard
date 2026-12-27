@@ -339,6 +339,17 @@ test('codexColumns_Should_ReadThreadAndSideConversationApart_AndWhichTakesTheKey
   ]);
 });
 
+// What Codex asks stands in the place of the box that has the keys, no rules anywhere then: the other box shows without them, and
+// shows nothing of a question of its own
+test('codexColumns tells which of the two takes the keys while that one asks something', () => {
+  const question = ['  Would you like to run the following command?', '  $ npm test', '› 1. Yes, proceed (y)', '  2. No, and tell Codex what to do differently (esc)', '', '  Press enter to confirm or esc to cancel'];
+  const box = ['', '', '› Water the beans', '', '  ~/garden · GPT-6-Luna low', ''];
+  const sideAsks = split([...thread, ...box], [...sideTalk, ...question]);
+  const threadAsks = split([...thread, ...question.map((line) => line.slice(0, 40))], [...sideTalk, ...box]);
+
+  assert.deepEqual([sideAsks, threadAsks].map((screen) => codexColumns(screen).focus), ['side', 'main']);
+});
+
 test('Codex reads only the draft between the rules, keeping a blank line inside it', () => {
   const box = (/** @type {string} */ text) => ['─────────', '› ' + text, '─────────', '  shop · GPT-6 high · Context 0% used', '  ⚠ 2 warnings · f2 to view'].join('\n');
   assert.equal(codexInputBox(box('$review-notes')), '$review-notes');

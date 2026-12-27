@@ -164,6 +164,28 @@ export function deafAfter(agent, sent) {
 }
 
 /**
+ * An agent in whose terminal something is done right after so many things were sent to it; none: after the first look.
+ * @param {SimulatedAgent} agent
+ * @param {number} sent
+ * @param {() => void} done
+ * @returns {SimulatedAgent}
+ */
+export function meanwhile(agent, sent, done) {
+  let isDone = false;
+  return {
+    ...agent,
+    async run(args) {
+      const reply = await agent.run(args);
+      if (!isDone && agent.sent.length === sent) {
+        isDone = true;
+        done();
+      }
+      return reply;
+    },
+  };
+}
+
+/**
  * An agent that takes Enter for none the first time: herdr has it, and nothing comes of it.
  * @param {SimulatedAgent} agent
  * @param {() => void} [lost] - called then
@@ -485,7 +507,7 @@ const codexAnswers = new Map([['y', '1'], ['n', '2']]);
 
 /**
  * Codex at its prompt box, a side conversation beside its thread or none: the keys go to one of the two, its box drawn
- * between rules. What it asks stands in the place of the box that has the keys.
+ * between rules, with a hint while it is empty. What it asks stands in the place of the box that has the keys.
  * @param {object} [start]
  * @param {string} [start.box] - of the thread
  * @param {readonly string[]} [start.queue]
@@ -537,7 +559,8 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   /** A command for the shell has its ! in the mark's place. @param {'thread' | 'side'} which */
   const boxOf = (which) => {
     const hint = which === 'thread' ? 'Ask Codex to do anything' : 'Ask a follow-up question';
-    const text = (boxes[which] === '' ? hint : boxes[which].replace(/^!/, '')).split('\n');
+    const empty = focus === which ? hint : '';
+    const text = (boxes[which] === '' ? empty : boxes[which].replace(/^!/, '')).split('\n');
     // of a draft with more lines the first one in view has an ↑ at its edge
     const [first = '', ...rest] = text.slice(-linesInView);
     const lines = boxLines(boxes[which].startsWith('!') ? '!' : '›', [text.length > linesInView ? `${first.padEnd(26)}  ↑` : first, ...rest].join('\n'));
@@ -551,7 +574,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     '',
     ...turn(),
     ...(queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.flatMap(followUp), '    shift+← edit last queued message']),
-    ...(question !== undefined ? asking(question) : asks && own.isOpen() ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
+    ...(question !== undefined ? asking(question) : asks && own.isOpen() && focus === 'thread' ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
   ];
   /** @param {Question | undefined} question */
   const side = (question) => {
@@ -592,13 +615,14 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     {
       screen: (question) => (sideOpen ? beside(thread(focus === 'thread' ? question : undefined), side(focus === 'side' ? question : undefined)) : thread(question)).join('\n'),
       press(key, question) {
+        // what stands in the place of a box keeps the keys there
         if (question !== undefined) question.press(key);
-        else if (key === switchKey) focus = sideOpen && focus === 'thread' ? 'side' : 'thread';
         else if (archiving !== 'none') {
           if (key === 'enter' && archiving === 'archive') [sideOpen, focus] = [false, 'thread'];
           archiving = key === 'right' ? 'archive' : 'none';
-        } else if (focus === 'side') pressInBox(key, 'side');
-        else if (asks && own.isOpen()) own.press(key);
+        } else if (asks && own.isOpen() && focus === 'thread') own.press(key);
+        else if (key === switchKey) focus = sideOpen && focus === 'thread' ? 'side' : 'thread';
+        else if (focus === 'side') pressInBox(key, 'side');
         else pressInThread(key);
       },
       type(text, question) {

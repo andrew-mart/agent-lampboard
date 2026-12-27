@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { composerOver as createComposer } from '../test-support/agents.js';
 import { pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
-import { deafAfter, losingItsFirstEnter, showing, simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
+import { deafAfter, losingItsFirstEnter, meanwhile, showing, simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 const side = '01a292ae-3e02-7252-9e03-e31e82094a06';
@@ -30,9 +30,9 @@ const codexIs = (status) => (agent) =>
 /** The message that the rewind's menu lists. @type {readonly import('../server/rewind.js').MenuMessage[]} */
 const listed = [{ prompt: 'Add a price filter', sentAt: undefined, rewind: { rewoundFrom: 'p1', lastPrompt: 'p2' } }];
 
-/** What the page is told the session asks. @param {Composer} composer */
-const askedIn = async (composer) => {
-  const live = await composer.liveState(session);
+/** What the page is told the session asks. @param {Composer} composer @param {string} [id] - this one, unless told */
+const askedIn = async (composer, id = session) => {
+  const live = await composer.liveState(id);
   return live.state === 'live' ? live.dialog : undefined;
 };
 /**
@@ -52,7 +52,7 @@ const rewinding = (prompt, action) => (/** @type {Composer} */ composer) => comp
 /**
  * @typedef {object} Command — of the page, in an agent's terminal
  * @property {string} name
- * @property {(trouble?: Trouble, sessionName?: string) => SimulatedAgent} starts
+ * @property {(trouble?: Trouble, more?: object) => SimulatedAgent} starts — more: how its agent is started, where the row does not say
  * @property {(agent: SimulatedAgent) => Composer} over
  * @property {(composer: Composer) => Promise<{ ok: boolean, error?: string }>} command
  * @property {readonly string[]} sent — all it sends there
@@ -75,13 +75,13 @@ const rewinding = (prompt, action) => (/** @type {Composer} */ composer) => comp
 const failing = (sent) => sent.map(() => 'send-failed');
 /** @param {string} name @param {Row<Parameters<typeof simulatedClaude>[0]>} row @returns {Command} */
 const claude = (name, { start, status = 'busy', command, sent, refused = failing(sent) }) =>
-  ({ name: `Claude Code: ${name}`, starts: (trouble, sessionName) => simulatedClaude({ ...start, trouble, name: sessionName }), over: claudeIs(status), command, sent, refused });
+  ({ name: `Claude Code: ${name}`, starts: (trouble, more) => simulatedClaude({ ...more, ...start, trouble }), over: claudeIs(status), command, sent, refused });
 /** @param {string} name @param {Row<Parameters<typeof simulatedAgy>[0]>} row @returns {Command} */
 const agy = (name, { start, status = 'busy', command, sent, refused = failing(sent) }) =>
   ({ name: `agy: ${name}`, starts: (trouble) => simulatedAgy({ ...start, trouble }), over: agyIs(status), command, sent, refused });
 /** @param {string} name @param {Row<Parameters<typeof simulatedCodex>[0]>} row @returns {Command} */
 const codex = (name, { start, status = 'busy', command, sent, refused = failing(sent) }) =>
-  ({ name: `Codex: ${name}`, starts: (trouble) => simulatedCodex({ ...start, trouble }), over: codexIs(status), command, sent, refused });
+  ({ name: `Codex: ${name}`, starts: (trouble, more) => simulatedCodex({ ...more, ...start, trouble }), over: codexIs(status), command, sent, refused });
 
 const inClaude = [
   claude('a prompt', { command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
@@ -124,29 +124,7 @@ const inClaude = [
   claude('a side question, the transcript open', { start: { shows: 'transcript' }, command: (c) => c.btw(session, 'where is the limit?'), sent: ['esc', '/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['screen-unreadable', 'not-asked', 'not-asked', 'ok, esc', 'ok'] }),
 ];
 
-const commands = [
-  ...inClaude,
-  // Claude Code writes the session's name into the rule over its box: once renamed, or a branch of another
-  ...inClaude.map((one) => ({ ...one, name: `${one.name}, the session with a name`, starts: (/** @type {Trouble | undefined} */ trouble) => one.starts(trouble, 'garden work') })),
-
-  agy('a prompt', { command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
-  agy('a prompt after a draft in the terminal', { start: { box: 'half a thought ' }, command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
-  agy('a prompt, a side answer open', { start: { aside: 'is it?' }, command: (c) => c.send(session, 'fix the flaky test'), sent: ['enter', 'fix the flaky test', 'enter'], refused: ['ok, fix the flaky test, enter', 'send-failed', 'send-failed'] }),
-  agy('a prompt now', { command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['fix the flaky test', 'alt+m'] }),
-  agy('its queue now', { start: { queue: ['Check the limits'] }, command: (c) => c.sendNow(session, ''), sent: ['alt+m'] }),
-  agy('its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['up', 'backspace×26'], refused: ['send-failed', 'ok, backspace×26'] }),
-  agy('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×14', 'delete×14'] }),
-  agy('a side question', { command: (c) => c.btw(session, 'is it?'), sent: ['/btw is it?', 'enter', 'enter'], refused: ['not-asked', 'not-asked', 'ok'] }),
-  agy('an answer', { start: { shows: 'question' }, command: answering('Checkout'), sent: ['down', 'enter'] }),
-  agy('rewound', {
-    status: 'idle',
-    command: rewinding('Add a price filter', 'both'),
-    sent: ['/rewind', 'enter', 'down×4 up', 'enter', 'backspace×28'],
-    refused: ['menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'not-finished, esc', 'ok, backspace×28'],
-  }),
-  agy('stopped', { command: (c) => c.interrupt(session), sent: ['esc'] }),
-  agy('stopped, a side answer open', { start: { aside: 'is it?' }, command: (c) => c.interrupt(session), sent: ['enter', 'esc'], refused: ['ok, esc', 'send-failed'] }),
-
+const inCodex = [
   codex('a prompt', { status: 'idle', command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   codex('a prompt now', { command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   codex('a prompt of the side conversation', { start: { keys: 'thread' }, status: 'idle', command: (c) => c.send(side, 'fix the flaky test'), sent: ['ctrl+/', 'fix the flaky test', 'enter'], refused: ['asking', 'send-failed', 'send-failed'] }),
@@ -183,6 +161,31 @@ const commands = [
   codex('stopped, its shortcuts open', { start: { isAtWork: true, isHelpOpen: true }, command: (c) => c.interrupt(session), sent: ['esc', 'esc'] }),
 ];
 
+const commands = [
+  ...inClaude,
+  // Claude Code writes the session's name into the rule over its box: once renamed, or a branch of another
+  ...inClaude.map((one) => ({ ...one, name: `${one.name}, the session with a name`, starts: (/** @type {Trouble | undefined} */ trouble) => one.starts(trouble, { name: 'garden work' }) })),
+
+  agy('a prompt', { command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
+  agy('a prompt after a draft in the terminal', { start: { box: 'half a thought ' }, command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
+  agy('a prompt, a side answer open', { start: { aside: 'is it?' }, command: (c) => c.send(session, 'fix the flaky test'), sent: ['enter', 'fix the flaky test', 'enter'], refused: ['ok, fix the flaky test, enter', 'send-failed', 'send-failed'] }),
+  agy('a prompt now', { command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['fix the flaky test', 'alt+m'] }),
+  agy('its queue now', { start: { queue: ['Check the limits'] }, command: (c) => c.sendNow(session, ''), sent: ['alt+m'] }),
+  agy('its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['up', 'backspace×26'], refused: ['send-failed', 'ok, backspace×26'] }),
+  agy('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×14', 'delete×14'] }),
+  agy('a side question', { command: (c) => c.btw(session, 'is it?'), sent: ['/btw is it?', 'enter', 'enter'], refused: ['not-asked', 'not-asked', 'ok'] }),
+  agy('an answer', { start: { shows: 'question' }, command: answering('Checkout'), sent: ['down', 'enter'] }),
+  agy('rewound', {
+    status: 'idle',
+    command: rewinding('Add a price filter', 'both'),
+    sent: ['/rewind', 'enter', 'down×4 up', 'enter', 'backspace×28'],
+    refused: ['menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'not-finished, esc', 'ok, backspace×28'],
+  }),
+  agy('stopped', { command: (c) => c.interrupt(session), sent: ['esc'] }),
+  agy('stopped, a side answer open', { start: { aside: 'is it?' }, command: (c) => c.interrupt(session), sent: ['enter', 'esc'], refused: ['ok, esc', 'send-failed'] }),
+  ...inCodex,
+];
+
 test('Every command sends its keys, and nothing else', async () => {
   const seen = await Promise.all(commands.map(async ({ name, starts, over, command }) => {
     const agent = starts();
@@ -203,6 +206,36 @@ test('A question that comes up in the middle of a command is left as it came', a
   })));
 
   assert.deepEqual(touched.flat(), []);
+});
+
+// With a side conversation beside the thread someone in the terminal may move the keys to the other of the two at any moment, and
+// that one may ask something: what a command has still to send is not for it
+test('What a command sends does not go to the other conversation of a terminal', async () => {
+  const strayed = await Promise.all(inCodex.flatMap(({ name, starts, over, command, sent }) => ['a look', ...sent].map(async (last, at) => {
+    const agent = starts(undefined, { keys: 'thread' });
+    const inTheTerminal = () => {
+      void agent.run(['pane', 'send-keys', 'w1:p1', 'ctrl+/', 'f12']);
+      agent.asks('npm test');
+    };
+    await command(over(meanwhile(agent, at, inTheTerminal)));
+    // a question takes the key that would move them back for none
+    const after = agent.sent.slice(at + 1).filter((key) => key !== 'ctrl+/' && key !== 'f12');
+    return after.length === 0 ? [] : [`${name}: after ${last} it sent ${after.join(', ')}, and the question was answered "${agent.answer()}"`];
+  })));
+
+  assert.deepEqual(strayed.flat(), []);
+});
+
+// Its question stands in the place of its box, no rules about any box then, and keeps the keys
+test('A question of a side conversation is answered, and one for its thread waits till it is', async () => {
+  const terminal = simulatedCodex({ keys: 'side' });
+  terminal.asks('npm test');
+  const composer = codexIs('idle')(terminal);
+
+  const sent = await composer.send(session, 'fix the flaky test');
+  const answered = await composer.answer(side, pressing(await askedIn(composer, side), 'No'), async () => []);
+
+  assert.deepEqual({ sent, answered, answer: terminal.answer(), typed: terminal.box() }, { sent: { ok: false, error: 'asking' }, answered: { ok: true }, answer: 'No', typed: '' });
 });
 
 // The question comes as a text goes into the box, and a look right after shows neither the one nor the other: no Enter follows

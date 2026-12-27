@@ -410,8 +410,8 @@ const dividerDrift = 2;
 
 /**
  * Codex's screen as two, where it draws a side conversation — its /btw — beside the thread it forks: the thread's lines
- * left of the divider, the side conversation's right of it, and which of them takes the keys — the one Codex draws its
- * box between rules in. A screen with no divider is the thread's alone.
+ * left of the divider, the side conversation's right of it, and which of them takes the keys. A screen with no divider is the
+ * thread's alone.
  * @param {string} screen
  * @returns {{ main: string, side: string | undefined, focus: 'main' | 'side' }}
  */
@@ -423,8 +423,20 @@ export function codexColumns(screen) {
     const at = barNear(line, column);
     return at === -1 ? { main: line.trimEnd(), side: '' } : { main: line.slice(0, at).trimEnd(), side: line.slice(at + 1).trimEnd() };
   });
+  const main = parts.map((part) => part.main).join('\n');
   const side = parts.map((part) => part.side).join('\n');
-  return { main: parts.map((part) => part.main).join('\n'), side, focus: boxBetweenRules(side) ? 'side' : 'main' };
+  return { main, side, focus: sideHasKeys(main, side) ? 'side' : 'main' };
+}
+
+/**
+ * Whether the keys go to the side conversation: Codex draws rules about the box they go to; and what it asks — a list to pick
+ * from as well — stands in the place of that box, which keeps the keys till it is answered, the other box in view without rules.
+ * @param {string} main
+ * @param {string} side
+ */
+function sideHasKeys(main, side) {
+  if (boxBetweenRules(side)) return true;
+  return !boxBetweenRules(main) && codexInputBox(main) !== undefined && codexInputBox(side) === undefined;
 }
 
 /**
