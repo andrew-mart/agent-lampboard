@@ -30,8 +30,8 @@ import { createWaitingList } from './waiting-list.js';
  * What the page has for the box it shows.
  * @typedef {object} ComposerParts
  * @property {import('../model/composer.js').Agent} agent — whose session it is
- * @property {boolean} takesFocus — the reader opened the session: the box has the cursor once it can be written to. Not on
- *   a phone, whose keyboard would cover the feed
+ * @property {() => boolean} mayTakeCursor — asked once the box can be written to, whether it is to have the cursor: a session its
+ *   reader opened is written to at once. Not on a phone, whose keyboard would cover the feed
  * @property {() => import('../model/history.js').Ran | undefined} placeOf — where the session ran in herdr, if known
  * @property {Pick<Parameters<typeof createPhraseBar>[0], 'count' | 'shown' | 'watch'>} phrases — those sent most
  * @property {ReturnType<typeof createVoiceDock>} voices — the page's calls, in a dock of its own
@@ -44,7 +44,7 @@ import { createWaitingList } from './waiting-list.js';
  * @param {import('./prompt-box.js').PromptBox} box
  * @param {ComposerParts} parts
  */
-export function createComposer(box, { agent, takesFocus, placeOf, phrases, voices, onDialog, onAtPrompt }) {
+export function createComposer(box, { agent, mayTakeCursor, placeOf, phrases, voices, onDialog, onAtPrompt }) {
   const isTouch = isByTouch();
   const offers = boxOffers[agent];
 
@@ -136,10 +136,10 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
     if (dialog !== undefined) onDialog();
     onAtPrompt(isAtPrompt(live));
   };
-  let isFocusDue = takesFocus && !isTouch;
-  /** The first word of the viewer: the cursor goes to the box of a session the reader opened, if it can be written to. */
+  let isFocusDue = !isTouch;
+  /** The first word of the viewer: the cursor goes to the box, if it can be written to. */
   const takeFocus = () => {
-    const isWanted = isFocusDue && drawn?.terminal.view.enabled && !isOtherField(document.activeElement, input);
+    const isWanted = isFocusDue && mayTakeCursor() && drawn?.terminal.view.enabled && !isOtherField(document.activeElement, input);
     isFocusDue = false;
     if (!isWanted) return;
     input.focus({ preventScroll: true });
@@ -286,6 +286,8 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
     },
     /** A command an answer names, pressed (command-mentions.js). @param {string} command */
     putCommand: putAtCursor,
+    /** Whether a prompt is half written in the box, or has its pictures already. */
+    isBegun: () => drawn !== undefined && (drawn.text.trim() !== '' || drawn.images.length > 0 || drawn.reading !== undefined),
     /** What the box holds stays with it, whatever is on its way goes on: the session is shown again by another view. */
     dispose() {
       putAway();

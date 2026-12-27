@@ -11,11 +11,11 @@ const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 /**
  * The page with one session opened: the viewer says it runs in a herdr pane, so the box is usable. What has the cursor then,
  * and once the terminal was looked at again.
- * @param {{ pointer: 'fine' | 'coarse', takesFocus: boolean, typingInSearch: boolean, leavesTheBox?: boolean }} setting —
- *   pointer: a mouse and a physical keyboard, or a phone's touch; takesFocus: the user chose the session, not following
+ * @param {{ pointer: 'fine' | 'coarse', mayTakeCursor: boolean, typingInSearch: boolean, leavesTheBox?: boolean }} setting —
+ *   pointer: a mouse and a physical keyboard, or a phone's touch; mayTakeCursor: the user chose the session, not following
  *   switched to it; leavesTheBox: they press something else before the terminal is looked at again
  */
-async function openedSession({ pointer, takesFocus, typingInSearch, leavesTheBox = false }) {
+async function openedSession({ pointer, mayTakeCursor, typingInSearch, leavesTheBox = false }) {
   Object.assign(globalThis, {
     matchMedia: (/** @type {string} */ query) => ({ matches: query === '(pointer: coarse)' && pointer === 'coarse' }),
     fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
@@ -24,7 +24,7 @@ async function openedSession({ pointer, takesFocus, typingInSearch, leavesTheBox
   assert.ok(search instanceof window.HTMLInputElement);
   if (typingInSearch) search.focus();
   else search.blur();
-  const composer = openComposer(sessionId, { takesFocus });
+  const composer = openComposer(sessionId, { mayTakeCursor: () => mayTakeCursor });
   window.document.body.append(composer.element);
   // the viewer's answer about the session arrives
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -44,11 +44,11 @@ async function openedSession({ pointer, takesFocus, typingInSearch, leavesTheBox
 test('composer_Should_FocusBox_OnlyForSessionUserOpenedOnComputer', async () => {
   /** @type {Parameters<typeof openedSession>[0][]} */
   const settings = [
-    { pointer: 'fine', takesFocus: true, typingInSearch: false },
-    { pointer: 'coarse', takesFocus: true, typingInSearch: false },
-    { pointer: 'fine', takesFocus: false, typingInSearch: false },
-    { pointer: 'fine', takesFocus: true, typingInSearch: true },
-    { pointer: 'fine', takesFocus: true, typingInSearch: false, leavesTheBox: true },
+    { pointer: 'fine', mayTakeCursor: true, typingInSearch: false },
+    { pointer: 'coarse', mayTakeCursor: true, typingInSearch: false },
+    { pointer: 'fine', mayTakeCursor: false, typingInSearch: false },
+    { pointer: 'fine', mayTakeCursor: true, typingInSearch: true },
+    { pointer: 'fine', mayTakeCursor: true, typingInSearch: false, leavesTheBox: true },
   ];
 
   const focused = [];

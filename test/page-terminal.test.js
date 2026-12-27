@@ -71,6 +71,19 @@ for (const { how, becomes } of [
   });
 }
 
+test('F2, Alt+T and Ctrl+Q are left to the terminal as long as the cursor is at it, on the button under its screen too', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { plan: { agent: 'claude' } } } }, { at: '#/pane/w1:p1' });
+  losesNextKeys(page.viewer);
+  await typesKeys(page, ['l'], 11_000);
+  page.tabTo('Type on');
+
+  for (const key of ['F2', 'Alt+T', 'Ctrl+Q']) await page.key(key);
+
+  // each would have taken the cursor to a field, or had the agent's lamp kept lit
+  assert.deepEqual([page.cursor(), page.viewer.asked('POST /api/kept')], [undefined, []]);
+  assert.match(terminal(page).says, /Type on/);
+});
+
 test('A key lost, those under the terminal go nowhere either, nor is the browser asked for its clipboard', async (t) => {
   const page = await openedAtTerminal(t, 'phone');
   let timesAsked = 0;

@@ -34,7 +34,11 @@ const acts = /** @type {const} */ (['keydown', 'pointerdown']);
  * @property {import('../model/herdr.js').PaneSize | undefined} size — unknown until the page has heard from herdr; the terminal
  *   takes it later through resize
  *
- * @typedef {{ element: HTMLElement, resize: (size: import('../model/herdr.js').PaneSize) => void, dispose: () => void }} MountedTerminal
+ * @typedef {object} MountedTerminal
+ * @property {HTMLElement} element
+ * @property {() => boolean} isBegun — whether a line is half typed in it
+ * @property {(size: import('../model/herdr.js').PaneSize) => void} resize
+ * @property {() => void} dispose
  */
 
 /**
@@ -92,6 +96,7 @@ function mountTerminal({ pane, size }, keys) {
   void start();
   return {
     element,
+    isBegun: keys.isBegun,
     resize(next) {
       sized = next;
       running?.resize(next);
@@ -246,6 +251,7 @@ function followPane(pane, { draw, say }) {
  * @property {HTMLElement} notice — says why none go any more, with a button to type on
  * @property {(keys: string) => void} send — what the terminal produced: text, Enter as \r, arrows as escape sequences
  * @property {() => void} paste — sends what the clipboard holds
+ * @property {() => boolean} isBegun — whether something was typed or pasted since the last Enter
  * @property {(onLost: () => void) => () => void} watchLoss — the terminal shown now is told once some may be lost: its reader is to
  *   look at it. Returned: what lets go of it
  *
@@ -265,6 +271,7 @@ function createKeySender(pane) {
   let waiting = [];
   let isSending = false;
   let areLost = false;
+  let isBegun = false;
 
   const words = h('span');
   const typeOn = h('button', { className: 'terminal-type-on', text: 'Type on', attrs: { type: 'button' } });
@@ -306,7 +313,9 @@ function createKeySender(pane) {
   });
   return {
     notice,
+    isBegun: () => isBegun,
     send(keys) {
+      isBegun = !keys.endsWith('\r');
       if (areLost) return;
       const last = waiting.at(-1);
       if (typeof last === 'string') waiting[waiting.length - 1] = last + keys;
@@ -314,6 +323,7 @@ function createKeySender(pane) {
       void sendOn();
     },
     paste() {
+      isBegun = true;
       if (areLost) return;
       // asked for now, not in its turn: Safari and Firefox let a page read it only right after a press
       waiting.push(readClipboard());

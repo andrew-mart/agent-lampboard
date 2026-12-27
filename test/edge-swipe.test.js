@@ -203,6 +203,28 @@ test('pullDown_Should_PutSheetAway_WhenDrawnFarEnoughDown_FollowingTheFinger', (
   assert.deepEqual(seen, { pulled: 1, followed: [40, 110, 0, 30, 0] });
 });
 
+test('A sheet pulled down a little goes back up once let go of, another finger put down on it meanwhile', (t) => {
+  const { window } = new JSDOM('<!doctype html><html><body></body></html>');
+  t.after(() => window.close());
+  const { body } = window.document;
+  /** @type {number[]} */
+  const followed = [];
+  watchPullDown(body, { follow: (down) => void followed.push(down), pulled: () => assert.fail('put away') });
+  /** @param {string} type @param {readonly number[]} down - how far down the screen each finger is */
+  const touch = (type, down) => {
+    const touches = down.map((clientY, identifier) => ({ identifier, clientX: 100, clientY }));
+    body.dispatchEvent(Object.assign(new window.Event(type), { touches }));
+  };
+
+  touch('touchstart', [100]);
+  touch('touchmove', [160]);
+  touch('touchstart', [160, 170]);
+  touch('touchend', [160]);
+  touch('touchend', []);
+
+  assert.deepEqual(followed, [60, 0]);
+});
+
 /**
  * A finger put down on the element at the first point and drawn through the others, then lifted — each point with when
  * it was there, in ms. What is told of each move: whether it was kept from scrolling the page.
@@ -295,6 +317,47 @@ test('feedSwipe_Should_GoOn_When_WhatTheFingerCameDownOnLeavesThePage', (t) => {
 
   assert.deepEqual(seen, { settled: ['next'], followed: [-20, -80, -170] });
 });
+
+/** @typedef {readonly [finger: number, x: number]} Finger — which it is, and how far across the screen */
+/** @type {readonly { what: string, touches: readonly (readonly [type: string, fingers: readonly Finger[]])[], comes: readonly (number | string)[] }[]} */
+const twoFingers = [
+  {
+    what: 'one put down beside it and lifted leaves the feed to the finger that draws it',
+    touches: [['touchstart', [[1, 300]]], ['touchmove', [[1, 200]]], ['touchstart', [[1, 200], [2, 350]]], ['touchmove', [[1, 150], [2, 350]]], ['touchend', [[1, 150]]], ['touchmove', [[1, 60]]], ['touchend', []]],
+    comes: [-100, -150, -240, 'next'],
+  },
+  {
+    what: 'the feed settles as the one that draws it is lifted, another on the screen still',
+    touches: [['touchstart', [[1, 300]]], ['touchmove', [[1, 200]]], ['touchstart', [[1, 200], [2, 350]]], ['touchend', [[2, 350]]], ['touchmove', [[2, 100]]], ['touchend', []]],
+    comes: [-100, 'back'],
+  },
+  {
+    what: 'the feed of one that nobody told was lifted goes back as the next comes, which draws it anew',
+    touches: [['touchstart', [[1, 300]]], ['touchmove', [[1, 200]]], ['touchstart', [[1, 150]]], ['touchmove', [[1, 200]]], ['touchend', []]],
+    comes: [-100, 'back', 50, 'back'],
+  },
+];
+for (const { what, touches, comes } of twoFingers) {
+  test(`Of two fingers on a feed ${what}`, (t) => {
+    const { window } = new JSDOM('<!doctype html><html><body><main></main></body></html>');
+    t.after(() => window.close());
+    Object.defineProperty(window, 'innerWidth', { value: 400 });
+    const [feed] = window.document.getElementsByTagName('main');
+    assert.ok(feed);
+    /** @type {(number | string)[]} */
+    const came = [];
+    watchFeedSwipe(window, feed, { holds: () => true, follow: (across) => void came.push(across), settle: (direction) => void came.push(direction ?? 'back') });
+
+    touches.forEach(([type, fingers], at) => {
+      const event = new window.Event(type, { bubbles: true, cancelable: true });
+      const down = fingers.map(([identifier, clientX]) => ({ identifier, clientX, clientY: 200 }));
+      // slowly: none of them is flicked
+      feed.dispatchEvent(Object.defineProperties(event, { touches: { value: down }, timeStamp: { value: at * 250 } }));
+    });
+
+    assert.deepEqual(came, comes);
+  });
+}
 
 // Text being selected is no swipe: a drag begun while there is a selection — a finger on its handles — and a finger
 // rested a while before it moves — a long press, to select — leave the feed where it is

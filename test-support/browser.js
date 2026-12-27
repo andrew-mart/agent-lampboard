@@ -16,14 +16,14 @@ class NoObserver {
 }
 
 /**
- * @typedef {'computer' | 'phone' | 'home-screen app'} Device — home-screen app: the page added to an iPhone's home screen,
- *   opened from there
+ * @typedef {'computer' | 'Mac' | 'phone' | 'home-screen app'} Device — Mac: a computer whose Alt writes letters; home-screen
+ *   app: the page added to an iPhone's home screen, opened from there
  */
 
 /** What a phone's screen is to a page: narrow, and touched with a finger. */
 const phoneScreen = ['(max-width: 820px)', '(pointer: coarse)', '(any-pointer: coarse)'];
 /** The page's media queries that hold on each device. @type {Readonly<Record<Device, readonly string[]>>} */
-const holding = { computer: [], phone: phoneScreen, 'home-screen app': [...phoneScreen, '(display-mode: standalone)'] };
+const holding = { computer: [], Mac: [], phone: phoneScreen, 'home-screen app': [...phoneScreen, '(display-mode: standalone)'] };
 
 /**
  * @typedef {{
@@ -111,6 +111,7 @@ export function createBrowser(device, kept = {}) {
       const measured = { now: () => now() - openedAt, getEntriesByType: (/** @type {string} */ type) => (type === 'resource' ? loaded : []) };
       Object.defineProperty(window, 'performance', { value: { ...measured, setResourceTimingBufferSize: nothing, clearResourceTimings: nothing } });
       if (device === 'home-screen app') Object.defineProperty(window.navigator, 'standalone', { value: true });
+      if (device === 'Mac') Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel' });
       layOutFeeds(window);
       giveVoice(window);
       Object.assign(window.Element.prototype, { scrollIntoView: nothing, setPointerCapture: nothing });

@@ -20,11 +20,11 @@ import { startButtons } from './start-buttons.js';
  * @param {import('../model/herdr-commands.js').CarryOut} parts.carryOut
  * @param {import('./folder-offers.js').Folders} parts.folders
  * @param {readonly string[]} parts.recentIcons - those picked last, the latest first
- * @param {(target: string) => void} parts.open - goes to a page address: the new tab's
+ * @param {import('./page-address.js').PageAddress['willLead']} parts.willLead - to the new tab
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, focus: () => void }}
  */
-export function createNewTabForm({ within, beside, installed, carryOut, folders, recentIcons, open }, overlays) {
+export function createNewTabForm({ within, beside, installed, carryOut, folders, recentIcons, willLead }, overlays) {
   const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
   const picker = createIconPicker(undefined, name, forTab(recentIcons), overlays);
   const folder = createFolderChoice({ beside: beside.folder, folders, onDropped: () => name.focus(), onEnter: () => void add('claude') }, overlays);
@@ -53,15 +53,16 @@ export function createNewTabForm({ within, beside, installed, carryOut, folders,
     const label = labelWithIcon(picker.icon(), name.value.replace(/\s+/g, ' '));
     const typed = folder.typed();
     const written = typed === undefined ? undefined : systemFolder(typed, folders.separator());
+    const lead = willLead(element);
     const outcome = await overlays.keepOpen(within, carryOut('createTab', { tab: beside.id, start, label: label === '' ? undefined : label, folder: written }));
+    if (outcome.ok && written !== undefined) folders.remember(written);
+    // left meanwhile, there is no one to tell, nor to lead there
+    if (!element.isConnected) return;
     if (outcome.ok) {
-      if (written !== undefined) folders.remember(written);
+      lead(outcome.target);
       overlays.close(within);
-      open(outcome.target);
       return;
     }
-    // left meanwhile, there is no one to tell
-    if (!element.isConnected) return;
     markSending(false);
     message.hidden = false;
     message.textContent = outcome.error === 'no-folder' ? `No folder ${typed ?? ''}` : 'herdr did not open a tab.';

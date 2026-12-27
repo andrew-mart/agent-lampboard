@@ -32,14 +32,17 @@ function goingChip(className, iconName) {
 
 /**
  * @param {string} sessionId
- * @param {{ go: (sessionId: string) => void, archive: () => Promise<import('../model/composer.js').ArchiveReply>, titleOf: (sessionId: string) => string | undefined }} actions
- *   — go: the page goes to a session; archive: the side conversation archived in its terminal (/api/side/archive);
- *   titleOf: a session's title, as the session list tells it
+ * @param {{
+ *   address: Pick<import('./page-address.js').PageAddress, 'go' | 'willLead'>,
+ *   archive: () => Promise<import('../model/composer.js').ArchiveReply>,
+ *   titleOf: (sessionId: string) => string | undefined,
+ * }} actions — archive: the side conversation archived in its terminal (/api/side/archive); titleOf: a session's title, as the
+ *   session list tells it
  * @returns {{ chips: HTMLButtonElement[], archive: HTMLButtonElement, show: (layout: import('../model/herdr.js').HerdrLayout, listedThread: string | undefined) => void }}
  *   — chips: for the session's facts; archive: for its buttons; show: as herdr shows the session now, listedThread — the
  *   thread the session list tells it forks
  */
-export function sideButtons(sessionId, { go, archive, titleOf }) {
+export function sideButtons(sessionId, { address, archive, titleOf }) {
   const toSide = goingChip('head-side-open', 'messages');
   const toThread = goingChip('head-side-thread', 'corner-up-left');
   const archiving = h('button', { className: 'icon-button head-side-archive', title: archiveTitle, attrs: { type: 'button', 'aria-label': archiveTitle, hidden: '' } }, [icon('archive')]);
@@ -54,10 +57,10 @@ export function sideButtons(sessionId, { go, archive, titleOf }) {
     archiving.title = archiveTitle;
   };
   toSide.chip.addEventListener('click', () => {
-    if (links.beside !== undefined) go(links.beside);
+    if (links.beside !== undefined) address.go(`#/${links.beside}`);
   });
   toThread.chip.addEventListener('click', () => {
-    if (links.thread !== undefined) go(links.thread);
+    if (links.thread !== undefined) address.go(`#/${links.thread}`);
   });
   archiving.addEventListener('click', () => {
     if (asking === undefined) {
@@ -69,9 +72,10 @@ export function sideButtons(sessionId, { go, archive, titleOf }) {
     stopAsking();
     archiving.disabled = true;
     const thread = links.thread;
+    const lead = address.willLead();
     void archive().then((reply) => {
       archiving.disabled = false;
-      if (reply.ok && thread !== undefined) go(thread);
+      if (reply.ok && thread !== undefined) lead(`#/${thread}`);
     });
   });
   return {

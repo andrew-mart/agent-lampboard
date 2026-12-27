@@ -16,7 +16,7 @@ import { createSwipeAlong } from './swipe-along.js';
 
 /** How long after something is shown on a phone the feeds of the tabs beside it are put together. */
 const besideAfterMs = 1500;
-/** How long after a swipe is let go of the feeds wait at most for what they are told, whatever became of it. */
+/** How long after a finger did something last the feeds wait at most for what they are told, whatever becomes of the swipe. */
 const heldMostMs = 2000;
 /** So many feeds go on out of sight at most, short as they may be. */
 const keptAtMost = 20;
@@ -172,6 +172,10 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
     endHold?.();
     endHold = undefined;
   };
+  const letFeedsGoOnLater = () => {
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(letFeedsGoOn, heldMostMs);
+  };
   /**
    * What comes along with a swipe: the feed of the tab beside, if it is put together, or else a card with its name. No feed is
    * put together as the finger moves.
@@ -233,14 +237,13 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
   watchFeedSwipe(window, column, {
     holds: (target) => canSwipe() && target instanceof Node && shown?.contains(target) === true,
     follow(across) {
-      // that of a swipe just before is not to end this one's
-      clearTimeout(holdTimer);
       endHold ??= hold();
+      letFeedsGoOnLater();
       pager.follow(across);
     },
     settle(direction) {
+      letFeedsGoOnLater();
       pager.settle(direction);
-      holdTimer = setTimeout(letFeedsGoOn, heldMostMs);
     },
   });
 
