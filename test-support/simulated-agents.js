@@ -5,11 +5,11 @@
 
 /**
  * @typedef {import('../server/composer.js').HerdrReply} HerdrReply
- * @typedef {{ at: number, what: 'refused' | 'unanswered' | 'asked' | 'asked, drawn late' | 'asked before' }} Trouble — at: which of the
- *   things sent it comes with, the first one 1; refused: herdr does not take it; unanswered: it does, and the agent, but herdr's
- *   answer is lost on the way; asked: the agent takes it and at once asks whether
- *   to run a command; drawn late: a tenth of a second passes before its screen shows either; before: it asks first, and what
- *   was sent comes into the question
+ * @typedef {{ at: number, what: 'refused' | 'unanswered' | 'asked' | 'asked, drawn late' | 'asked before' | 'a plan before' }} Trouble — at:
+ *   which of the things sent it comes with, the first one 1; refused: herdr does not take it; unanswered: it does, and the agent, but
+ *   herdr's answer is lost on the way; asked: the agent takes it and at once asks whether to run a command; drawn late: a tenth of a
+ *   second passes before its screen shows either; before: it asks first, and what was sent comes into the question; a plan before:
+ *   Claude Code asks what to do with a plan, and words come onto the line for what to change in it
  */
 
 /**
@@ -24,8 +24,36 @@
  * @property {() => readonly string[]} queued — the prompts it took, at work, for later
  */
 
-/** What a terminal sends for its Delete key: a text of nothing else is that key pressed, so often. */
-const deleteBytes = '\u001b[3~';
+/** What a terminal sends for a key that herdr has no name for. */
+const keysByBytes = new Map([['\u001b[2~', 'insert'], ['\u001b[3~', 'delete']]);
+/** A text pasted, within the marks that a terminal puts about one; a key; words. */
+const partOfInput = /\u001b\[200~([^]*?)\u001b\[201~|\u001b\[\d+~|[^\u001b]+/g;
+
+/** @typedef {{ kind: 'typed' | 'pasted' | 'key', what: string }} Input — a part of what comes to an agent at once */
+
+/**
+ * What comes to an agent of a command to its pane: herdr passes a text on as it is, keys and marks in it.
+ * @param {string | undefined} command
+ * @param {readonly string[]} given
+ * @returns {readonly Input[]}
+ */
+function inputsOf(command, given) {
+  if (command === 'send-keys') return given.map((key) => ({ kind: 'key', what: key }));
+  // herdr takes it in UTF-8: half an emoji is none
+  const text = Buffer.from(given.join(' ')).toString();
+  if (command === 'paste-text') return [{ kind: 'pasted', what: text }];
+  return [...text.matchAll(partOfInput)].map(([whole, pasted]) => {
+    const key = keysByBytes.get(whole);
+    if (key !== undefined) return { kind: 'key', what: key };
+    return pasted === undefined ? { kind: 'typed', what: whole } : { kind: 'pasted', what: pasted };
+  });
+}
+
+/** What was sent, as a test reads it: the words, or the keys where there are no words. @param {readonly Input[]} inputs */
+function toldOf(inputs) {
+  const words = inputs.filter(({ kind }) => kind !== 'key');
+  return words.length === 0 ? counted(inputs.map(({ what }) => what)) : words.map(({ what }) => what).join('');
+}
 
 const rule = '─'.repeat(50);
 
@@ -46,6 +74,8 @@ function createQuestion(lines, answers) {
   let picked;
   return {
     lines,
+    /** Whether it has such a line. */
+    takesWords: answers.includes(ownWords),
     /** @param {string} mark — how the agent marks the row under the cursor */
     rows: (mark) => answers.map((answer, at) => ({ answer: answer === ownWords && own !== '' ? own : answer, mark: at === cursor ? mark : ' ' })),
     isOpen: () => picked === undefined,
@@ -75,14 +105,16 @@ function createQuestion(lines, answers) {
 
 /** Whether to run a command: the first answer is the one nobody gave. @param {string} command */
 const commandQuestion = (command) => createQuestion([command, 'Do you want to run it?'], ['Yes', 'No']);
+/** What to do with a plan of Claude's. */
+const planQuestion = () => createQuestion(['Ready to code?', 'Would you like to proceed?'], ['Yes, and use auto mode', 'Yes, manually approve edits', ownWords]);
 
 /**
  * The pane of an agent, as herdr reads it and types into it.
  * @param {object} agent - question: the one that came as trouble, while it is open
  * @param {(question: Question | undefined) => string} agent.screen
  * @param {(key: string, question: Question | undefined) => void} agent.press
- * @param {(text: string, question: Question | undefined) => void} agent.type
- * @param {(text: string, question: Question | undefined) => void} agent.paste
+ * @param {(text: string, question: Question | undefined, at: number) => void} agent.type - at: its place in what comes at once
+ * @param {(text: string, question: Question | undefined, at: number) => void} agent.paste
  * @param {() => string} agent.box
  * @param {() => readonly string[]} agent.queued
  * @param {Trouble | undefined} trouble
@@ -103,6 +135,7 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
     if (comes === 'refused') return { ok: false, error: 'refused', missing: false };
     if (comes === 'asked, drawn late') earlier = { text: screen(open()), until: Date.now() + 100 };
     if (comes === 'asked before') question = commandQuestion('npm test');
+    if (comes === 'a plan before') question = planQuestion();
     take();
     if (comes === 'asked' || comes === 'asked, drawn late') question = commandQuestion('npm test');
     if (comes === 'unanswered') return { ok: false, error: 'herdr did not answer', missing: false, isLost: true };
@@ -118,13 +151,13 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
     async run(args) {
       const [, command, , ...rest] = args;
       if (command === 'read') return { ok: true, json: undefined, text: earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open()) };
-      const text = rest.join(' ');
-      const isDelete = command === 'send-text' && text.replaceAll(deleteBytes, '') === '';
-      const keys = isDelete ? Array.from({ length: text.length / deleteBytes.length }, () => 'delete') : rest;
-      if (command === 'send-keys' || isDelete) return take(counted(keys), () => { for (const key of keys) press(key, open()); });
-      // what comes within the marks of a paste is one, whoever put them there
-      const marked = /^\u001b\[200~([^]*?)\u001b\[201~$/.exec(text)?.[1];
-      return take(marked ?? text, () => (command === 'paste-text' || marked !== undefined ? paste : type)(marked ?? text, open()));
+      const inputs = inputsOf(command, rest);
+      return take(toldOf(inputs), () => {
+        for (const [at, { kind, what }] of inputs.entries()) {
+          if (kind === 'key') press(what, open());
+          else (kind === 'pasted' ? paste : type)(what, open(), at);
+        }
+      });
     },
   };
 }
@@ -237,28 +270,63 @@ const boxLines = (mark, text) => text.split('\n').map((line, at) => `${at === 0 
 
 /** How many lines of a draft a box of Claude Code's, or Codex's, has in view on a small screen: the last ones. */
 const linesInView = 7;
-/** What Claude Code takes for a paste when more comes at once: its box shows a mark for it, and no command is read out of it. */
-const typedAtMost = 800;
+/** The rows of a terminal that Claude Code draws on without the alternate screen. */
+const terminalRows = 20;
+/** The lines of a draft that its box has in view in a low terminal. */
+const linesInLowView = 3;
+/** What Claude Code takes for words of its user's: so many characters with no key among them, and of a paste so many lines. */
+const wordsAtMost = { characters: 800, pastedLines: 3 };
 
+/** The mark that stands in its box for a longer text. @param {string} text @param {number} number - of the pastes, the first 1 */
+function markOf(text, number) {
+  const breaks = text.split('\n').length - 1;
+  const more = breaks === 1 ? ' +1 line' : ` +${breaks} lines`;
+  return `[Pasted text #${number}${breaks === 0 ? '' : more}]`;
+}
+/** Of a text this long that is put back into its box it shows the beginning and the end alone, and a mark for the rest. */
+const shownWhole = { atMost: 10_000, atEachEnd: 500 };
+/** A mark at the end of the box, one that somebody typed too. */
+const lastMark = /\[(?:(?:Image|Pasted text) #\d+(?: \+\d+ lines?)?|\.\.\.Truncated text #\d+ \+\d+ lines\.\.\.)\]$/;
+/** The box without what a Backspace takes: a mark, or a letter with its accents, or an emoji of several characters. @param {string} text */
+const withoutLast = (text) => {
+  const last = lastMark.exec(text)?.[0] ?? [...new Intl.Segmenter().segment(text.slice(-50))].at(-1)?.segment ?? '';
+  return text.slice(0, text.length - last.length);
+};
+
+/** What nobody sees. Claude Code's box holds it, as a Backspace each tells, but shows none of it, and the model is given none. */
+const unseen = /[\u0080-\u009f\u00ad\u034f\u200b\u2060-\u2064\u3164\ufeff]/g;
+/** So does what turns the direction of the writing, and in the place of some of it the box shows a mark. */
+const turning = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const markedTurning = /[\u202a-\u202e\u2066-\u2069]/g;
 /**
- * The keys Claude Code takes a typed text for while it asks something: one character alone; and, the first line of several a
- * single word, each line that is one. None of a text it takes for one.
- * @param {string} text
+ * How many characters the key that sends takes out of the box, for its user to look at what is left. Nothing is sent then.
+ * @param {string} box
  */
-const keysIn = (text) => (/^\S*(?:\n|$)/.test(text) ? text.split('\n').filter((line) => [...line].length === 1) : []);
+const takenOutOf = (box) => (box.match(turning)?.length ?? 0) + (box.startsWith('/') ? (box.match(unseen)?.length ?? 0) : 0);
+
+/** What the model reads in place of the mark. @param {string} text */
+const asPasted = (text) => `\n\n<pasted_content id="0cf2">\n${text}\n</pasted_content id="0cf2">\n`;
+const pastedPart = /\n*<pasted_content id="0cf2">\n([^]*?)\n<\/pasted_content id="0cf2">\n?/g;
+/** A prompt as it is given to the model, and put back: a tag that its words speak of has a \, for it not to be taken for one of these. @param {string} text */
+const spokenOf = (text) => text.replace(/<(?=\/?pasted_content\b)/g, '<\\');
+
+/** Whether a text typed while Claude Code asks something goes to its box: it begins with two words. Else its lines are keys. */
+const isForItsBox = /^[^\S\n]*\S+[^\S\n]+\S/;
 
 /**
  * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
  * how many are out of view, none of them marked; a shell command with its ! in the mark's place, on the first line in view of a
- * tall one. A letter and an accent of its own show as the one letter they make. The rule over it ends in the session's name, if it
- * was given one.
+ * tall one. A letter and an accent of its own show as the one letter they make, and what nobody sees is left out. The rule over it
+ * ends in the session's name, if it was given one.
  * @param {string} text
  * @param {string | undefined} name
+ * @param {number} most - the lines it has room for
  */
-function claudeBox(text, name) {
+function claudeBox(text, name, most) {
   const forTheShell = text.startsWith('!');
-  const lines = (forTheShell ? text.slice(1) : text).normalize('NFC').split('\n');
-  const out = Math.max(0, lines.length - linesInView);
+  const shown = (forTheShell ? text.slice(1) : text).replace(markedTurning, '\ufffd').replace(turning, '').replace(unseen, '');
+  const lines = shown.normalize('NFC').split('\n');
+  const out = Math.max(0, lines.length - most);
   const [first = '', ...rest] = lines.slice(out);
   const mark = out > 0 ? ' ' : '❯';
   const top = name === undefined ? rule : `${'─'.repeat(37)} ${name} ─`;
@@ -284,23 +352,66 @@ function beginning(message) {
  * @param {string} [start.behind] - the rest of what is in the box, behind the cursor: nothing, unless told
  * @param {readonly string[]} [start.queue]
  * @param {string} [start.name] - the session's, as /rename gives it one
+ * @param {boolean} [start.isOnOwnScreen] - it draws on the terminal's own screen, not on the alternate one: a draft whole, and all but
+ *   the last lines of a tall one are scrolled away
+ * @param {number} [start.rowsOfBox] - a low terminal ends so many rows under the rule over its box, on the alternate screen: with 11 rows
+ *   or 10 there are three, with 9 or 8 two, and one with 7 or 6
  * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript' | 'help'} [start.shows] - question: of its
  *   own, answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
  *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in; help: /help's
  * @param {boolean} [start.isHelpOpen] - its shortcuts, under the box, till an Esc closes them
- * @param {string} [start.stopped] - the prompt it puts back into its box when it is stopped
+ * @param {string} [start.stopped] - the prompt it puts back into its box, an empty one, when it is stopped
  * @param {string} [start.message] - the one waiting to be rewound to
+ * @param {string} [start.pasted] - the end of that one, or of the one stopped, that was pasted: the mark of a paste comes back for it
  * @param {number} [start.action] - where the cursor is among the actions of the confirmation; the second takes what is typed
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', action = 0, trouble } = {}) {
+export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, isOnOwnScreen = false, rowsOfBox, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', pasted = '', action = 0, trouble } = {}) {
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
   let rest = behind;
   const whole = () => box + rest;
-  let pasted = false;
+  /** The pastes whose marks stand in its box, by the mark. @type {Map<string, string>} */
+  const pastes = new Map();
+  /** What the model is given of the box. */
+  const prompt = () => {
+    const words = spokenOf(box.replace(unseen, '').normalize('NFC'));
+    return pastes.size === 0 ? words : [...pastes].reduce((text, [mark, pasted]) => text.replace(mark, () => asPasted(pasted)), words).trim();
+  };
+  /** The mark of a paste in the place of it. @param {string} text */
+  const marked = (text) => {
+    const mark = markOf(text, pastes.size + 1);
+    pastes.set(mark, text);
+    return mark;
+  };
+  /** What comes at once goes into the box: as words, or as the mark of a paste. @param {string} text @param {{ isPasted: boolean }} how */
+  const putInBox = (text, { isPasted }) => {
+    const isLong = text.length > wordsAtMost.characters || (isPasted && text.split('\n').length > wordsAtMost.pastedLines);
+    box += isLong ? marked(text) : text.replaceAll('\t', isPasted ? '    ' : '');
+  };
+  /** The words back in the box, of many the first and the last. @param {string} words */
+  const shortened = (words) => {
+    if (words.length <= shownWhole.atMost) return words;
+    const [first, last] = [words.slice(0, shownWhole.atEachEnd), words.slice(-shownWhole.atEachEnd)];
+    const middle = words.slice(first.length, -last.length);
+    const mark = `[...Truncated text #${pastes.size + 1} +${middle.split('\n').length - 1} lines...]`;
+    pastes.set(mark, middle);
+    return `${first}${mark}${last}`;
+  };
+  /** A prompt back in the box. @param {string} prompt */
+  const putBack = (prompt) => {
+    box = shortened(spokenOf(prompt.slice(0, prompt.length - pasted.length)));
+    putInBox(pasted, { isPasted: true });
+  };
   let queue = [...waiting];
+  /** The messages out of its queue into the box: commands for the shell stay there while there are others, and come back as one. */
+  const takeQueueBack = () => {
+    const commands = queue.filter((one) => one.startsWith('!'));
+    const words = queue.filter((one) => !one.startsWith('!')).map((one) => one.replace(pastedPart, (_, pasted) => marked(pasted)));
+    box = shortened(words.length > 0 ? words.join('\n') : commands.map((one, at) => (at === 0 ? one : one.slice(1))).join('\n'));
+    queue = words.length > 0 ? commands : [];
+  };
   let back = stopped;
   let shortcuts = isHelpOpen;
   /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation' | 'transcript' | 'help'} */
@@ -314,15 +425,44 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   const isToBeCleared = () => whole() !== '' && Date.now() - escapedAt < 800;
   /** Over its box, the files that the last word there may go on as: the list takes an Esc for itself. */
   let listsFiles = false;
-  /** Its box under a question, a text having come in as a paste: it has the keys till it is empty. */
+  /** How many characters it took out of the box, for its user to look at what is left. */
+  let removed = 0;
+  /** Its box under a question, words having come for it: it has the keys till it is empty. */
   let underQuestion = false;
+  /** Where the words go that come at once: its box, or — line by line, as keys — the question. The first of them tell. */
+  let isForBox = true;
 
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, ...question.lines, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
+  /**
+   * What it asks about a plan. A low terminal has the answer under the cursor in view alone, words on its line in as many rows as they
+   * take, and its keys if there is room for them.
+   * @param {Question} question
+   */
+  const askingOfPlan = ({ lines: [ready = '', proceed = ''], rows }) => {
+    const over = ['● Here is my plan.', '▔'.repeat(40), `   ${ready}`, `  ${'─'.repeat(36)}`, `   ${proceed}`];
+    const answers = rows('❯').map(({ answer, mark }, at) => `   ${mark} ${at + 1}. ${answer.replaceAll('\n', '\n        ')}`);
+    const keys = ['', '   ctrl+g to edit in VS Code · esc to cancel'];
+    if (rowsOfBox === undefined) return [...over, ...answers, ...keys];
+    const chosen = answers.find((row) => row.includes('❯')) ?? '';
+    return [...over, ...[...chosen.split('\n'), ...keys].slice(0, rowsOfBox === linesInLowView ? 5 : rowsOfBox + 1)];
+  };
+  /** @param {string} text */
+  const boxWith = (text) => claudeBox(text, name, isOnOwnScreen ? Infinity : rowsOfBox === undefined ? linesInView : linesInLowView);
+  /** What of its lines the terminal shows. @param {readonly string[]} lines */
+  const inView = (lines) => {
+    const end = rowsOfBox === undefined ? undefined : lines.findIndex((line) => line.startsWith('─')) + 1 + rowsOfBox;
+    return lines.slice(isOnOwnScreen ? -terminalRows : 0, end).join('\n');
+  };
   const listed = ['  ! for shell mode        esc twice to clear input', '  / for commands          shift+tab to cycle modes'];
   const boxShown = () => {
     if (whole() === '' && queue.length > 0) return [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'];
-    const drawn = [...(listsFiles ? ['  + garden.md'] : []), ...(isToBeCleared() ? ['  esc again to clear'] : []), ...claudeBox(pasted ? '[Pasted text #1]' : whole(), name)];
+    const drawn = [
+      ...(listsFiles ? ['  + garden.md'] : []),
+      ...(isToBeCleared() ? ['  esc again to clear'] : []),
+      ...(removed > 0 ? [`  Removed ${removed} invisible characters · review your prompt · enter to send`] : []),
+      ...boxWith(whole()),
+    ];
     return shortcuts ? [...drawn.slice(0, -1), ...listed] : drawn;
   };
   const screens = {
@@ -331,7 +471,10 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts'],
     question: () => asking(own),
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
-    panel: () => ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close'],
+    // without an edge it stands over the box, which takes no key then
+    panel: () => (isOnOwnScreen
+      ? ['● Working on it', '', `  /btw ${aside}`, '', '    It is in src/config.ts.', '', '  c to copy · f to fork · esc to close', '', ...boxWith('')]
+      : ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close']),
     messages: () => ['▔'.repeat(40), '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', `  ${cursor === 1 ? '❯' : ' '} ${message.split('\n')[0]}`, '', `  ${cursor === 0 ? '❯' : ' '} (current)`, '', '  Enter to continue · Esc to cancel'],
     confirmation: () => [
       '▔'.repeat(40),
@@ -348,34 +491,42 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   const presses = {
     /** @param {string} key */
     box(key) {
+      if (key === 'insert') return;
       if (key === 'delete') rest = rest.slice(1);
       else if (key !== 'backspace') [box, rest] = [whole(), ''];
       // a \ right before Enter makes a line break of it
-      if (key === 'enter' && !pasted && box.endsWith('\\')) {
+      if (key === 'enter' && box.endsWith('\\')) {
         box = `${box.slice(0, -1)}\n`;
         return;
       }
-      if (pasted && (key === 'enter' || key === 'backspace')) {
-        if (key === 'enter') queue.push(box);
-        [box, pasted] = ['', false];
+      removed = key === 'enter' || key === 'ctrl+s' ? takenOutOf(box) : 0;
+      if (removed > 0) {
+        box = box.replace(turning, '').replace(unseen, '');
         return;
       }
       if (key === 'enter' && box === '/model') view = 'models';
       else if (key === 'enter' && box === '/rewind') view = 'messages';
       else if (key === 'enter' && box.startsWith('/btw ')) [aside, view] = [box.slice('/btw '.length), 'panel'];
-      else if (key === 'enter' && box !== '') queue.push(box);
+      else if (key === 'enter' && box !== '') queue.push(prompt());
       if (key === 'enter' || key === 'ctrl+s') box = '';
       if (key === 'ctrl+s') queue = [];
-      if (key === 'up' && box === '') [box, queue] = [queue.join('\n'), []];
-      if (key === 'backspace') box = box.slice(0, -1);
+      if (key === 'up' && box === '') takeQueueBack();
+      if (key === 'backspace') box = withoutLast(box);
       if (key !== 'esc') return;
       if (shortcuts || listsFiles) {
         [shortcuts, listsFiles] = [false, false];
         return;
       }
       // Esc stops the turn and gives the prompt back; twice, it empties the box
-      if (back !== undefined) [box, back, listsFiles] = [back, undefined, /@\S+$/.test(back)];
-      else if (isToBeCleared()) [box, pasted, escapedAt] = ['', false, -Infinity];
+      if (back !== undefined) {
+        // a draft of someone's stays as it is
+        if (whole() === '') {
+          putBack(back);
+          listsFiles = /@\S+$/.test(back);
+        }
+        back = undefined;
+      }
+      else if (isToBeCleared()) [box, escapedAt] = ['', -Infinity];
       else escapedAt = Date.now();
     },
     /** @param {string} key */
@@ -410,40 +561,51 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     },
     /** @param {string} key */
     confirmation(key) {
-      if ((key === '1' && chosen !== 1) || (key === 'enter' && chosen === 0)) [box, pasted, view] = [message, message.length > typedAtMost, 'box'];
+      if ((key === '1' && chosen !== 1) || (key === 'enter' && chosen === 0)) {
+        view = 'box';
+        putBack(message);
+      }
       if (key === 'up') chosen -= 1;
       if (key === 'down') chosen += 1;
       if (key === 'esc') view = 'messages';
     },
   };
-  /** @param {string} text */
-  const putInto = (text) => {
+  /** @param {string} text @param {{ isPasted: boolean }} how */
+  const putInto = (text, how) => {
+    // the letters are keys of the panel's: f forks the conversation
+    if (view === 'panel') return;
     if (view === 'question') own.type(text);
-    else if (view !== 'transcript') [box, pasted] = [box + text, pasted || text.length > typedAtMost];
+    else if (view !== 'transcript') putInBox(text, how);
     else if (text.includes('q')) [box, view] = [text.slice(text.indexOf('q') + 1), 'box'];
   };
-  /** @param {string} text */
-  const putUnder = (text) => {
+  /** @param {string} text @param {{ isPasted: boolean }} how */
+  const putUnder = (text, how) => {
     underQuestion = true;
-    putInto(text);
+    putInto(text, how);
   };
   return paneWith(
     {
       screen(question) {
-        if (question === undefined) return screens[view]().join('\n');
-        return [...asking(question), ...(underQuestion ? claudeBox(box, name) : [])].join('\n');
+        if (question === undefined) return inView(screens[view]());
+        if (question.takesWords) return askingOfPlan(question).join('\n');
+        return inView([...asking(question), ...(underQuestion ? boxWith(box) : [])]);
       },
       press(key, question) {
         if (question === undefined || underQuestion) presses[view](key);
         else question.press(key);
         if (whole() === '') underQuestion = false;
       },
-      type(text, question) {
-        if (question === undefined) putInto(text);
-        else if (/^.*\s.*\n/.test(text)) putUnder(text);
-        else for (const key of keysIn(text)) question.press(key);
+      type(text, question, at) {
+        if (at === 0) isForBox = underQuestion || isForItsBox.test(text);
+        if (question === undefined) putInto(text, { isPasted: false });
+        else if (question.takesWords) question.type(text);
+        else if (isForBox) putUnder(text, { isPasted: false });
+        else for (const key of text.split('\n').map((line) => line.trim()).filter((line) => [...line].length === 1)) question.press(key);
       },
-      paste: (text, question) => (question === undefined ? putInto : putUnder)(text),
+      paste(text, question, at) {
+        if (at === 0) isForBox = true;
+        (question === undefined ? putInto : putUnder)(text, { isPasted: true });
+      },
       box: whole,
       queued: () => queue,
     },

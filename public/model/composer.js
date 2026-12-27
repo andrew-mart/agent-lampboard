@@ -4,6 +4,7 @@
 import { splitAttachedImages, uploadUrl } from './attachments.js';
 import { parseDialog } from './dialog.js';
 import { isRecord, text } from './narrow.js';
+import { asCompared } from './pasted.js';
 import { noPane, readRefusal, refusals } from './refusals.js';
 
 /**
@@ -290,9 +291,12 @@ export function promptCutMessage(cut, agent) {
   return `${askerNames[agent]} got the message without ${gone}. The whole message is back in the box.`;
 }
 
-/** @param {string} text — its spaces and line ends one space each, none at its ends */
-function oneSpaced(text) {
-  return text.replace(/\s+/g, ' ').trim();
+/**
+ * A prompt as it is compared with one that an agent wrote down: its spaces and line ends one space each, none at its ends.
+ * @param {string} text
+ */
+export function oneSpaced(text) {
+  return asCompared(text).replace(/\s+/g, ' ').trim();
 }
 
 /**

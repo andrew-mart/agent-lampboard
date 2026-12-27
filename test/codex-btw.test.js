@@ -24,6 +24,8 @@ function fakeCodex({ answer, draft = '', looksToAnswer = 2, fresh = false, switc
   /** @type {'main' | 'side'} */
   let view = 'main';
   let asked = '';
+  /** The long texts pasted, by the marks that stand in the box for them. @type {Map<string, string>} */
+  const pastes = new Map();
   let looks = 0;
   /** @type {string[]} */
   const keys = [];
@@ -47,22 +49,25 @@ function fakeCodex({ answer, draft = '', looksToAnswer = 2, fresh = false, switc
       for (const key of pressed) {
         keys.push(key);
         if (key === 'enter' && view === 'main' && box.startsWith('/btw ')) {
-          asked = box.slice('/btw '.length);
-          box = fresh ? asked : '';
+          const words = box.slice('/btw '.length);
+          asked = pastes.get(words) ?? words;
+          box = fresh ? words : '';
           view = fresh ? 'main' : 'side';
         }
         if (key === switchKey && key !== 'ctrl+/' && view === 'side') view = 'main';
-        if (key === 'backspace') box = box.slice(0, -1);
+        if (key === 'backspace') box = box.replace(/(?:\[Pasted Content \d+ chars\]|.)$/u, '');
       }
       return true;
     },
     /** @param {string} text */
     text: async (text) => {
-      box += text;
+      const mark = `[Pasted Content ${[...text].length} chars]`;
+      if (text.length > 1000) pastes.set(mark, text);
+      box += pastes.has(mark) ? mark : text;
       return true;
     },
   };
-  return { terminal, keys, view: () => view, box: () => box };
+  return { terminal, keys, view: () => view, box: () => box, asked: () => asked };
 }
 
 // A side question goes to Codex as its /btw: the answer of its side conversation is read off the screen, and Codex is
@@ -97,6 +102,30 @@ test('driveCodexBtw_Should_ReadTallAnswerWhole_ItsStartFromWhatScrolledOff', asy
   const codex = fakeCodex({ answer, rows: 8 });
 
   assert.deepEqual(await driveCodexBtw(codex.terminal, { question: 'count to eight', beside }), { ok: true, answer: 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight' });
+});
+
+// For a long text that is pasted Codex shows a mark, and reads no command out of it
+test('A side question of any length is asked in Codex, and taken out of the box where it opens none', async () => {
+  const question = `Which of these are ripe? ${'tomato '.repeat(300)}`.trim();
+  const [open, fresh] = [fakeCodex({ answer: ['• All'] }), fakeCodex({ answer: ['• All'], fresh: true })];
+
+  const outcomes = [await driveCodexBtw(open.terminal, { question, beside }), await driveCodexBtw(fresh.terminal, { question, beside })];
+
+  assert.deepEqual({ outcomes, asked: open.asked(), left: fresh.box() }, { outcomes: [{ ok: true, answer: 'All' }, { ok: false, error: 'not-asked' }], asked: question, left: '' });
+});
+
+test('The command does not stay in the box of Codex where a long side question does not follow it', async () => {
+  const codex = fakeCodex({ answer: ['• All'] });
+  let isFirst = true;
+  const text = async (/** @type {string} */ words) => {
+    const goes = isFirst;
+    isFirst = false;
+    return goes && codex.terminal.text(words);
+  };
+
+  const outcome = await driveCodexBtw({ ...codex.terminal, text }, { question: 'tomato '.repeat(300).trim(), beside });
+
+  assert.deepEqual({ outcome, left: codex.box() }, { outcome: { ok: false, error: 'not-asked' }, left: '' });
 });
 
 // A draft in Codex's box would run into the question: it is not asked

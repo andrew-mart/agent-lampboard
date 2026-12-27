@@ -3,6 +3,7 @@
 // commands in its terminal. Here a session's terminal is given one command at a time, and the prompts the page sent are
 // remembered. Where the session runs is told by session-panes.js; how a command is carried out is each agent's own
 // (agents.js): claude-terminal.js, codex-terminal.js, agy-terminal.js.
+import { oneSpaced } from '../public/model/composer.js';
 import { onOneLine } from '../public/model/herdr.js';
 import { paneTerminal } from './agent-terminal.js';
 import { toldOf } from './dialog-answer.js';
@@ -44,7 +45,8 @@ import { toTerminalInput } from './herdr.js';
  *   opened a picker of the agent's, it was no prompt
  * @property {(prompt: string, how: { wasLeft: boolean }) => Promise<import('./prompt-box.js').Sent>} sendNow — into the turn under
  *   way; an empty one: what waits in the agent's queue goes there
- * @property {(text: string) => Promise<void>} takeOut — out of the box, where it holds this and nothing else
+ * @property {(prompt: string) => Promise<boolean>} takeOut — a prompt that was left in the box; false: it is there still, or a part of
+ *   it, and another would go together with it
  * @property {(asked: QueueAsked) => Promise<TakeBackOutcome>} takeBackQueue
  * @property {() => Promise<ClearInputOutcome>} clearInput
  * @property {(question: string) => Promise<BtwReply>} btw — question: on one line
@@ -64,12 +66,18 @@ import { toTerminalInput } from './herdr.js';
  * @property {() => Promise<Look>} [openQuestion] - a question the agent keeps out of sight until it is opened with keys:
  *   opens it
  *
- * @typedef {{ sent: readonly string[], offered: string | undefined }} QueueAsked — sent: the prompts the page sent the
- *   session, the latest last; offered: the message the page offered to edit, where it is one
+ * @typedef {object} QueueAsked
+ * @property {readonly string[]} sent — the prompts the page sent the session, the latest last
+ * @property {string | undefined} offered — the message the page offered to edit, where it is one
+ * @property {QueueNow} queue
+ *
+ * @typedef {() => Promise<{ waiting: readonly string[], takenBack: () => Promise<readonly string[]> }>} QueueNow — Claude Code's queue, as
+ *   its transcript has it, which tells of no other agent's. waiting: the messages in it, those of a Claude Code that was killed among
+ *   them; takenBack: those that went back into the box since. A command for the shell is there without its !
  * @typedef {() => Promise<readonly import('./rewind.js').MenuMessage[]>} RewindMenu — the messages the rewind menu lists; read only
  *   when an answer puts one back
  * @typedef {() => Promise<{ uuid: string, text: string } | undefined>} Unanswered — the last prompt of the conversation, where the
- *   agent has written nothing after it; read only for one that puts nothing back into its box when it is stopped
+ *   agent has written nothing after it
  */
 
 /** How many of the latest prompts from the page are kept per session: Esc gives back the one Claude had not started on. */
@@ -144,7 +152,7 @@ export function createComposer({ herdr, panes, agents }) {
   function sendPrompt(sessionId, prompt, send) {
     return drive(sessionId, async (session) => {
       const left = leftPrompts.get(sessionId);
-      if (left !== undefined && left !== prompt) await session.takeOut(left);
+      if (left !== undefined && left !== prompt && !(await session.takeOut(left))) return { ok: false, error: 'box-not-empty' };
       const sent = await send(session, { wasLeft: left === prompt });
       if (!sent.ok) {
         if (sent.isTyped === true && prompt !== '') leftPrompts.set(sessionId, prompt);
@@ -181,7 +189,7 @@ export function createComposer({ herdr, panes, agents }) {
      * @returns {Promise<SendOutcome>}
      */
     async send(sessionId, text) {
-      const prompt = toTerminalInput(text);
+      const prompt = promptOf(text);
       return prompt === '' ? { ok: false, error: 'empty' } : sendPrompt(sessionId, prompt, (session, how) => session.send(prompt, how));
     },
     /**
@@ -192,7 +200,7 @@ export function createComposer({ herdr, panes, agents }) {
      * @returns {Promise<SendOutcome>}
      */
     async sendNow(sessionId, text) {
-      const prompt = toTerminalInput(text);
+      const prompt = promptOf(text);
       return sendPrompt(sessionId, prompt, (session, how) => session.sendNow(prompt, how));
     },
     /**
@@ -207,9 +215,11 @@ export function createComposer({ herdr, panes, agents }) {
      * terminal shows them when they were queued there. The turn under way goes on.
      * @param {string} sessionId
      * @param {string} [offered] The Codex follow-up the page offered to edit.
+     * @param {QueueNow} [queue]
      * @returns {Promise<TakeBackOutcome>}
      */
-    takeBackQueue: (sessionId, offered) => drive(sessionId, (session) => session.takeBackQueue({ sent: sentTo(sessionId), offered })),
+    takeBackQueue: (sessionId, offered, queue = async () => ({ waiting: [], takenBack: async () => [] })) =>
+      drive(sessionId, (session) => session.takeBackQueue({ sent: sentTo(sessionId), offered, queue })),
     /**
      * A side question, as /btw in the session's terminal: the agent answers from the conversation without adding to it.
      * @param {string} sessionId
@@ -279,9 +289,15 @@ export function createComposer({ herdr, panes, agents }) {
   };
 }
 
+/** A text as it goes into a terminal: none, where there is nothing of it to see. @param {string} text */
+function promptOf(text) {
+  const prompt = toTerminalInput(text);
+  return oneSpaced(prompt) === '' ? '' : prompt;
+}
+
 /** A side question as it is asked in the terminal: a command is one line, and Enter in it would ask too early. @param {string} question */
 function asideOf(question) {
-  return onOneLine(toTerminalInput(question));
+  return onOneLine(promptOf(question));
 }
 
 /**

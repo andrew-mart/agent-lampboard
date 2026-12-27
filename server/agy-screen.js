@@ -242,6 +242,7 @@ function ownWordsIn(screen) {
 export const agyBox = {
   textIn: agyInputBox,
   isCutAbove: () => false,
+  isForShell: (screen) => agyInputBox(screen)?.trimStart().startsWith('!') === true,
   dialogOf: agyDialog,
   asks: (screen) => agyDialog(screen) !== undefined || (agyInputBox(screen) === undefined && screen.trimEnd().split('\n').slice(-footerLines).some(takesKeys)),
   ownWordsIn,

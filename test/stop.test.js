@@ -69,10 +69,13 @@ function boxLines(text) {
 
 const prompt = 'Write a detailed essay about the history of rivers in South America.\nKeep it short.';
 
+/** The prompts of the page, of a session whose transcript has none yet. @param {string[]} sent */
+const stopping = (...sent) => ({ sent, unanswered: async () => undefined });
+
 test('driveStop_Should_GiveBackPromptClaudeHadNotStartedOnExactlyAsSentAndEmptyTerminalBox', async () => {
   const claude = fakeClaude({ prompt, started: false });
 
-  const outcome = await driveStop(claude.terminal, ['An earlier question', prompt]);
+  const outcome = await driveStop(claude.terminal, stopping('An earlier question', prompt));
 
   assert.deepEqual(outcome, { ok: true, prompt });
   assert.deepEqual({ mode: claude.state.mode, box: claude.state.box }, { mode: 'input', box: '' });
@@ -81,7 +84,7 @@ test('driveStop_Should_GiveBackPromptClaudeHadNotStartedOnExactlyAsSentAndEmptyT
 test('driveStop_Should_GiveBackPromptTypedInTerminalAsItsBoxShowsIt', async () => {
   const claude = fakeClaude({ prompt: 'Rename the helper\nand update its callers', started: false });
 
-  const outcome = await driveStop(claude.terminal, ['An earlier question']);
+  const outcome = await driveStop(claude.terminal, stopping('An earlier question'));
 
   assert.deepEqual(outcome, { ok: true, prompt: 'Rename the helper and update its callers' });
 });
@@ -97,7 +100,7 @@ for (const [what, turn] of givingNothingBack) {
     const claude = fakeClaude(turn);
     let waited = 0;
 
-    const outcome = await driveStop({ ...claude.terminal, wait: async (/** @type {number} */ ms) => void (waited += ms) }, [prompt]);
+    const outcome = await driveStop({ ...claude.terminal, wait: async (/** @type {number} */ ms) => void (waited += ms) }, stopping(prompt));
 
     assert.deepEqual({ outcome, mode: claude.state.mode }, { outcome: { ok: true, prompt: undefined }, mode: 'input' });
     assert.ok(waited < 1000, `waited ${waited} ms for a prompt that does not come back`);
@@ -109,7 +112,7 @@ test('A turn that goes on whatever is pressed is not told stopped', async () => 
   const claude = fakeClaude({ prompt, started: true });
   let pressed = 0;
 
-  const outcome = await driveStop({ ...claude.terminal, keys: async (/** @type {string[]} */ ...keys) => Boolean((pressed += keys.length)) }, [prompt]);
+  const outcome = await driveStop({ ...claude.terminal, keys: async (/** @type {string[]} */ ...keys) => Boolean((pressed += keys.length)) }, stopping(prompt));
 
   assert.deepEqual(outcome, { ok: false, error: 'asking' });
   assert.ok(pressed < 6, `pressed ${pressed} times`);
@@ -118,7 +121,7 @@ test('A turn that goes on whatever is pressed is not told stopped', async () => 
 test('driveStop_Should_LeavePromptInTerminalWhenItsBoxDoesNotEmpty', async () => {
   const claude = fakeClaude({ prompt, started: false, stuck: true });
 
-  const outcome = await driveStop(claude.terminal, [prompt]);
+  const outcome = await driveStop(claude.terminal, stopping(prompt));
 
   assert.deepEqual(outcome, { ok: false, error: 'box-not-cleared' });
 });

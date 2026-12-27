@@ -2,9 +2,10 @@
 // Rewinding a live session from the page: Claude Code's /rewind menu, driven with keys in its terminal. Every step is
 // checked against the screen, the message by its full text on the confirmation; on any surprise the menu is closed and
 // nothing is restored.
+import { withoutPasteTags } from '../public/model/pasted.js';
 import { isSameDrawn, lettersDrawn, settleOn, startsDrawn, stepMs } from './agent-terminal.js';
-import { countedEntries, latestPrompt, promptText } from './branch.js';
-import { inputBox, rowsInView } from './claude-screen.js';
+import { countedEntries, latestPrompt, writtenPrompt } from './branch.js';
+import { holdsPaste, inputBox, rowsInView, shownInBox } from './claude-screen.js';
 import { byArrows, byDigits, cancelling, goingBack, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { boxHolds, enterCommand } from './prompt-box.js';
 
@@ -17,7 +18,7 @@ import { boxHolds, enterCommand } from './prompt-box.js';
  *
  * A message that the rewind menu lists.
  * @typedef {object} MenuMessage
- * @property {string} prompt Its text as the transcript has it, whole.
+ * @property {string} prompt Its text as its user has it, whole.
  * @property {number | undefined} sentAt When it was sent, in ms. The confirmation tells its age.
  * @property {import('./branch.js').Rewind} rewind What is to be noted once the session is rewound to before it.
  */
@@ -44,8 +45,7 @@ const optionPatterns = {
 
 /** The confirmation shows three rows of a message at most, and "…" at the end of them if there is more of it. */
 const mostRows = 3;
-/** Claude Code shows a message without the marks around a pasted text, and without a tag and all that is in it. */
-const pasteMark = /<\/?pasted_content\b[^>]*>/g;
+/** On the confirmation it shows a message without a tag and all that is in it. */
 const tagWithText = /<([a-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
 
 /**
@@ -80,9 +80,8 @@ function confirmShows(screen, prompt) {
   const shown = rows.join('');
   if (lettersDrawn(shown) === 0) return false;
   const isCut = rows.length >= mostRows && rows.at(-1)?.endsWith('…') === true;
-  const words = prompt.replace(pasteMark, '');
   // a message that is nothing but a tag is shown with it
-  return [words, words.replace(tagWithText, '')].some((text) => (isCut ? startsDrawn(text, shown) : isSameDrawn(text, shown)));
+  return [prompt, prompt.replace(tagWithText, '')].some((text) => (isCut ? startsDrawn(text, shown) : isSameDrawn(text, shown)));
 }
 
 /**
@@ -331,10 +330,9 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
   // a /rewind menu left open — typed in the page's box, where the page cannot go on with it — is closed first
   await closeMenu(terminal);
   const screen = await terminal.read();
-  const box = screen === undefined ? undefined : inputBox(screen);
-  if (box === undefined) return { ok: false, error: 'screen-unreadable' };
+  if (screen === undefined || shownInBox(screen) === undefined) return { ok: false, error: 'screen-unreadable' };
   // /rewind is typed into the box, so it has to be empty; what was there stays in the terminal's history (Up).
-  if (box !== '' && !(await clearBox(terminal))) return { ok: false, error: 'box-not-cleared' };
+  if (inputBox(screen) !== '' && !(await clearBox(terminal))) return { ok: false, error: 'box-not-cleared' };
   if (!(await enterCommand(terminal, '/rewind'))) return refuse('menu-not-shown');
   if ((await settleOn(terminal, showsList)) === undefined) return refuse('menu-not-shown');
 
@@ -374,7 +372,8 @@ export function messagePutBackBy(screen, number) {
  */
 export async function isPutBack(terminal, prompt, action) {
   const looks = action === 'summarize-from' ? summaryLooks : undefined;
-  return (await settleOn(terminal, (screen) => boxHolds(terminal.box, screen, prompt), looks)) !== undefined;
+  const holdsIt = (/** @type {string} */ screen) => boxHolds(terminal.box, screen, prompt) || holdsPaste(terminal.box.textIn(screen) ?? '');
+  return (await settleOn(terminal, holdsIt, looks)) !== undefined;
 }
 
 /** What Claude Code says over its box, for a second at most, once another Esc empties it. */
@@ -437,7 +436,7 @@ async function closeMenu(terminal) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const screen = await terminal.read();
     // the box shown, the menu is not: the same words may stand in the conversation, and Esc twice there rewinds
-    if (screen === undefined || inputBox(screen) !== undefined || (!screen.includes(listMarker) && !showsConfirm(screen))) return;
+    if (screen === undefined || shownInBox(screen) !== undefined || (!screen.includes(listMarker) && !showsConfirm(screen))) return;
     await terminal.keys('esc');
     await terminal.wait(stepMs);
   }
@@ -479,15 +478,15 @@ export function menuMessages(conversation) {
   const lastPrompt = latestPrompt(conversation.entries);
   if (lastPrompt === undefined) return messages;
   for (const { link, slim } of countedEntries(conversation)) {
-    const prompt = link.turn && slim?.isCompactSummary !== true ? promptText(slim) : undefined;
-    if (link.uuid === undefined || prompt === undefined || !isMenuPrompt(prompt)) continue;
-    messages.push({ prompt, sentAt: link.time, rewind: { rewoundFrom: link.uuid, lastPrompt } });
+    const written = link.turn && slim?.isCompactSummary !== true ? writtenPrompt(slim) : undefined;
+    if (link.uuid === undefined || written === undefined || !isMenuPrompt(written)) continue;
+    messages.push({ prompt: withoutPasteTags(written), sentAt: link.time, rewind: { rewoundFrom: link.uuid, lastPrompt } });
   }
   return messages;
 }
 
 /**
- * @param {string} text
+ * @param {string} text As it is written down: what was pasted may begin as a command is written.
  */
 function isMenuPrompt(text) {
   return !/^\s*(?:<command-name>|<command-message>|<local-command-|<bash-|<task-notification>|\[Request interrupted)/.test(text);

@@ -381,6 +381,47 @@ test('interpretEntry_Should_ShowImagesAttachedFromPageAsPicturesNotPaths', () =>
   assert.deepEqual(shown(queued), [{ text: 'And this one', images: [{ url: '/api/upload/2026-10-10_134501-k3f9qa.jpg' }] }]);
 });
 
+/** What Claude Code writes down for a text pasted into its box: a line of tags over it and under it. @param {string} pasted */
+const asPasted = (pasted) => `<pasted_content id="0cf2">\n${pasted}\n</pasted_content id="0cf2">`;
+/** The prompt of an entry, as the feed shows it. @param {unknown} entry */
+const promptOf = (entry) => {
+  const [event] = interpretEntry(entry);
+  return event?.kind === 'prompt' ? { text: event.text, images: event.images } : undefined;
+};
+
+for (const [what, written, shown] of /** @type {const} */ ([
+  ['alone', `\n\n${asPasted('one\ntwo')}\n`, 'one\ntwo'],
+  ['with its indent', `\n\n${asPasted('    if (dry)\n      water()')}\n`, '    if (dry)\n      water()'],
+  ['behind words', `Look: \n\n${asPasted('one\ntwo')}\n`, 'Look: \none\ntwo'],
+  ['among words', `Look: \n\n${asPasted('one\ntwo')}\n\n is it right?`, 'Look: \none\ntwo\n is it right?'],
+  ['on lines of its own', `Look:\n\n\n${asPasted('one\ntwo')}\n\nIs it right?`, 'Look:\none\ntwo\nIs it right?'],
+  ['between blank lines', `Look:\n\n\n\n${asPasted('one\ntwo')}\n\n\nIs it right?`, 'Look:\n\none\ntwo\n\nIs it right?'],
+  ['before another', `\n\n${asPasted('one')}\n\n\n${asPasted('two')}\n`, 'one\ntwo'],
+])) {
+  test(`A text that was pasted ${what} shows without the tags that Claude Code puts about it`, () => {
+    assert.equal(promptOf(userEntry('p1', written))?.text, shown);
+  });
+}
+
+test('A pasted text shows without its tags in a message sent while Claude worked, and with the pictures that it lists', () => {
+  const photo = '/home/ann/.agent-lampboard/uploads/2026-10-10_134501-k3f9qa.jpg';
+  const pasted = `Look at them:\n\n${asPasted(`one\ntwo\n\nAttached images:\n${photo}`)}`;
+
+  assert.deepEqual(promptOf(queuedEntry('q1', { commandMode: 'prompt', origin: { kind: 'human' }, prompt: pasted })), {
+    text: 'Look at them:\none\ntwo',
+    images: [{ url: '/api/upload/2026-10-10_134501-k3f9qa.jpg' }],
+  });
+});
+
+// Claude Code tells the tags in someone's words from its own by a \ in them
+test('A prompt that speaks of the tags of a pasted text shows as it was written', () => {
+  const spoken = 'What is <pasted_content id="ab12">, and </Pasted_Content>, and <b>?';
+  const written = 'What is <\\pasted_content id="ab12">, and <\\/Pasted_Content>, and <b>?';
+  const unclosed = '<pasted_content id="ab12">\nopens it';
+
+  assert.deepEqual([written, `\n\n${asPasted(written)}\n`, unclosed].map((text) => promptOf(userEntry('p1', text))?.text), [spoken, spoken, unclosed]);
+});
+
 test('interpretEntry_Should_TellWhereToLoadCallWhoseInputTheStreamCut', () => {
   const entry = {
     type: 'assistant',

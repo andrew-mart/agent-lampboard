@@ -93,6 +93,10 @@ test('stoppedPrompt_Should_FindStoppedPromptOnlyIfNothingAnsweredIt', () => {
 
   assert.equal(stoppedPrompt(stoppedLate, 'Now  test\nit'), 'p2');
   assert.equal(stoppedPrompt(stoppedLate, 'Build it'), undefined);
+  // of a \ in a tag that it speaks of nothing tells whose it is
+  assert.equal(stoppedPrompt(entriesOf([prompt('p1', null, 'Why <\\pasted_content>?')]), 'Why <\\pasted_content>?'), 'p1');
+  // what nobody sees in the page's own is not written down
+  assert.equal(stoppedPrompt(entriesOf([prompt('p1', null, 'Water the caf\u00e9')]), 'Wa\u00adter\u200b the cafe\u0301'), 'p1');
   assert.equal(stoppedPrompt(stoppedEarly, 'Now test it'), undefined);
 });
 
@@ -114,6 +118,13 @@ test('unansweredPrompt_Should_FindTheLatestPromptNothingAnswered', () => {
   const stoppedLater = [...stoppedAtOnce, answer('a2', 'p2')];
 
   assert.deepEqual([stoppedAtOnce, stoppedLater, []].map((records) => unansweredPrompt(entriesOf(records))), [{ uuid: 'p2', text: 'Now test it' }, undefined, undefined]);
+});
+
+// What was pasted into Claude Code is written down within tags of its own, which its user never wrote
+test('The words of a prompt that nothing answered come without the tags about what was pasted', () => {
+  const pasted = 'Look at this:\n\n\n<pasted_content id="0cf2">\none\ntwo\n</pasted_content id="0cf2">\n';
+
+  assert.deepEqual(unansweredPrompt(entriesOf([prompt('p1', null, pasted)])), { uuid: 'p1', text: 'Look at this:\none\ntwo' });
 });
 
 // A page's rewind is asked about at every poll of a transcript that grows all the while, so only the entries appended are

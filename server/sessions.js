@@ -784,7 +784,7 @@ export function summarizeSession(records) {
     for (const event of interpretEntry(raw)) {
       if (event.kind === 'title' && event.custom) seen.custom = event.title;
       if (event.kind === 'title' && !event.custom) seen.ai = event.title;
-      if (event.kind === 'prompt' && seen.prompt === undefined && event.text !== '') seen.prompt = event.text.split('\n', 1)[0];
+      if (event.kind === 'prompt' && seen.prompt === undefined && event.text.trim() !== '') seen.prompt = event.text.trimStart().split('\n', 1)[0];
     }
   }
   return { title: seen.custom ?? seen.ai ?? seen.prompt, cwd: seen.cwd, startedIn: seen.startedIn, branch: seen.branch, kind: seen.sdk && !seen.interactive ? 'sdk' : 'interactive', lastActivity: seen.lastActivity, ...(seen.side === undefined ? {} : { side: seen.side }) };

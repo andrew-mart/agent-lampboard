@@ -1,7 +1,8 @@
 // @ts-check
 // What Claude Code's screen shows of its prompt box — the text in it, or its hint about the messages waiting in its queue — and of a
 // list that is longer than the terminal has room for.
-import { withoutStyles } from './agent-terminal.js';
+import { isSameDrawn, squash, startsDrawn, withoutStyles } from './agent-terminal.js';
+import { isEndOf } from './prompt-box.js';
 
 /**
  * The rule lines above and below Claude Code's prompt box. The top one may have words in it: the name of a session that was
@@ -21,13 +22,13 @@ const transcriptFooter = /^\s*(?:\S[^·]* · )?Showing detailed transcript\b/;
 
 /**
  * The text in Claude Code's prompt box, its lines joined by spaces; undefined when the box is not on the screen (a menu
- * or a dialog is open), or shows a part of a taller draft alone.
+ * or a dialog is open), or may show a part of a taller draft alone.
  * @param {string} screen
  * @returns {string | undefined}
  */
 export function inputBox(screen) {
   const box = boxOn(screen);
-  return box === undefined || box.isCutAbove || box.isCutBelow ? undefined : box.text;
+  return box !== undefined && isWhole(box) ? box.text : undefined;
 }
 
 /**
@@ -44,24 +45,177 @@ export function isBoxCutAbove(screen) {
   return boxOn(screen)?.isCutAbove === true;
 }
 
+/** Whether a part of that draft may be out of view, over what shows or under it. @param {string} screen */
+export function isBoxInPart(screen) {
+  const box = boxOn(screen);
+  return box !== undefined && !isWhole(box);
+}
+
+/** Whether that draft is a command for the shell. @param {string} screen */
+export function isBoxForShell(screen) {
+  return boxOn(screen)?.isForShell === true;
+}
+
+/** How many letters of the draft may be out of view behind the edge of a low terminal. @param {string} screen */
+export function lettersBelowBox(screen) {
+  return boxOn(screen)?.lettersBelow ?? 0;
+}
+
+/**
+ * Whether the box goes down to the last line on the screen. The view of a pane that is scrolled up in herdr may end within it, too.
+ * @param {string} screen
+ */
+export function isBoxAtTheEdge(screen) {
+  return boxOn(screen)?.under === 'edge';
+}
+
+/**
+ * The text in Claude Code's prompt box as it was put there. The box may show its end alone, or a mark for a part of it, and the breaks
+ * of its lines look like those of the box: the exact words are those of a text known otherwise, if the box shows that.
+ * @param {string} screen
+ * @param {object} known
+ * @param {readonly string[]} known.typed — by the page, the latest last: nothing of them was pasted
+ * @param {string | undefined} known.written — by Claude Code, in its transcript
+ * @returns {string | undefined} — none: there is no box on the screen, or it shows a part alone of a text not known
+ */
+export function textInBox(screen, { typed, written }) {
+  const box = boxOn(screen);
+  if (box === undefined) return undefined;
+  const ofTranscript = written === undefined ? [] : [written];
+  // of several that end alike it is the latest: the one written down, unless the page typed that, and maybe another since
+  const isPages = typed.some((text) => isSameDrawn(text, written ?? ''));
+  const known = isPages ? [...ofTranscript, ...typed] : [...typed, ...ofTranscript];
+  const asItStands = known.findLast((text) => showsAsItIs(box, text));
+  if (asItStands !== undefined) return asItStands;
+  if (squash(box.text).search(anyMark) === -1) return isWhole(box) ? box.text : undefined;
+  return (holdsPaste(box.text) ? ofTranscript : known).findLast((text) => showsByMarks(box, text));
+}
+
+/** @param {BoxInView} box @param {string} text */
+function showsAsItIs({ text: shown, isCutAbove, under, lettersBelow }, text) {
+  if (under === 'more') return false;
+  if (under === 'rule' && !isCutAbove) return isSameDrawn(shown, text);
+  return isEndOf(shown, text, lettersBelow) && (isCutAbove || startsDrawn(text, shown));
+}
+
+// As they are drawn (squash): the terminal breaks a mark at its edge as any other words
+/** The mark that stands in the box for a pasted text of many lines, or letters. */
+const pasteMark = /\[Pastedtext#\d+(?:\+\d+lines?)?\]/;
+/** That, or the one for the middle of a text of more than ten thousand letters that was put back into the box. */
+const anyMark = new RegExp(`${pasteMark.source}|\\[\\.{3}Truncatedtext#\\d+\\+\\d+lines\\.{3}\\]`);
+/** The line breaks that a mark stands for. */
+const breaksTold = /\[(?:Pasted|\.{3}Truncated)text#\d+\+(\d+)lines?/g;
+
+/** Whether what the box shows has the mark of a paste in it. @param {string} shown */
+export function holdsPaste(shown) {
+  return pasteMark.test(squash(shown));
+}
+
+/**
+ * Whether the box may show a text with marks for parts of it: what stands before them and behind them is of it, and it has as many
+ * lines as they tell of.
+ * @param {BoxInView} box
+ * @param {string} known
+ */
+function showsByMarks({ text, isCutAbove, under }, known) {
+  const shown = squash(text);
+  const letters = squash(known);
+  const [before = '', ...others] = shown.split(anyMark);
+  const breaks = [...shown.matchAll(breaksTold)].reduce((sum, [, count]) => sum + Number(count), 0);
+  return under !== 'more' && (isCutAbove || letters.startsWith(before)) && letters.endsWith(others.at(-1) ?? '') && known.split('\n').length > breaks;
+}
+
+/**
+ * @typedef {object} BoxInView
+ * @property {string} text — the lines in view joined by spaces, the ! of a shell command before them
+ * @property {boolean} isForShell
+ * @property {boolean} isCutAbove — whether the draft has more over them, out of view
+ * @property {'rule' | 'more' | 'edge'} under — what is under them: the rule of the box, one that tells of more lines, or the edge of a low
+ *   terminal, which has no room for either
+ * @property {number} lettersBelow — so many of the draft at most are out of view behind that edge
+ */
+
+/** Whether all of the draft is in view: at the edge of a terminal there is no telling, unless the box is empty. @param {BoxInView} box */
+const isWhole = ({ text, isCutAbove, under }) => !isCutAbove && (under === 'rule' || (under === 'edge' && text === ''));
+
 /**
  * Claude Code's prompt box, between its two rules: opened by ❯, or by the ! of a shell command, which stands in the mark's place,
  * or — its first lines out of view — by neither.
  * @param {string} screen
- * @returns {{ text: string, isCutAbove: boolean, isCutBelow: boolean } | undefined}
+ * @returns {BoxInView | undefined}
  */
 function boxOn(screen) {
-  const lines = screen.split('\n');
+  const lines = screen.replace(/\n$/, '').split('\n');
   const [top, bottom] = lastRules(lines);
-  if (top === undefined || bottom === undefined) return undefined;
-  const [first = '', ...rest] = lines.slice(top + 1, bottom).map((line) => line.trim());
+  if (top === undefined) return undefined;
+  if (bottom === undefined) return boxTallerThanScreen(lines, top) ?? boxOverTheEdge(lines, top);
+  const [first = '', ...rest] = lines.slice(top + 1, bottom);
   const isCutAbove = linesOutOfView.test(lines[top] ?? '');
   const isDialog = dialogKeys.test(joined(lines.slice(bottom + 1)));
-  const isBox = first.startsWith('❯') || (!isDialog && (isCutAbove || /^!(?:\s|$)/.test(first)));
+  const isBox = first.trimStart().startsWith('❯') || (!isDialog && (isCutAbove || opening.test(first.trimStart())));
   if (!isBox) return undefined;
-  const text = [first.replace(/^❯/, ''), ...rest].join(' ').trim();
-  return { text, isCutAbove, isCutBelow: linesOutOfView.test(lines[bottom] ?? '') };
+  // the mark stands under the beginning of the rule. The first line in view of a draft may open with a !, too, two blanks in
+  const isForShell = first.startsWith('!', lines[top]?.search(/\S/));
+  return { text: textOf([first, ...rest]), isForShell, isCutAbove, under: linesOutOfView.test(lines[bottom] ?? '') ? 'more' : 'rule', lettersBelow: 0 };
 }
+
+/**
+ * That box where Claude Code does not draw on the alternate screen: it draws a draft whole there, and of one taller than the terminal
+ * the rule over it is scrolled away. All down to the other rule is the draft then, each line but its first two blanks in.
+ * @param {readonly string[]} lines — the screen's
+ * @param {number} bottom — the only rule among them
+ * @returns {BoxInView | undefined}
+ */
+function boxTallerThanScreen(lines, bottom) {
+  const [first = '', ...rest] = lines.slice(0, bottom);
+  const footer = lines.slice(bottom + 1);
+  const isCutAbove = !opening.test(first);
+  // the lines of an answer are as far in, and so is a rule of its own; and the one over a box tells how many lines are out of view
+  const isRuleOfBox = lines[bottom]?.startsWith('─') === true && !linesOutOfView.test(lines[bottom]);
+  const isDraft = isRuleOfBox && bottom > 0 && (isCutAbove ? [first, ...rest] : rest).every(isTwoBlanksIn);
+  // over a question, or in the conversation's own view, an answer may fill the screen, too
+  const isOfAnother = dialogKeys.test(joined(footer)) || footer.some((line) => transcriptFooter.test(line));
+  const isFooter = joined(footer) !== '' && footer.every(isTwoBlanksIn) && !isOfAnother;
+  if (!isDraft || !isFooter) return undefined;
+  // the line under the box tells of a shell command whose ! is out of view with its first line
+  const isForShell = isCutAbove ? footer.some((line) => shellFooter.test(line)) : first.startsWith('!');
+  return { text: (isCutAbove && isForShell ? '! ' : '') + textOf([first, ...rest]), isForShell, isCutAbove, under: 'rule', lettersBelow: 0 };
+}
+
+/** The rows of a terminal that the rule under the box may have no room in, on the alternate screen. */
+const lowRows = 11;
+/** The lines of a draft that the box has in view at most in such a one, or would have, were it not for the edge. */
+const linesInLow = 3;
+/** One of the last answers of a question asked in the box's place, which a rule parts from the first ones. A draft may be a list: that opens with 1. */
+const answerRow = /^❯\s+(?!1\.)\d+\.\s/;
+
+/**
+ * That box in a low terminal, on the alternate screen: there is room for the rule over it, and for some lines of the draft down to the
+ * edge.
+ * @param {readonly string[]} lines — the screen's
+ * @param {number} top — the only rule among them
+ * @returns {BoxInView | undefined}
+ */
+function boxOverTheEdge(lines, top) {
+  const rows = lines.slice(top + 1);
+  const [first = '', ...rest] = rows;
+  const width = lines[top]?.startsWith('─') === true ? lines[top].length : 0;
+  const isCutAbove = linesOutOfView.test(lines[top] ?? '');
+  const isDraft = (opening.test(first) ? !answerRow.test(first) : isCutAbove && isTwoBlanksIn(first)) && rest.every(isTwoBlanksIn);
+  if (lines.length > lowRows || width === 0 || rows.length > linesInLow || !isDraft) return undefined;
+  return { text: textOf(rows), isForShell: first.startsWith('!'), isCutAbove, under: 'edge', lettersBelow: (linesInLow - rows.length) * width };
+}
+
+/** How the draft's first line opens: with the box's mark, or the ! of a shell command in its place. */
+const opening = /^(?:❯|!(?:\s|$))/;
+/** What stands under the box of such a command. */
+const shellFooter = /^\s*! for shell mode\b/;
+
+/** Whether a line is as far in as those of a draft, or blank. @param {string} line */
+const isTwoBlanksIn = (line) => /^(?: {2}|\s*$)/.test(line);
+
+/** The lines of the box run together, without its mark. @param {readonly string[]} lines */
+const textOf = (lines) => lines.map((line) => line.trim()).join(' ').replace(/^❯/, '').trim();
 
 /**
  * Whether the screen ends with the keys of a dialog. Of one taller than the screen it shows nothing else that tells it.
@@ -76,25 +230,56 @@ export function showsTranscript(screen) {
   return screen.trimEnd().split('\n').slice(-footerLines).some((line) => transcriptFooter.test(line));
 }
 
-/** Dim text — SGR 2 — up to the next escape: where its style is reset, or the line ends. */
-const dimText = /\u001b\[2m[^\u001b]*/g;
+/**
+ * Text drawn faint — dim or, in a light theme, grey — up to the next escape, where its style is reset or the line ends, and the letter
+ * under the cursor before it.
+ */
+const faintText = /(?:\u001b\[7m[^\u001b]+\u001b\[0m)?\u001b\[(?:2|38;5;(?:8|23[2-9]|24\d|25[0-5])|38;2;(?!0;|255;)(\d+);\1;\1)m[^\u001b]*/g;
+/** The mark that opens the box, with its styles. */
+const styledMark = /^(?:\s|\u001b\[[\d;]*m)*[❯!]/;
+
+/** The box's first line without what is faint in it. Its mark is so, too, while Claude works. @param {string} line — with its escape sequences */
+function withoutFaint(line) {
+  const [mark = ''] = styledMark.exec(line) ?? [];
+  return mark + line.slice(mark.length).replace(faintText, '');
+}
+
+/** What Claude Code's empty prompt box tells while messages wait in its queue. */
+const queuedHint = /^\s*❯\s+Press up to edit queued messages\s*$/;
+/**
+ * That in a style of its own, dim or grey, but for the letter under the cursor. A draft of those words has none. The mark before it is
+ * grey, too, while Claude works.
+ */
+const styledHint = /\u001b\[(?!0?m)[\d;]*m(?:❯\s+)?P?ress up to edit queued messages/;
+/** A style, other than that of the cursor. */
+const anyStyle = /\u001b\[(?!(?:0|7|27)?m)[\d;]*m/;
 
 /**
- * The screen as text, from what the terminal shows with its styles: what Claude Code draws dim in its prompt box — a
- * reply it suggests, which Tab takes — is not in the box, and is left out, the box as empty as it is.
+ * Whether the box's first line is that hint. A terminal without colours shows no difference to a draft of those words.
+ * @param {string} styled — the screen with its escape sequences
+ * @param {number} at — that line's place
+ */
+function isHintAt(styled, at) {
+  const line = styled.split('\n')[at] ?? '';
+  return queuedHint.test(withoutStyles(line)) && (styledHint.test(line) || !anyStyle.test(styled));
+}
+
+/**
+ * The screen as text, from what the terminal shows with its styles: what Claude Code draws faint in its prompt box — a reply it
+ * suggests, or the rest of a shell command that it ran before, which Tab takes, or its hint about the queue — is not in the box, and is
+ * left out, the box as empty as it is.
  * @param {string} styled — the screen with its escape sequences, as herdr reads it in ansi
  * @returns {string} — as herdr reads the screen in text
  */
 export function plainScreen(styled) {
   const plain = withoutStyles(styled);
-  const at = promptLine(plain.split('\n'));
+  const plainLines = plain.split('\n');
+  const at = promptLine(plainLines);
   if (at === undefined) return plain;
+  if (isHintAt(styled, at)) return plainLines.with(at, '❯').join('\n');
   const lines = styled.split('\n');
-  return withoutStyles(lines.with(at, (lines[at] ?? '').replace(dimText, '')).join('\n'));
+  return withoutStyles(lines.with(at, withoutFaint(lines[at] ?? '')).join('\n'));
 }
-
-/** What Claude Code's empty prompt box tells — dim — while messages wait in its queue. */
-const queuedHint = /^\s*❯\s+Press up to edit queued messages\s*$/;
 
 /**
  * Whether messages wait in Claude Code's queue, as its empty prompt box tells: its line alone — the conversation over it
@@ -103,19 +288,33 @@ const queuedHint = /^\s*❯\s+Press up to edit queued messages\s*$/;
  * @returns {boolean}
  */
 export function holdsQueued(styled) {
-  const lines = withoutStyles(styled).split('\n');
-  const at = promptLine(lines);
-  return at !== undefined && queuedHint.test(lines[at] ?? '');
+  const at = promptLine(withoutStyles(styled).split('\n'));
+  return at !== undefined && isHintAt(styled, at);
 }
 
 /**
- * Where the prompt box's first line is, opened by ❯ under the rule over it; none while the box is not on the screen.
+ * Where the prompt box's first line is, opened by ❯ or ! under the rule over it; none while the box is not on the screen.
  * @param {readonly string[]} lines — the screen's, as text
  * @returns {number | undefined}
  */
 function promptLine(lines) {
   const [top] = lastRules(lines);
-  return top !== undefined && (lines[top + 1] ?? '').trimStart().startsWith('❯') ? top + 1 : undefined;
+  return top !== undefined && opening.test((lines[top + 1] ?? '').trimStart()) ? top + 1 : undefined;
+}
+
+/**
+ * The lines over the prompt box and its rule; none while the box is not on the screen.
+ * @param {readonly string[]} lines — the screen's, as text
+ */
+export function linesOverBox(lines) {
+  const at = promptLine(lines);
+  return at === undefined ? undefined : lines.slice(0, at - 1);
+}
+
+/** How many columns a rule across the screen spans: the last one, of the box or of what is asked in its place. @param {string} screen */
+export function ruleLength(screen) {
+  const across = screen.split('\n').findLast((line) => /^─{8,}/.test(line));
+  return across === undefined ? undefined : [...across].length;
 }
 
 /**

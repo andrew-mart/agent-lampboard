@@ -31,6 +31,13 @@ test('summarizeSession_Should_PreferCustomTitleThenLatestAiTitle', () => {
   assert.equal(summaryOf(lines.filter((l) => !l.includes('custom-title'))).title, 'New title');
 });
 
+// What was pasted may begin with a blank line, and so may a prompt written in several
+test('A session is named by the first line of its first prompt that has words', () => {
+  const pasted = '\n\n<pasted_content id="0cf2">\n\n  Water the beds\nand the pots\n</pasted_content id="0cf2">\n';
+
+  assert.deepEqual([[prompt(pasted, 'D:\\dev\\a')], [prompt(' \n ', 'D:\\dev\\a'), prompt('Rake', 'D:\\dev\\a')]].map((lines) => summaryOf(lines).title), ['Water the beds', 'Rake']);
+});
+
 // The folder a session is in is the latest one recorded — it may have moved with cd; the folder it started in, its
 // project's, the first one
 test('summarizeSession_Should_FallBackToFirstPromptLineAndTakeLatestCwd_AndFolderStartedIn', () => {

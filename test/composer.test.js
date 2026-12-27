@@ -174,13 +174,13 @@ test('send_Should_TypeTextOfSeveralLinesAsOnePrompt', async () => {
   assert.deepEqual({ outcome, sent: claude.sent }, { outcome: { ok: true, pane: 'w3D:p1' }, sent: ['first\nsecond', 'enter'] });
 });
 
-// A long text comes into Claude Code as a paste, and an Enter that comes while it is still being pasted joins it as a
-// line break — nothing is sent. Enter waits until the prompt box shows the text
+// An Enter that comes along with a long text joins it as a line break, and nothing is sent. Enter waits until the prompt box shows
+// the text to its end
 test('send_Should_PressEnter_OnceTextHasLandedInPromptBox', async () => {
   const box = (/** @type {string} */ text) => ['● Done.', '────────', `❯ ${text}`, '────────'].join('\n');
-  // the box before typing, as it is typed into, and with the paste in it
-  const herdr = fakeHerdr({ screens: [box(''), box(''), box('[Pasted text #1 +40 lines]'), box('')] });
   const long = Array.from({ length: 40 }, (_, line) => `line ${line} of a long text`).join('\n');
+  // the box before typing, with a part of it, and with all
+  const herdr = fakeHerdr({ screens: [box(''), box(long.slice(0, 800)), box(long), box('')] });
 
   await composerOf(atWork, herdr).send(sessionId, long);
 

@@ -3,6 +3,7 @@
 // simply follows (parentUuid) the entry that the conversation went back to, or none after a rewind to the first message. So
 // the conversation is its latest prompt and all that this follows. A branch beside it that prompts were sent in was rewound.
 import { isRecord, text } from '../public/model/narrow.js';
+import { asCompared, withoutPasteTags } from '../public/model/pasted.js';
 
 /**
  * An entry's place in the conversation.
@@ -63,11 +64,21 @@ function compactedAt(mark) {
 }
 
 /**
- * The text of a prompt entry: a string, or the text blocks beside its images.
+ * The text of a prompt entry as its user has it.
  * @param {unknown} raw
  * @returns {string | undefined}
  */
 export function promptText(raw) {
+  const written = writtenPrompt(raw);
+  return written === undefined ? undefined : withoutPasteTags(written);
+}
+
+/**
+ * The text of a prompt entry as it is written down: a string, or the text blocks beside its images.
+ * @param {unknown} raw
+ * @returns {string | undefined}
+ */
+export function writtenPrompt(raw) {
   const content = isRecord(raw) && isRecord(raw.message) ? raw.message.content : undefined;
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return undefined;
@@ -268,5 +279,5 @@ export function unansweredPrompt(entries) {
  * @param {string} b
  */
 function sameLetters(a, b) {
-  return a.replace(/\s+/g, '') === b.replace(/\s+/g, '');
+  return asCompared(a).replace(/\s+/g, '') === asCompared(b).replace(/\s+/g, '');
 }

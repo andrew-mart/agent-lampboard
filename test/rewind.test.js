@@ -142,12 +142,11 @@ test('confirmedMessage_Should_BeTheOneInTheConfirmation_NotInTheConversationAbov
 /** Draws the confirmation of a message as Claude Code does now. @param {readonly string[]} rows @param {string} [age] */
 const confirmationOf = (rows, age = '45s') => confirmNow.replace(/  │ Create.*\n.*ago\)/, [...rows, `(${age} ago)`].map((row) => `  │ ${row}`).join('\n'));
 
-// The confirmation shows three rows of a message at most. It leaves out the marks around a pasted text, and a tag with all that
-// is in it, unless the message is nothing else
+// The confirmation shows three rows of a message at most. It leaves out a tag with all that is in it, unless the message is
+// nothing else
 for (const [what, rows, message] of /** @type {const} */ ([
   ['of several short lines', ['Go on with the list:', '- one thing', '- another thing…'], 'Go on with the list:\n- one thing\n- another thing\n- a third thing'],
   ['with an empty line', ['Go on', '', 'with the list…'], 'Go on\n\nwith the list\n\nof things'],
-  ['that was pasted', ['line 0 of the log', 'line 1 of the log', 'line 2 of the log…'], '\n\n<pasted_content id="576f">\nline 0 of the log\nline 1 of the log\nline 2 of the log\nline 3 of the log\n</pasted_content id="576f">\n'],
   ['with tags in it', ['Make  bold, and the <Button> too'], 'Make <b>this</b> bold, and the <Button> too'],
   ['of a tag alone', ['<b>this</b>'], '<b>this</b>'],
   ['that ends in an ellipsis', ['Wait…'], 'Wait…'],
@@ -446,4 +445,14 @@ test('rewindTarget_Should_CountMessagesTheMenuListsAfterChosenOne', () => {
   assert.deepEqual(rewindTarget(conversation, 'p1'), { stepsUp: 3, prompt: 'Build it', sentAt: undefined, rewind: rewindTo('p1') });
   assert.equal(rewindTarget(conversation, 'p3'), undefined, 'a rewound message is no longer in the menu');
   assert.equal(rewindTarget(conversation, 'a1'), undefined);
+});
+
+// It comes back to the page's box as its user has it, without the tags Claude Code puts about it. A command stands in the
+// conversation within tags, too, and the menu does not list it: one that was pasted is a message
+test('A message that was pasted is rewound to as what was pasted', () => {
+  const pasted = '<command-name>/model</command-name>\nis what the log says';
+  const records = [user('p1', null, `Look: \n\n<pasted_content id="0cf2">\n${pasted}\n</pasted_content id="0cf2">\n`), reply('a1', 'p1'), user('p2', 'a1', `\n\n<pasted_content id="0cf2">\n${pasted}\n</pasted_content id="0cf2">\n`)];
+  const conversation = { entries: entriesOf(records), rewoundFrom: undefined };
+
+  assert.deepEqual([rewindTarget(conversation, 'p1')?.prompt, rewindTarget(conversation, 'p2')?.prompt], [`Look: \n${pasted}`, pasted]);
 });

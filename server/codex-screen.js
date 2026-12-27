@@ -405,6 +405,16 @@ export function codexInputBox(screen) {
 }
 
 /**
+ * Whether a command for the shell is typed into Codex's prompt box: its ! stands in the place of the box's mark. A line in view of a
+ * draft may open with one, too, behind that mark.
+ * @param {string} screen
+ */
+export function isCodexBoxForShell(screen) {
+  const { lines, top } = aroundBox(screen);
+  return codexInputBox(screen) !== undefined && lines[top]?.startsWith('!') === true;
+}
+
+/**
  * The text typed into Codex's prompt box: empty while the box shows its hint; none while something takes its place.
  * @param {string} screen
  * @returns {string | undefined}

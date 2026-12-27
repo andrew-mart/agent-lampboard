@@ -6,7 +6,7 @@
 // it, gives the prompt back to its box and the box is emptied — and the prompt is held whole for a page to put back
 // into its box, whichever page opens the session first.
 import { randomUUID } from 'node:crypto';
-import { promptCut } from '../public/model/composer.js';
+import { oneSpaced, promptCut } from '../public/model/composer.js';
 import { count, isRecord, recordOf, text as textOf } from '../public/model/narrow.js';
 import { createStateFile } from './state-file.js';
 
@@ -66,9 +66,10 @@ export function createCutWatch({ written, hold, stop, wait, now, pollMs, giveUpM
     /**
      * Looks for a prompt in what the session writes down, until it is there, the agent has given it back, or it is given up. One that comes
      * in a single read is looked for along with others alone: it comes whole, and is not to be taken for one of them with a piece gone.
+     * It is called before the prompt goes: what is written down is read all the while for another one that is looked for.
      * @param {string} session
-     * @param {string} text — the prompt as it went into the terminal
-     * @param {Mark} mark — where the transcript stood before it went
+     * @param {string} text — the prompt as it goes into the terminal
+     * @param {Mark} mark — where the transcript stands before that
      */
     async watch(session, text, mark) {
       const others = awaited.get(session);
@@ -87,6 +88,16 @@ export function createCutWatch({ written, hold, stop, wait, now, pollMs, giveUpM
       } finally {
         awaited.delete(session);
       }
+    },
+    /**
+     * The prompt did not go: it is looked for no more. One of the same words that went before it still is.
+     * @param {string} session
+     * @param {string} text — as it was to go
+     */
+    notSent(session, text) {
+      const all = awaited.get(session) ?? [];
+      const at = all.findLastIndex((one) => one.text === text);
+      if (at !== -1) awaited.set(session, all.toSpliced(at, 1));
     },
     /**
      * The agent gave these words back before it wrote them down, one prompt or several together: they are looked for no more. What is sent
@@ -144,9 +155,4 @@ function parseHeldCut(json) {
   if (!isRecord(json) || !isRecord(json.cut)) return undefined;
   const [id, text, after, lost] = [textOf(json.id), textOf(json.text), textOf(json.cut.after), count(json.cut.lost)];
   return id === undefined || text === undefined || after === undefined || lost === undefined ? undefined : { id, text, cut: { lost, after } };
-}
-
-/** @param {string} text — its spaces and line ends one space each, none at its ends */
-function oneSpaced(text) {
-  return text.replace(/\s+/g, ' ').trim();
 }

@@ -27,6 +27,8 @@ test('parseSavedHerdr_Should_AcceptOnlyCompleteSettings', () => {
 
 test('toTerminalInput_Should_KeepLinesAsLineFeedsSoEnterDoesNotSubmitEarly', () => {
   assert.equal(toTerminalInput('first\r\nsecond\rthird\n\n'), 'first\nsecond\nthird');
+  // Codex draws its box wrong around these, and takes the letter behind the last for a part of a key
+  assert.equal(toTerminalInput('first\u2028second\u2029third\u0085and\u009bbed'), 'first\nsecond\nthird\nandbed');
 });
 
 // Copied from a log, a text may hold an Esc before its colours: in a terminal it is the key, and what follows could end a paste
