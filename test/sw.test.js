@@ -34,6 +34,9 @@ class ServiceWorkerGlobalScope {
   onfetch = undefined;
   /** @type {((event: MessageEvent) => void) | undefined} */
   onmessage = undefined;
+  /** @type {((event: Lasting) => void) | undefined} */
+  onactivate = undefined;
+  clients = { claim: async () => undefined };
 }
 
 /** @param {Answered} answered */
@@ -61,7 +64,10 @@ function cachesOf({ held = {}, isFull = false, isForbidden = false }) {
     stores.set(name, store);
     return store;
   };
+  let timesListed = 0;
   return {
+    /** How often a cache was asked for all it holds. */
+    timesListed: () => timesListed,
     caches: {
       /** @param {string} name */
       open: async (name) => {
@@ -76,7 +82,10 @@ function cachesOf({ held = {}, isFull = false, isForbidden = false }) {
             // as a browser keeps it: apart from the one that was given, whose body may be gone
             store.set(pathOf(request), new Response(await response.arrayBuffer(), response));
           },
-          keys: async () => [...store.keys()].map((path) => ({ url: `${origin}${path}` })),
+          keys: async () => {
+            timesListed += 1;
+            return [...store.keys()].map((path) => ({ url: `${origin}${path}` }));
+          },
           /** @param {string | { url: string }} request */
           delete: async (request) => store.delete(pathOf(request)),
         };
@@ -122,6 +131,7 @@ function startWorker(world) {
   return {
     asked,
     held: kept.held,
+    timesListed: kept.timesListed,
     /**
      * The worker's answer to a request, if it gives one, all that it does meanwhile done.
      * @param {string} path @param {string} [mode]
@@ -140,6 +150,14 @@ function startWorker(world) {
     async tell(data) {
       worker.onmessage?.({ data, waitUntil });
       await Promise.all(lasting);
+    },
+    /** The worker takes over from the one before, or is the first. The pages' requests wait for that, and it is done before the rest of what it does. */
+    async takesOver() {
+      worker.onactivate?.({ waitUntil });
+      await Promise.all(lasting);
+      const askedByThen = asked.length;
+      for (let quiet = 0, before = askedByThen; quiet < 20; quiet = asked.length === before ? quiet + 1 : 0, before = asked.length) await new Promise((done) => setImmediate(done));
+      return { askedByThen };
     },
   };
 }
@@ -228,5 +246,104 @@ test('What the viewer answers comes to the page though the browser can store not
     const answers = [await ask('/', 'navigate'), await ask('/b/c0ffee/app.js'), await ask('/api/image?id=1')];
 
     assert.deepEqual(answers.map((answer) => answer?.body), ['<html>', 'export {};', 'a picture'], JSON.stringify(hindered));
+  }
+});
+
+/** The page of a build, as it names its files. @param {string} build @param {readonly string[]} files */
+const pageOf = (build, files) => ({
+  body: `<link rel="stylesheet" href="/b/${build}/style.css"><script type="module" src="/b/${build}/app.js"></script>${files.map((file) => `<link rel="modulepreload" href="/b/${build}/${file}">`).join('')}`,
+  type: 'text/html; charset=utf-8',
+  by: build,
+});
+/** Files of a build, each with a tag of its own, by their addresses. @param {string} build @param {readonly string[]} files */
+const filesOf = (build, files) => Object.fromEntries(files.map((file) => [`/b/${build}/${file}`, { body: `${file} of ${build}`, tag: `"${file} ${build}"`, by: build }]));
+const oldFiles = ['app.js', 'style.css', 'view/feed.js'];
+const newFiles = [...oldFiles, 'view/rows.js'];
+/** The page of a build with all its files in the browser, and a file of a build older still. */
+const keptBefore = { 'viewer-page': { '/': pageOf('beef01', ['view/feed.js']) }, 'viewer-files': { ...filesOf('beef01', oldFiles), ...filesOf('0dd0dd', ['app.js']) } };
+const updated = { '/': pageOf('c0ffee', ['view/feed.js', 'view/rows.js']), ...filesOf('c0ffee', newFiles) };
+/** @param {string} build @param {readonly string[]} files */
+const namesOf = (build, files) => files.map((file) => `/b/${build}/${file} by ${build}`);
+
+// The files of the build before stay until the next update: a page may be open with them, and the new one takes from them
+// those that have not changed
+test('The page of a new build is kept whole, with every file it names, and the files older than those of the one before go', async () => {
+  const { tell, asked, held } = startWorker({ viewer: updated, held: keptBefore });
+
+  await tell('keep the page');
+  const first = asked.splice(0).length;
+  await tell('keep the page');
+
+  assert.deepEqual([held('viewer-page'), held('viewer-files')], [['/ by c0ffee'], [...namesOf('beef01', oldFiles), ...namesOf('c0ffee', newFiles)].sort()]);
+  assert.deepEqual([first, asked], [1 + newFiles.length, ['/']]);
+});
+
+// Safari takes tens of milliseconds to tell all that is kept, and a page of a new build has hundreds of files
+test('Each file of a new build is looked for in the build before it, though what is kept is not listed for each', async () => {
+  const parts = Array.from({ length: 50 }, (_, n) => `view/part-${n}.js`);
+  const files = ['app.js', 'style.css', ...parts];
+  const same = (/** @type {string} */ build) => Object.fromEntries(files.map((file) => [`/b/${build}/${file}`, { body: file, tag: `"${file}"`, by: build }]));
+  const { ask, tell, asked, held, timesListed } = startWorker({ viewer: { '/': pageOf('c0ffee', parts), ...same('c0ffee'), ...same('fade02') }, held: { 'viewer-files': same('beef01') } });
+
+  // the files of the first build go with that, those of the second are taken from them; and the third takes from the second
+  await tell('keep the page');
+  const builds = new Set(held('viewer-files').map((file) => file.split(' by ')[1]));
+  for (const file of files) await ask(`/b/fade02/${file}`);
+
+  assert.deepEqual([[...builds], asked.filter((one) => one.includes(' if not ')).length, timesListed()], [['c0ffee'], 2 * files.length, 2]);
+});
+
+// The page of the first visit comes before the worker, and one of an older build does not ask it for anything: it may have put
+// the new page over its own, with none of its files
+test('A worker that takes over keeps the page by itself, and holds back none of the requests meanwhile', async () => {
+  const { takesOver, held } = startWorker({ viewer: updated, held: { ...keptBefore, 'viewer-page': { '/': updated['/'] } } });
+
+  const { askedByThen } = await takesOver();
+
+  assert.ok(askedByThen < newFiles.length, `it took over after ${askedByThen} requests`);
+  assert.deepEqual([held('viewer-page'), namesOf('c0ffee', newFiles).filter((file) => !held('viewer-files').includes(file))], [['/ by c0ffee'], []]);
+});
+
+test('The page kept before stays, with its files, as long as the new one is not whole here', async () => {
+  const missing = '/b/c0ffee/view/rows.js';
+  /** @type {Record<string, World>} */
+  const hindered = {
+    'a file does not come': { viewer: { ...updated, [missing]: () => Promise.reject(new TypeError('Failed to fetch')) } },
+    'the viewer was updated once more meanwhile': { viewer: { ...updated, [missing]: { body: 'Of another build', status: 404, by: 'fade02' } } },
+    'a login answers in the place of a file': { viewer: { ...updated, [missing]: { body: '<h1>Sign in</h1>', type: 'text/html' } } },
+    'a login answers in the place of the page': { viewer: { ...updated, '/': { body: '<h1>Sign in</h1>', type: 'text/html' } } },
+    'the browser stores nothing more': { viewer: updated, isFull: true },
+    // the reader goes on to the new page, and closes it halfway
+    'only its page was opened': { viewer: updated },
+  };
+  for (const [what, world] of Object.entries(hindered)) {
+    const { ask, tell, held } = startWorker({ ...world, held: keptBefore });
+
+    if (what === 'only its page was opened') await ask('/', 'navigate');
+    else await tell('keep the page');
+
+    assert.deepEqual([held('viewer-page'), namesOf('beef01', oldFiles).filter((file) => !held('viewer-files').includes(file))], [['/ by beef01'], []], what);
+  }
+});
+
+test('A viewer that is slow to answer is waited for a while, and then for as long as it takes if no page is kept', async () => {
+  let answers = () => {};
+  const comes = new Promise((resolve) => void (answers = () => resolve(updated['/'])));
+  const withPage = startWorker({ viewer: { '/': () => comes }, held: keptBefore, isSlow: true });
+  const withNone = startWorker({ viewer: { '/': () => comes }, isSlow: true });
+
+  const kept = await withPage.ask('/', 'navigate');
+  const awaited = withNone.ask('/', 'navigate');
+  setImmediate(answers);
+
+  assert.deepEqual([kept?.body, (await awaited)?.body], [pageOf('beef01', ['view/feed.js']).body, updated['/'].body]);
+});
+
+test('Out of reach of the viewer, or with a proxy answering that it is off, the page kept is opened', async () => {
+  /** @type {NonNullable<World['viewer']>[]} */
+  const away = [{ '/': () => Promise.reject(new TypeError('Failed to fetch')) }, { '/': { body: '<h1>Bad gateway</h1>', type: 'text/html', status: 502 } }];
+  for (const viewer of away) {
+    assert.equal((await startWorker({ viewer, held: keptBefore }).ask('/', 'navigate'))?.body, pageOf('beef01', ['view/feed.js']).body);
+    assert.ok(((await startWorker({ viewer }).ask('/', 'navigate'))?.status ?? 0) >= 500);
   }
 });

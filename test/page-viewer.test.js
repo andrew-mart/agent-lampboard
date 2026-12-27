@@ -55,12 +55,26 @@ test('The page offers to load anew once the viewer has been updated', async (t) 
   assert.deepEqual([before, page.texts('.update-notice')], [[], ['The viewer was updated Reload']]);
 });
 
-test('The page and the files it is made of are left with the browser, to open out of reach of the viewer', async (t) => {
+test('The page has its worker keep it, to open out of reach of the viewer, as it runs and again once the viewer is updated', async (t) => {
   const page = await openPage(t, {});
+  const asked = () => page.toldWorker().splice(0);
+  const first = asked();
+  await page.passes(60_000);
+  const quiet = asked();
 
-  const left = page.leftToOpenOffline();
-  assert.equal(left.page, true);
-  assert.deepEqual(left.files.map((file) => file.replace(/^\/b\/\w+\//, '')), ['app.js', 'style.css']);
+  page.viewer.isUpdated();
+  await page.passes(60_000);
+
+  assert.deepEqual([first, quiet, asked()], [['keep the page'], [], ['keep the page']]);
+});
+
+test('Opened out of reach of the viewer, the page asks for nothing to be kept until the viewer is back', async (t) => {
+  const page = await openPage(t, {}, { isOutOfReach: true });
+  const away = page.toldWorker().splice(0);
+
+  await page.viewer.comesBack();
+
+  assert.deepEqual([away, page.toldWorker()], [[], ['keep the page']]);
 });
 
 test('How busy the computer of the viewer is stands beside the tabs', async (t) => {

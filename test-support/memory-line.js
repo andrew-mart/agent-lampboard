@@ -215,9 +215,9 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
   return {
     /**
      * A page's ways to reach the viewer, by the names a browser has for them; the page before it is cut off.
-     * @param {{ html: string, ofBuild: string }} page — as the viewer serves it
+     * @param {{ ofBuild: string }} page — of the build the viewer serves
      */
-    connect({ html, ofBuild }) {
+    connect({ ofBuild }) {
       disconnect();
       build = ofBuild;
       const page = pages;
@@ -240,7 +240,6 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
           return new Response('Forbidden: request did not come from the viewer page', { status: 403 });
         }
         const ofViewer = { 'X-Viewer-Build': build };
-        if (one.request === 'GET /') return new Response(html, { headers: ofViewer });
         const { json, status } = answerTo(one);
         await letThrough(one.request);
         await onItsWay(turnsOf(one.request));
