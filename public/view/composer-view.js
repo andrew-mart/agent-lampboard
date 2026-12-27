@@ -94,7 +94,7 @@ export function createComposer(box, { agent, mayTakeCursor, placeOf, phrases, vo
   const bar = h('div', { className: 'composer-bar' }, [tools, phraseBar.element, upload.element, actions]);
   const form = h('form', { className: 'composer-box' }, [commandMenu.element, field.fold, pictures.list, input, bar]);
 
-  const dialogCard = createDialogCard({ asker: askerNames[agent], answer: box.answerDialog });
+  const dialogCard = createDialogCard({ session: box.session, asker: askerNames[agent], answer: box.answerDialog });
   const sideAnswer = createSideAnswerCard({ askAgain: box.askAgain, close: box.closeSideQuestion });
   const queued = offers.queue && createQueuedList(offers.queue, { sendNow: box.sendQueue, takeBack: box.takeBackQueue });
   const later = createLaterList({ intoBox: box.takeLater, send: box.sendLater, remove: box.dropLater });
@@ -132,7 +132,9 @@ export function createComposer(box, { agent, mayTakeCursor, placeOf, phrases, vo
       if (live && live.state !== 'live') voice.stop();
     }
     const dialog = live?.state === 'live' ? live.dialog : undefined;
-    dialogCard.show(dialog);
+    // nobody tells what is asked now: the viewer does not answer, or herdr does not answer it
+    if (live === undefined || live.state === 'no-herdr') dialogCard.shut();
+    else dialogCard.show(dialog);
     if (dialog !== undefined) onDialog();
     onAtPrompt(isAtPrompt(live));
   };

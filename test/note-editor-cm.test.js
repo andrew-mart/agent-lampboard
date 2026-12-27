@@ -9,18 +9,19 @@ const { EditorView } = await import('@codemirror/view');
 const { mountNoteEditor } = await import('../public/view/note-editor-cm.js');
 
 /**
- * A note in CodeMirror, as its source, and what is typed at its end — as a key typed puts it there.
+ * A note in CodeMirror, and what is typed at its end — as a key typed puts it there.
  * @param {string} text
+ * @param {{ shown: 'source' | 'preview' }} [how] - as its source, unless told
  */
-async function noteIn(text) {
+async function noteIn(text, { shown } = { shown: 'source' }) {
   const host = window.document.createElement('div');
   window.document.body.replaceChildren(host);
-  const editor = await mountNoteEditor(host, { text, shown: 'source', placeholder: 'Write here', onChange: () => undefined, onBlur: () => undefined, onOpen: () => undefined });
+  const editor = await mountNoteEditor(host, { text, shown, placeholder: 'Write here', onChange: () => undefined, onBlur: () => undefined, onOpen: () => undefined });
   const view = EditorView.findFromDOM(host);
   if (view === null) throw new Error('no editor in its host');
   /** @param {string} words */
   const type = (words) => view.dispatch({ changes: { from: view.state.doc.length, insert: words }, userEvent: 'input.type' });
-  return { editor, type };
+  return { editor, type, host };
 }
 
 // What is typed is undone and done again — what ↶ and ↷ press, and Ctrl+Z, Ctrl+Shift+Z — each there to do only while
@@ -55,4 +56,23 @@ test('noteEditorCm_Should_HaveNothingToUndo_OnceGivenNoteAsItCameAgain', async (
   editor.destroy();
 
   assert.deepEqual(given, { text: '# Plan from the phone', undo: false });
+});
+
+// A table is drawn as one, and a cell of it is written in its place. Enter keeps what is written there; one that an input method takes, to end the word being
+// composed, does not yet
+test('The words in a cell of a table are kept by Enter, once the last of them is composed', async () => {
+  const { editor, host } = await noteIn('Prices\n\n| a | b |\n|---|---|\n| 1 | 2 |', { shown: 'preview' });
+  host.querySelector('td')?.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  const box = host.querySelector('.cm-lp-cell-box');
+  assert.ok(box instanceof window.HTMLInputElement);
+  box.value = '円';
+  const lastRow = () => editor.text().split('\n').at(-1);
+
+  box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true }));
+  const composed = [lastRow(), box.isConnected];
+  box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+  const kept = lastRow();
+  editor.destroy();
+
+  assert.deepEqual([composed, kept], [['| 1 | 2 |', true], '| 円 | 2 |']);
 });
