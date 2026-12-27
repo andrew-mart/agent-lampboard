@@ -21,6 +21,8 @@ import { isHomeScreenApp } from './page-address.js';
  * computer 8 s more to be reached (server/computers.js).
  */
 const lookUpMs = 40_000;
+/** A file of which nothing goes for so long, and nothing comes, was lost on its way: those behind it wait for it to end. */
+const stalledMs = 2 * 60_000;
 
 /**
  * A project: its folders, its text searched, what a file in it imports, its files downloaded and uploaded.
@@ -158,9 +160,26 @@ function upload(folder, file, name, existing, progress) {
     request.setRequestHeader('Content-Type', 'application/octet-stream');
     request.setRequestHeader('X-Viewer', '1');
     request.responseType = 'json';
-    request.upload.addEventListener('progress', (event) => progress(event.loaded));
-    // after the reply, or none: a reply that is no JSON, and no reply, come as null — a failure
-    request.addEventListener('loadend', () => resolve(parseUploadOutcome(request.response)));
+    const startedAt = performance.now();
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let givingUp;
+    /** @param {number} ms */
+    const waitOn = (ms) => {
+      clearTimeout(givingUp);
+      givingUp = setTimeout(() => request.abort(), ms);
+    };
+    request.upload.addEventListener('progress', (event) => {
+      waitOn(stalledMs);
+      progress(event.loaded);
+    });
+    // a proxy may have taken all of it, and pass it on only now: that takes as long once more
+    request.upload.addEventListener('load', () => waitOn(stalledMs + performance.now() - startedAt));
+    // after the reply, or none; a reply that is no JSON comes as null, a failure
+    request.addEventListener('loadend', () => {
+      clearTimeout(givingUp);
+      resolve(request.status === 0 ? { ok: false, error: 'no-answer' } : parseUploadOutcome(request.response));
+    });
+    waitOn(stalledMs);
     request.send(file);
   });
 }

@@ -75,6 +75,7 @@ class Upload extends EventTarget {
   upload = new EventTarget();
   /** @type {unknown} */
   response = null;
+  status = 0;
   /** @type {string[]} */
   how = [];
   /** @param {string} method @param {string} address */
@@ -88,7 +89,12 @@ class Upload extends EventTarget {
   send() {
     asked.push(this.how.join(' '));
     this.upload.dispatchEvent(Object.assign(new Event('progress'), { loaded: 7 }));
-    this.response = told['/api/file/upload'] ?? null;
+    const answer = told['/api/file/upload'];
+    if (answer !== undefined) Object.assign(this, { response: answer, status: 200 });
+    this.dispatchEvent(new Event('loadend'));
+  }
+  /** Given up by the page, it ends with nothing. */
+  abort() {
     this.dispatchEvent(new Event('loadend'));
   }
 }
@@ -110,3 +116,42 @@ test("A file is uploaded as the page's own, how much has gone told, and takes th
   assert.deepEqual([lost.ok, replaced.ok, gone], [false, true, [7, 7]]);
   assert.deepEqual(asked, [`${address} ${headers}`, `${address}&replace=1 ${headers}`]);
 });
+
+// The files picked go one after another: one lost on its way would hold up all those behind it. A proxy may take the whole of
+// one before the viewer gets any of it, which takes as long once more
+for (const { what, event, after, givenUpAfter } of [
+  { what: 'no part of which has gone', event: 'loadstart', after: 1, givenUpAfter: 2 * 60_000 - 1 },
+  { what: 'half gone in two minutes', event: 'progress', after: 119_999, givenUpAfter: 2 * 60_000 },
+  { what: 'all gone in two minutes', event: 'load', after: 119_999, givenUpAfter: 4 * 60_000 - 1 },
+]) {
+  test(`A file ${what} is given up once nothing more is heard of it for ${Math.round(givenUpAfter / 60_000)} minutes`, async (t) => {
+    /** @type {Upload[]} */
+    const sent = [];
+    class Lost extends Upload {
+      send() {
+        sent.push(this);
+      }
+    }
+    Object.assign(globalThis, { XMLHttpRequest: Lost });
+    t.after(() => void Reflect.deleteProperty(globalThis, 'XMLHttpRequest'));
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    const passes = async (/** @type {number} */ ms) => {
+      now += ms;
+      t.mock.timers.tick(ms);
+      await new Promise((done) => setImmediate(done));
+    };
+    /** @type {unknown[]} */
+    const outcomes = [];
+    void projectAt('/home/ann').transfer.upload('/home/ann', new File(['A shop.'], 'README.md'), 'README.md', 'keep', () => undefined).then((outcome) => outcomes.push(outcome));
+
+    await passes(after);
+    sent[0]?.upload.dispatchEvent(Object.assign(new Event(event), { loaded: 3 }));
+    await passes(givenUpAfter - 1);
+    const meanwhile = [...outcomes];
+    await passes(1);
+
+    assert.deepEqual([meanwhile, outcomes], [[], [{ ok: false, error: 'no-answer' }]]);
+  });
+}
