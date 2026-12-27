@@ -39,11 +39,11 @@ const clearPasses = 6;
 /** The looks such a draft may stand still, before the lines that came into view are erased as well. */
 const scrolledStill = 4;
 
-/** The mark Claude Code — or Codex — puts into its box for a paste. */
-const pasteMark = /\[Pasted (?:text|Content)/;
+/** The mark that Codex puts into its box for a long text of the page's: one is pasted there. */
+const pasteMark = /\[Pasted (?:text|Content) \d+ chars\]/;
 
 /**
- * Whether the box holds the text typed into it: it shows the text's end — of one taller than the box what there is room for,
+ * Whether the box holds the text put into it: it shows the text's end — of one taller than the box what there is room for,
  * a few letters where its lines are short — or the mark of a paste.
  * @param {PromptBox} box
  * @param {string} screen

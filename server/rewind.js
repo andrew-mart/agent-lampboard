@@ -44,7 +44,9 @@ const optionPatterns = {
 
 /** The confirmation shows three rows of a message at most, and "…" at the end of them if there is more of it. */
 const mostRows = 3;
-/** Claude Code shows a message without the marks around a pasted text, and without a tag and all that is in it. */
+/** What of a message was pasted Claude Code shows by a mark in its box. */
+const markInBox = /\[Pasted text #\d+(?: \+\d+ lines?)?\]/;
+/** On the confirmation it shows a message without the marks around a pasted text, and without a tag and all that is in it. */
 const pasteMark = /<\/?pasted_content\b[^>]*>/g;
 const tagWithText = /<([a-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
 
@@ -374,7 +376,8 @@ export function messagePutBackBy(screen, number) {
  */
 export async function isPutBack(terminal, prompt, action) {
   const looks = action === 'summarize-from' ? summaryLooks : undefined;
-  return (await settleOn(terminal, (screen) => boxHolds(terminal.box, screen, prompt), looks)) !== undefined;
+  const holdsIt = (/** @type {string} */ screen) => boxHolds(terminal.box, screen, prompt) || markInBox.test(terminal.box.textIn(screen) ?? '');
+  return (await settleOn(terminal, holdsIt, looks)) !== undefined;
 }
 
 /** What Claude Code says over its box, for a second at most, once another Esc empties it. */

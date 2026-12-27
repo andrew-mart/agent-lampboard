@@ -271,10 +271,11 @@ const wordsAtMost = { characters: 800, pastedLines: 3 };
 /** The mark that stands in its box for a longer text. @param {string} text @param {number} number - of the pastes, the first 1 */
 function markOf(text, number) {
   const breaks = text.split('\n').length - 1;
-  return `[Pasted text #${number}${breaks === 0 ? '' : ` +${breaks} lines`}]`;
+  const more = breaks === 1 ? ' +1 line' : ` +${breaks} lines`;
+  return `[Pasted text #${number}${breaks === 0 ? '' : more}]`;
 }
 /** That mark at the end of the box, or its last character: what a Backspace takes. */
-const lastInBox = /(?:\[Pasted text #\d+(?: \+\d+ lines)?\]|[^])$/u;
+const lastInBox = /(?:\[Pasted text #\d+(?: \+\d+ lines?)?\]|[^])$/u;
 
 /** What the model reads in place of the mark. @param {string} text */
 const asPasted = (text) => `\n\n<pasted_content id="0cf2">\n${text}\n</pasted_content id="0cf2">\n`;
@@ -325,11 +326,11 @@ function beginning(message) {
  * @param {boolean} [start.isHelpOpen] - its shortcuts, under the box, till an Esc closes them
  * @param {string} [start.stopped] - the prompt it puts back into its box when it is stopped
  * @param {string} [start.message] - the one waiting to be rewound to
- * @param {boolean} [start.wasPasted] - that one: it comes back as the mark of a paste
+ * @param {string} [start.pasted] - the end of that one that was pasted: the mark of a paste comes back for it
  * @param {number} [start.action] - where the cursor is among the actions of the confirmation; the second takes what is typed
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', wasPasted = false, action = 0, trouble } = {}) {
+export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', pasted = '', action = 0, trouble } = {}) {
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
@@ -456,9 +457,8 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     /** @param {string} key */
     confirmation(key) {
       if ((key === '1' && chosen !== 1) || (key === 'enter' && chosen === 0)) {
-        view = 'box';
-        if (wasPasted) putInBox(message, { isPasted: true });
-        else box = message;
+        [box, view] = [message.slice(0, message.length - pasted.length), 'box'];
+        putInBox(pasted, { isPasted: true });
       }
       if (key === 'up') chosen -= 1;
       if (key === 'down') chosen += 1;

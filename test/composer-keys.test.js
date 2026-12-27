@@ -871,6 +871,14 @@ test('Another draft in the place of a prompt for Codex is not sent', async () =>
   assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: false, error: 'box-not-empty' }, ['fix the flaky test']]);
 });
 
+test('Claude Code: a paste of someone else\'s in the box is not the prompt either', async () => {
+  const theirs = '[Pasted text #1 +40 lines]';
+  const terminal = simulatedClaude({ box: theirs });
+  const composer = claudeIs('busy')(showing(terminal, ({ sent }) => (sent === 1 ? ['──────────', `❯ ${theirs}`, '──────────', '  ⏵⏵ auto mode on'] : undefined)));
+
+  assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: false, error: 'not-typed' }, ['fix the flaky test']]);
+});
+
 // A ! that came before it makes a prompt a command for the shell, which Enter would run
 test('Codex: a prompt is not entered behind a ! typed in the terminal as it went in', async () => {
   const terminal = simulatedCodex();
@@ -1172,17 +1180,18 @@ test('An answer tells what it rewound though the message stays in the terminal',
 // the mark of a paste. Left in the box, it would go to Claude once more, in front of the next prompt
 test('A rewound message is taken out of the terminal however its box shows it', async () => {
   const rewind = { rewoundFrom: 'p1', lastPrompt: 'p2' };
-  const message = Array.from({ length: 60 }, (_, at) => `- the thing number ${at + 1}`).join('\n');
+  const things = Array.from({ length: 60 }, (_, at) => `- the thing number ${at + 1}`).join('\n');
+  const message = `Go through these:\n${things}`;
 
-  const seen = await Promise.all([false, true].map(async (wasPasted) => {
-    const [byButton, byCard] = [simulatedClaude({ message, wasPasted }), simulatedClaude({ message, wasPasted, shows: 'confirmation' })];
+  const seen = await Promise.all(['', things, message].map(async (pasted) => {
+    const [byButton, byCard] = [simulatedClaude({ message, pasted }), simulatedClaude({ message, pasted, shows: 'confirmation' })];
     const button = await rewinding(message, 'conversation')(claudeIs('idle')(byButton));
     const card = await answering('Restore conversation', undefined, async () => [{ prompt: message, sentAt: undefined, rewind }])(claudeIs('idle')(byCard));
     return { button, card, left: [byButton.box(), byCard.box()] };
   }));
 
   const taken = { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: message, rewind }, left: ['', ''] };
-  assert.deepEqual(seen, [taken, taken]);
+  assert.deepEqual(seen, [taken, taken, taken]);
 });
 
 // The message that the confirmation is about is looked up in the transcript, and a long one takes a while to read. The key goes
