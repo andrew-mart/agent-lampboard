@@ -7,6 +7,7 @@ import { stat } from 'node:fs/promises';
 import { dirname, extname, win32 } from 'node:path';
 import { projectOf } from './editor.js';
 import { workTreeOf } from './git.js';
+import { verbatim } from './powershell.js';
 import { bringForward } from './window-front.js';
 
 /**
@@ -125,9 +126,8 @@ foreach ($verb in @('open', 'edit')) {
  * @returns {Promise<boolean>} — whether Windows took it
  */
 async function shellOpen(path) {
-  const literal = `'${path.replaceAll("'", "''")}'`;
   const output = await powershell(`$start = New-Object System.Diagnostics.ProcessStartInfo
-$start.FileName = ${literal}
+$start.FileName = ${verbatim(path)}
 $start.UseShellExecute = $true
 [void][System.Diagnostics.Process]::Start($start)
 'started'`);

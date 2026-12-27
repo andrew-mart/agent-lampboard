@@ -2,6 +2,7 @@
 // The "Agent Lampboard" shortcut on the desktop or in the Start menu (Windows only).
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { verbatim } from '../server/powershell.js';
 
 const run = promisify(execFile);
 
@@ -22,15 +23,14 @@ export function isTemporaryInstall(scriptPath) {
  * @returns {Promise<string>} — path to the created shortcut
  */
 export async function installShortcut({ scriptPath, iconPath, workingDir, folder }) {
-  const quote = (/** @type {string} */ value) => `'${value.replaceAll("'", "''")}'`;
   const script = [
     `$folder = [Environment]::GetFolderPath('${folder}')`,
     "$link = Join-Path $folder 'Agent Lampboard.lnk'",
     '$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)',
-    `$shortcut.TargetPath = ${quote(process.execPath)}`,
-    `$shortcut.Arguments = ${quote(`"${scriptPath}" --background`)}`,
-    `$shortcut.WorkingDirectory = ${quote(workingDir)}`,
-    `$shortcut.IconLocation = ${quote(iconPath)}`,
+    `$shortcut.TargetPath = ${verbatim(process.execPath)}`,
+    `$shortcut.Arguments = ${verbatim(`"${scriptPath}" --background`)}`,
+    `$shortcut.WorkingDirectory = ${verbatim(workingDir)}`,
+    `$shortcut.IconLocation = ${verbatim(iconPath)}`,
     "$shortcut.Description = 'Agent Lampboard — Claude Code, Codex, and Antigravity CLI in the browser'",
     '$shortcut.WindowStyle = 7',
     '$shortcut.Save()',

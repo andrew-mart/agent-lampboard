@@ -1,6 +1,7 @@
 // @ts-check
 // A window brought before its user on Windows, though the process that opened it runs in the background.
 import { spawn } from 'node:child_process';
+import { verbatim } from './powershell.js';
 
 /**
  * Windows keeps a window that a process in the background — the viewer started with --background — has the file opened
@@ -23,7 +24,7 @@ Add-Type -Name Window -Namespace Viewer -MemberDefinition @'
 '@
 for ($try = 0; $try -lt 40; $try++) {
   Start-Sleep -Milliseconds 500
-  $editor = Get-Process -Name '${name.replaceAll("'", "''")}' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+  $editor = Get-Process -Name ${verbatim(name)} -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
   if ($editor -eq $null) { continue }
   $window = $editor.MainWindowHandle
   if ([Viewer.Window]::IsIconic($window)) { [void][Viewer.Window]::ShowWindow($window, 9) }
