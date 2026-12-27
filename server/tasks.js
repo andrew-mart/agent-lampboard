@@ -220,7 +220,8 @@ export async function seenTasks(tasks, sessionRunning, writtenAt) {
 }
 
 /**
- * A command's output from a byte on — its end when no byte is given.
+ * A command's output from a byte on — its end when no byte is given. No letter in it is torn: one that is cut at the end comes
+ * with the next read.
  * @param {string} path
  * @param {number | undefined} from
  * @returns {Promise<{ text: string, from: number, size: number } | undefined>} — size: where the text ends, the next
@@ -234,8 +235,27 @@ export async function readTaskOutput(path, from) {
     const start = from === undefined ? Math.max(0, size - shownOutputBytes) : Math.min(from, size);
     const chunk = Buffer.alloc(Math.min(size - start, shownOutputBytes));
     const { bytesRead } = await handle.read(chunk, 0, chunk.length, start);
-    return { text: chunk.subarray(0, bytesRead).toString('utf8'), from: start, size: start + bytesRead };
+    const bytes = chunk.subarray(0, bytesRead);
+    const [first, last] = [from === undefined && start > 0 ? firstLetter(bytes) : 0, endOfWholeLetters(bytes)];
+    return { text: bytes.subarray(first, last).toString('utf8'), from: start + first, size: start + last };
   } finally {
     await handle.close();
   }
+}
+
+/** Whether a letter begins with this byte of UTF-8: those that go on with one are 10xxxxxx. @param {number} byte */
+const beginsLetter = (byte) => (byte & 0xc0) !== 0x80;
+
+/** Where the first letter begins in a piece cut out of a text. @param {Buffer} bytes */
+function firstLetter(bytes) {
+  return Math.max(0, bytes.findIndex(beginsLetter));
+}
+
+/** Where the letters that are whole end: the last one may be cut. @param {Buffer} bytes */
+function endOfWholeLetters(bytes) {
+  const at = bytes.findLastIndex(beginsLetter);
+  const byte = bytes[at] ?? 0;
+  // as many ones as the first byte begins with, so many bytes the letter has: 110xxxxx two, 1110xxxx three, 11110xxx four
+  const length = byte < 0x80 ? 1 : Math.clz32(~byte << 24);
+  return at + length > bytes.length ? at : bytes.length;
 }

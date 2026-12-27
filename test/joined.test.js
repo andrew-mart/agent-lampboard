@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { tempDir } from '../test-support/temp-dir.js';
 import { openJoined, whileUnchanged } from '../server/joined.js';
 
@@ -48,4 +49,38 @@ test('whileUnchanged_Should_TellAsBefore_UntilTheTranscriptGrowsOrIsGone', async
   await unlink(last);
 
   assert.deepEqual({ standing, grown, gone: await timesAsked(file) }, { standing: [1, 1], grown: 2, gone: undefined });
+});
+
+/** A transcript of one file. @returns {Promise<import('../server/joined.js').TranscriptFile>} */
+async function oneFile() {
+  const path = join(tempDir('ccw-joined-'), 'first.jsonl');
+  await writeFile(path, 'a1\n');
+  return { agent: 'claude', parts: [{ path, end: undefined }] };
+}
+
+// Right after a start every page asks, and the viewer by itself does too: each had twenty long transcripts read for it alone
+test('What is asked again while the answer is worked out is worked out once', async () => {
+  const file = await oneFile();
+  let asked = 0;
+  const timesAsked = whileUnchanged(async () => {
+    asked += 1;
+    await delay(50);
+    return asked;
+  });
+
+  assert.deepEqual(await Promise.all([timesAsked(file), timesAsked(file)]), [1, 1]);
+});
+
+test('What could not be answered is worked out anew, though the transcript stands as it was', async () => {
+  const file = await oneFile();
+  let asked = 0;
+  const timesAsked = whileUnchanged(async () => {
+    asked += 1;
+    if (asked === 1) throw new Error('held by another program');
+    return asked;
+  });
+
+  await assert.rejects(timesAsked(file), /held by another program/);
+
+  assert.equal(await timesAsked(file), 2);
 });

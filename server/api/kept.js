@@ -5,6 +5,7 @@
 import { homedir } from 'node:os';
 import { parseBookmarkChange } from '../../public/model/bookmarks.js';
 import { parseCheckChange } from '../../public/model/checks.js';
+import { isPaneId } from '../../public/model/ids.js';
 import { parseLaterChange } from '../../public/model/later.js';
 import { text } from '../../public/model/narrow.js';
 import { parseNoteChange } from '../../public/model/notes.js';
@@ -39,18 +40,19 @@ export function keptAddresses({ state, desks, computersOf }) {
       '/api/seen': async ({ response }) => sendRevalidated(response, await state.seen.all()),
       '/api/kept': async ({ response }) => sendRevalidated(response, await state.kept.all()),
     },
+    topics: { seen: state.seen.all, kept: state.kept.all },
     post: {
       // an answer seen in a page: its lamp goes out on every device
       '/api/seen': async ({ body, response }) => {
         const { pane, count } = fieldsOf(body);
-        if (!isPaneTold(pane) || !isCount(count)) return refuse(response, 400, 'Bad answer seen');
+        if (!isPaneId(pane) || !isCount(count)) return refuse(response, 400, 'Bad answer seen');
         await state.seen.set(pane, count);
         return sendJson(response, { ok: true });
       },
       // an agent kept lit to come back to, or with no count — null — its mark taken off
       '/api/kept': async ({ body, response }) => {
         const { pane, count } = fieldsOf(body);
-        if (!isPaneTold(pane) || !(isCount(count) || count === null)) return refuse(response, 400, 'Bad mark to keep lit');
+        if (!isPaneId(pane) || !(isCount(count) || count === null)) return refuse(response, 400, 'Bad mark to keep lit');
         await state.kept.set(pane, count ?? undefined);
         return sendJson(response, { ok: true });
       },
@@ -125,10 +127,10 @@ export function keptAddresses({ state, desks, computersOf }) {
     if ((scope !== 'folder' && scope !== 'session') || asked === undefined) return refuse(response, 400, 'Bad change of the pinned files');
     let change = asked;
     if (asked.action === 'add') {
-      // a file or folder pinned is one there — a path typed by hand may name none — and pinned as what it is
+      // a file or folder pinned is one there — a path typed by hand may name none — and pinned as what it is, by its whole path
       const found = await pinnable(asked.pin.path, request);
       if (!found.ok) return sendJson(response, { ok: false, error: found.error }, statusOf[found.error]);
-      change = { ...asked, pin: pinAsFound(asked.pin, found.kind) };
+      change = { ...asked, pin: pinAsFound({ ...asked.pin, path: found.path }, found.kind) };
     }
     const changed = await (scope === 'session' ? state.pins.change(session, change) : desks.changePins(session, change));
     return changed === undefined ? refuse(response, 404, noDeskFolder) : sendJson(response, await pinsOf(session));
@@ -173,11 +175,6 @@ export function keptAddresses({ state, desks, computersOf }) {
     }
     return sendJson(response, { ok: true, ...(await deskOf(session)) });
   }
-}
-
-/** @param {unknown} pane — herdr's id of one @returns {pane is string} */
-function isPaneTold(pane) {
-  return typeof pane === 'string' && pane.length <= 100;
 }
 
 /** @param {unknown} count — herdr's, of the changes of an agent's state @returns {count is number} */

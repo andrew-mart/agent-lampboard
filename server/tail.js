@@ -7,7 +7,7 @@ import { openJoined } from './joined.js';
  * @typedef {object} Place
  * @property {number} offset The byte after the last whole line that was read.
  * @property {number} reached The byte the reading got to. A line without its end yet may lie between the two.
- * @property {Buffer} seen The last bytes before the offset, as they were read.
+ * @property {Buffer} seen The last bytes before that one, as they were read.
  */
 
 /** One reading takes this much: a line asked for alone is mostly short, a whole transcript is long. */
@@ -50,9 +50,9 @@ export function placeAt(byte) {
  * @param {Place} place
  * @returns {Promise<boolean>}
  */
-export async function stillHolds(joined, { offset, seen }) {
+export async function stillHolds(joined, { reached, seen }) {
   const bytes = Buffer.alloc(seen.length);
-  const bytesRead = await joined.read(bytes, offset - seen.length);
+  const bytesRead = await joined.read(bytes, reached - seen.length);
   return bytesRead === seen.length && bytes.equals(seen);
 }
 
@@ -67,20 +67,21 @@ export async function stillHolds(joined, { offset, seen }) {
  *   leave old lines among the new, and nothing tells of that.
  */
 export async function eachLine(joined, { from, to }, take) {
-  let { offset, seen } = from;
-  // a line that had no end yet is read again from its start
+  let { offset } = from;
+  // a line that had no end yet is read again from its start, so its bytes are not seen yet
   let reached = offset;
+  let seen = from.seen.subarray(0, Math.max(0, from.seen.length - (from.reached - offset)));
   /** The start of a line whose end is in the next chunk. @type {Buffer} */
   let carry = Buffer.alloc(0);
   while (reached < to) {
     const chunk = Buffer.alloc(Math.min(chunkBytes, to - reached));
-    const bytesRead = await joined.read(chunk, reached);
-    if (bytesRead === 0) break;
-    const { lines, whole, rest } = splitLines(carry, chunk.subarray(0, bytesRead));
+    const bytes = chunk.subarray(0, await joined.read(chunk, reached));
+    if (bytes.length === 0) break;
+    const { lines, length, rest } = splitLines(carry, bytes);
     for (const { text, start } of lines) take(text, offset + start);
-    seen = Buffer.concat([seen, whole.subarray(-seenBytes)]).subarray(-seenBytes);
-    offset += whole.length;
-    reached += bytesRead;
+    seen = Buffer.concat([seen, bytes.subarray(-seenBytes)]).subarray(-seenBytes);
+    offset += length;
+    reached += bytes.length;
     carry = rest;
   }
   return { offset, reached, seen };
@@ -91,9 +92,9 @@ export async function eachLine(joined, { from, to }, take) {
  * so a character that is cut by the end of a chunk goes into the rest whole.
  * @param {Buffer} carry The start of a line, left from the chunk before.
  * @param {Buffer} chunk
- * @returns {{ lines: { text: string, start: number }[], whole: Buffer, rest: Buffer }} The lines, empty ones left out,
- *   each with the byte it starts at counted from the carry's start; the bytes up to the end of the last line; the bytes
- *   after it.
+ * @returns {{ lines: { text: string, start: number }[], length: number, rest: Buffer }} The lines, empty ones left out,
+ *   each with the byte it starts at counted from the carry's start; how many bytes there are up to the end of the last line;
+ *   the bytes after it.
  */
 function splitLines(carry, chunk) {
   const bytes = carry.length === 0 ? chunk : Buffer.concat([carry, chunk]);
@@ -105,7 +106,7 @@ function splitLines(carry, chunk) {
     if (text !== '') lines.push({ text, start });
     start = end + 1;
   }
-  return { lines, whole: bytes.subarray(0, start), rest: Buffer.from(bytes.subarray(start)) };
+  return { lines, length: start, rest: Buffer.from(bytes.subarray(start)) };
 }
 
 /**

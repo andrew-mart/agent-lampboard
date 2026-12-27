@@ -11,6 +11,8 @@ const at = (/** @type {number} */ second) => `2026-11-10T06:35:${String(second).
  * @param {Record<string, unknown>} fields
  */
 const step = (index, type, fields) => ({ step_index: index, source: type === 'USER_INPUT' ? 'USER_EXPLICIT' : type === 'SYSTEM_MESSAGE' || type === 'ERROR_MESSAGE' || type === 'CHECKPOINT' ? 'SYSTEM' : 'MODEL', type, status: 'DONE', created_at: at(index), ...fields });
+/** What agy answers a command with that it sent to the background, its log at this link. @param {string} log */
+const sentToBackground = (log) => `Tool is running as a background task with task id: c1/task-1\nTask logs are available at: ${log}`;
 /** What agy writes ahead of a tool's output. */
 const stamped = (/** @type {string} */ output) => `Created At: 2026-11-10T11:35:02+05:00\nCompleted At: 2026-11-10T11:35:02+05:00\n${output}`;
 
@@ -94,6 +96,23 @@ test('agyReading_Should_TellCompactionMessagesAndErrorsAsClaudeCodesOwn', () => 
 
 // agy writing a file and editing one reads as Claude Code's Write and Edit; a tool Claude Code has no like of, by its own
 // name with its arguments; a command left running in the background, with what agy says of it
+// agy names a file by a link, which may be encoded as an address is, or not: the % of a folder's name stands for itself then
+test('agyReading_Should_TellTheFileOfALink_EncodedOrNot', () => {
+  const links = ['file:///home/ann/my%20shop/x.log', 'file:///home/ann/100% cotton/x.log', 'file:///D:/my%20shop/x.log'];
+
+  const files = links.map((link) => {
+    const [, , begun, ended] = read([
+      step(0, 'USER_INPUT', { content: '<USER_REQUEST>Start the shop</USER_REQUEST>' }),
+      step(1, 'PLANNER_RESPONSE', { tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm run dev' } }] }),
+      step(2, 'GENERIC', { content: stamped(sentToBackground(link)) }),
+      step(3, 'SYSTEM_MESSAGE', { content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-10T06:36:00Z sender=c1/task-1 priority=high content=Task id "c1/task-1" finished with result:\nThe command exited with code 0\nLog: ${link}\n</SYSTEM_MESSAGE>` }),
+    ]);
+    return [begun?.toolUseResult?.outputFile, ended?.backgroundEnded?.output];
+  });
+
+  assert.deepEqual(files, ['/home/ann/my shop/x.log', '/home/ann/100% cotton/x.log', 'D:/my shop/x.log'].map((path) => [path, path]));
+});
+
 test('agyReading_Should_TellWritesAndEditsAsClaudeCodesTools_AndOtherToolsByName', () => {
   const records = read([
     step(0, 'USER_INPUT', { content: '<USER_REQUEST>Fix the title</USER_REQUEST>' }),

@@ -223,6 +223,26 @@ test('noteRewind_Should_End_When_ClaudeCodeGoesOnFromWhatWasRewound', async () =
   assert.deepEqual([rewound, still, await rewoundFrom()], ['u2', 'u2', undefined]);
 });
 
+// A transcript may be short for a moment, as it is copied over with the messages it had. The prompt that the rewind was made after
+// is not in it then, and that tells nothing of the rewind: Claude Code has the session open all the while
+test('noteRewind_Should_Hold_WhileTheTranscriptIsCopiedOver', async () => {
+  const { transcripts, claudeFile } = await computer();
+  const kept = [prompt('u1', 'Check the shop'), answer('a1', 'It is fine.', 'u1')];
+  const whole = lines([...kept, prompt('u2', 'Fix the tax', 'a1'), answer('a2', 'Fixed.', 'u2')]);
+  await writeFile(claudeFile(claudeId), whole);
+  const session = transcripts.of(claudeId);
+  await session.noteRewind({ rewoundFrom: 'u2', lastPrompt: 'u2' });
+
+  await writeFile(claudeFile(claudeId), lines(kept));
+  const short = await session.read();
+  await writeFile(claudeFile(claudeId), whole);
+
+  assert.deepEqual(
+    [uuidsOf(short), short?.rewoundFrom, (await session.read())?.rewoundFrom, await session.lastAnswer()],
+    [['u1', 'a1'], undefined, 'u2', 'It is fine.'],
+  );
+});
+
 // A session may be rewound again while a page's look finds out that the first rewind is over. The second one is another rewind,
 // and it stands
 test('noteRewind_Should_Hold_When_TheOneBeforeIsFoundOverMeanwhile', async () => {
@@ -259,22 +279,25 @@ test('fork_Should_LeaveItsParentsTranscript_OnceItHasItsOwn', async () => {
 });
 
 // When a fork is rewound before its first message, Claude Code writes the fork's own transcript, which holds only what comes
-// before the rewind. It may be there before the rewind is noted. It has nothing to hide, so the note ends, and the last answer
-// is read from the transcript's end again
-test('noteRewind_Should_End_InATranscriptWithoutThePromptItWasMadeAfter', async () => {
-  const { transcripts, claudeFile } = await computer({ forks: { [otherId]: claudeId }, maxRead: 1 });
-  const kept = [prompt('u1', 'Check the shop'), answer('a1', 'It is fine.', 'u1')];
-  await writeFile(claudeFile(claudeId), lines([...kept, prompt('u2', 'Fix the tax', 'a1')]));
-  await writeFile(claudeFile(otherId), lines(kept));
-  const fork = transcripts.of(otherId);
+// before the rewind. It may be found before the rewind is noted, or after. It has nothing to hide, so the note ends, and the
+// last answer is read from the transcript's end again
+for (const isFoundFirst of [true, false]) {
+  test(`noteRewind_Should_End_InATranscriptWithoutThePromptItWasMadeAfter (found ${isFoundFirst ? 'before' : 'after'} it is noted)`, async () => {
+    const { transcripts, claudeFile } = await computer({ forks: { [otherId]: claudeId }, maxRead: 1 });
+    const kept = [prompt('u1', 'Check the shop'), answer('a1', 'It is fine.', 'u1')];
+    await writeFile(claudeFile(claudeId), lines([...kept, prompt('u2', 'Fix the tax', 'a1')]));
+    const fork = transcripts.of(otherId);
 
-  await fork.noteRewind({ rewoundFrom: 'u2', lastPrompt: 'u2' });
-  const rewoundFrom = (await fork.read())?.rewoundFrom;
-  const open = await transcripts.of(claudeId).read();
-  const lastAnswer = await fork.lastAnswer();
+    if (isFoundFirst) await writeFile(claudeFile(otherId), lines(kept));
+    await fork.noteRewind({ rewoundFrom: 'u2', lastPrompt: 'u2' });
+    if (!isFoundFirst) await writeFile(claudeFile(otherId), lines(kept));
+    const rewoundFrom = (await fork.read())?.rewoundFrom;
+    const open = await transcripts.of(claudeId).read();
+    const lastAnswer = await fork.lastAnswer();
 
-  assert.deepEqual({ rewoundFrom, lastAnswer, open: (await transcripts.of(claudeId).read())?.generation }, { rewoundFrom: undefined, lastAnswer: 'It is fine.', open: open?.generation });
-});
+    assert.deepEqual({ rewoundFrom, lastAnswer, open: (await transcripts.of(claudeId).read())?.generation }, { rewoundFrom: undefined, lastAnswer: 'It is fine.', open: open?.generation });
+  });
+}
 
 // The last answer of a session is found near its transcript's end, whichever agent's it is and however long an output follows
 // it. If the user has written since and got no answer yet, there is none

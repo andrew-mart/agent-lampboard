@@ -9,10 +9,9 @@ import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { onOneLine } from '../public/model/herdr.js';
-import { isRecord, text } from '../public/model/narrow.js';
+import { isSessionId } from '../public/model/ids.js';
 import { folderKey } from './folders.js';
-import { succeeded } from './herdr.js';
-import { isSessionId } from './ids.js';
+import { movedTo, openedWith, succeeded } from './herdr.js';
 import { paneShell } from './pane-shell.js';
 import { createSessionPanes } from './session-panes.js';
 import { tabToContinue } from '../public/model/history.js';
@@ -173,9 +172,8 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
    */
   const opened = async (...args) => {
     const reply = await herdr(args);
-    const pane = succeeded(reply) ? rootPaneOf(reply.json) : undefined;
-    if (!succeeded(reply) || pane === undefined) return undefined;
-    return { pane, tab: tabOf(reply.json) };
+    const { pane, tab } = openedWith(succeeded(reply) ? reply.json : undefined);
+    return pane === undefined ? undefined : { pane, tab };
   };
 
   /**
@@ -402,21 +400,20 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       const place = view.snapshot.tabs.filter((known) => known.workspaceId === tab.workspaceId).findIndex((known) => known.id === tabId);
       const named = tab.label !== String(place + 1);
       const moved = await herdr(['pane', 'move', first.paneId, '--new-tab', '--workspace', workspaceId, ...(named ? ['--label', tab.label] : []), '--no-focus']);
-      const told = succeeded(moved) ? moved.json : undefined;
-      const created = createdTabOf(told);
+      const { tab: created, pane: firstNow } = movedTo(succeeded(moved) ? moved.json : undefined);
       if (created === undefined) return { ok: false, error: 'failed' };
       // its lamps stay off under the id herdr gives it there
       if (view.unlitTabs.has(tabId)) {
         // the log tells when they cannot be kept off, and the tab's other panes are still to be moved
         await state.unlitTabs.add(created).catch(() => undefined);
       }
-      const panes = [...paneMovedOf(first.paneId, told)];
+      const moves = [{ from: first.paneId, to: firstNow }];
       for (const pane of rest) {
         const beside = await herdr(['pane', 'move', pane.paneId, '--tab', created, '--split', 'right', '--no-focus']);
         if (!succeeded(beside)) return { ok: false, error: 'failed' };
-        panes.push(...paneMovedOf(pane.paneId, beside.json));
+        moves.push({ from: pane.paneId, to: movedTo(beside.json).pane });
       }
-      return { ok: true, panes };
+      return { ok: true, panes: moves.flatMap(({ from, to }) => (to === undefined ? [] : [{ from, to }])) };
     },
     /** Turns a tab's lamps off in the page, whatever its agents do, or on again. */
     async setTabLamps({ tab, lamps }) {
@@ -891,26 +888,6 @@ function workspaceByFolder(panes, labels) {
 
 
 /**
- * The pane a new tab opened with, as herdr's tab.create tells it.
- * @param {unknown} json
- * @returns {string | undefined}
- */
-function rootPaneOf(json) {
-  const result = isRecord(json) && isRecord(json.result) ? json.result : undefined;
-  return result !== undefined && isRecord(result.root_pane) ? text(result.root_pane.pane_id) : undefined;
-}
-
-/**
- * The tab herdr made for a pane it moved into a new tab, as it tells it.
- * @param {unknown} json — the `herdr pane move` reply
- * @returns {string | undefined}
- */
-function createdTabOf(json) {
-  const result = isRecord(json) && isRecord(json.result) && isRecord(json.result.move_result) ? json.result.move_result : undefined;
-  return result !== undefined && isRecord(result.created_tab) ? text(result.created_tab.tab_id) : undefined;
-}
-
-/**
  * A folder as typed in the page: the spaces around it dropped, ~ ahead of it the home folder.
  * @param {string} folder
  * @returns {string}
@@ -925,28 +902,6 @@ function typedFolder(folder) {
  */
 async function isFolderAt(path) {
   return isAbsolute(path) && (await stat(path).then((found) => found.isDirectory(), () => false));
-}
-
-/**
- * A pane herdr moved, under the new id it gave it, as it tells it.
- * @param {string} from — its id before
- * @param {unknown} json — the `herdr pane move` reply
- * @returns {import('../public/model/herdr-commands.js').PaneMoved[]} — none: herdr told no new id
- */
-function paneMovedOf(from, json) {
-  const result = isRecord(json) && isRecord(json.result) && isRecord(json.result.move_result) ? json.result.move_result : undefined;
-  const to = result !== undefined && isRecord(result.pane) ? text(result.pane.pane_id) : undefined;
-  return to === undefined ? [] : [{ from, to }];
-}
-
-/**
- * The tab a new tab or workspace opened with, as herdr tells it.
- * @param {unknown} json
- * @returns {string | undefined}
- */
-function tabOf(json) {
-  const result = isRecord(json) && isRecord(json.result) ? json.result : undefined;
-  return result !== undefined && isRecord(result.tab) ? text(result.tab.tab_id) : undefined;
 }
 
 /**

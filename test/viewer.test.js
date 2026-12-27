@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { appendFile, cp, mkdir, readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import http from 'node:http';
@@ -170,6 +171,34 @@ test('A session just started is ready for its first prompt, as its agent tells t
   assert.deepEqual(listed.toSorted(), [['agy', agyRun, garden], ['claude', beans.id, garden]]);
   assert.deepEqual(feeds.map((text) => /event: (ready|missing)/.exec(text)?.[1]), ['ready', 'ready', 'ready', 'missing', 'missing']);
   assert.match(feeds[1] ?? '', /"model":"Gemini 4","effort":"high"/);
+});
+
+// The viewer asks every agent which sessions it has open, whose a session is and what model it is at. What keeps one of them from
+// telling is no trouble of the others: here the system fails to answer about a process of agy's. The log tells of it once
+test('The sessions of the other agents are listed and shown though one cannot tell what it has open', async (t) => {
+  const home = await newHome();
+  const herdr = simulatedHerdr();
+  herdr.open('w1', peas);
+  await saidToClaude(home, beans);
+  await keptByCodex(home, peas);
+  await putLines(home, 'codex/models_cache.json', { models: [{ slug: 'gpt-6-luna', display_name: 'GPT-6-Luna' }] });
+  await keptByAgy(home, 102);
+  const isAlive = (/** @type {number} */ pid) => {
+    if (pid === 102) throw new Error('the system does not answer');
+    return true;
+  };
+  const logged = t.mock.method(console, 'error', () => undefined);
+  const { ask, feed } = pageOf(await startViewerIn(t, home, { herdr: { run: herdr.run, isQuick: true }, computer: { ...computer, isAlive } }));
+
+  const told = [];
+  for (const address of ['/api/sessions', `/api/tasks?session=${beans.id}`, `/api/tasks?session=${peas.id}`, '/api/sessions']) told.push(await ask(address).catch(() => 'no answer'));
+  const [listed, ...rest] = told;
+
+  assert.deepEqual(listed.map?.((/** @type {{ id: string }} */ { id }) => id).toSorted(), [peas.id, beans.id].toSorted());
+  assert.deepEqual(rest, [[], [], listed]);
+  assert.match(await feed(peas.id, /event: ready/), /"model":"gpt-6-luna"/);
+  const troubles = logged.mock.calls.map(({ arguments: [said] }) => String(said));
+  assert.deepEqual(troubles, [...new Set(troubles)]);
 });
 
 // Codex tells of a thread just started by its lock alone: it is not among the sessions listed yet
@@ -396,6 +425,7 @@ test('A voice call reaches the Codex whose folder the viewer was given', { skip:
 // One that an earlier run of the viewer left is taken down before another is started: it is told by the file its token is in. On
 // Windows VS Code's command line is no script
 test('Two viewers of one user have each a VS Code of its own', { skip: process.platform === 'win32' }, async (t) => {
+  if (spawnSync('ps').error !== undefined) return t.skip('no ps here to tell the processes by: what the test starts would stay');
   const home = await newHome();
   const vscodeCli = await programOf(fileURLToPath(new URL('../test-support/fake-serve-web.mjs', import.meta.url)));
   const start = async () => startViewerIn(t, home, { herdr: { run: simulatedHerdr().run, isQuick: true }, vscodeCli, port: await freePort() });

@@ -191,7 +191,7 @@ async function readJson(file) {
  * @param {string} read
  * @returns {{ fields: Record<string, string>, body: string }}
  */
-export function frontmatter(read) {
+function frontmatter(read) {
   const lines = read.split(/\r?\n/);
   if (lines[0]?.trim() !== '---') return { fields: {}, body: read };
   const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');

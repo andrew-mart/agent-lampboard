@@ -140,6 +140,23 @@ test('uploadFile_Should_WriteFileIntoFolder_ReplacingOnlyWhenAsked_AndRefuseBadN
   );
 });
 
+// A big one takes minutes over a slow line, while an agent works in the folder.
+test('An upload that is to keep what is there keeps a file that comes while it is under way, too', async () => {
+  const folder = tempDir('transfer-meanwhile-');
+  const body = (async function* () {
+    yield Buffer.from('one half, ');
+    await writeFile(join(folder, 'notes.txt'), 'written meanwhile');
+    yield Buffer.from('the other');
+  })();
+
+  const outcome = await uploadFile(folder, 'notes.txt', body, { existing: 'keep', maxBytes: 100, home: 'C:/Users/ann' });
+
+  assert.deepEqual(
+    [outcome, await readdir(folder), await readFile(join(folder, 'notes.txt'), 'utf8')],
+    [{ ok: false, error: 'exists', name: 'notes.txt' }, ['notes.txt'], 'written meanwhile'],
+  );
+});
+
 // A stream opens its file by itself. On a slow disk that may be after the upload was refused, or its sender gone, and what is
 // left of it was removed.
 test('Nothing is left of an upload that is refused, or broken off, before its file is open', async (t) => {

@@ -125,13 +125,13 @@ test('pageRewind_Should_StandTillAPromptComes_LookingOnlyAtEntriesAppended', () 
   let visits = 0;
   const { link } = entry('first', true);
   const entries = [{ get link() { visits++; return link; } }, entry('second', true)];
-  const rewound = createPageRewind({ rewoundFrom: 'first', lastPrompt: 'second' }, 2);
+  const phaseIn = createPageRewind({ rewoundFrom: 'first', lastPrompt: 'second' }, 2);
 
-  assert.equal(rewound(entries), 'first');
+  assert.equal(phaseIn(entries), 'standing');
   visits = 0;
   entries.push(entry('answer', false));
-  assert.equal(rewound(entries), 'first');
+  assert.equal(phaseIn(entries), 'standing');
   entries.push(entry('third', true));
-  assert.deepEqual([rewound(entries), rewound(entries), visits], [undefined, undefined, 0]);
-  assert.deepEqual([rewound([entry('first', true), entry('second', true)]), rewound([entry('first', true)])], ['first', undefined]);
+  assert.deepEqual([phaseIn(entries), phaseIn(entries), visits], ['over', 'over', 0]);
+  assert.deepEqual([phaseIn([entry('first', true), entry('second', true)]), phaseIn([entry('first', true)])], ['standing', 'missing']);
 });
