@@ -2,7 +2,6 @@
 // File paths in rendered text → links that open the file in the right-hand panel.
 import { fileRefFromHref, findFileRefs, findRelativeRefs, maxDocumentPaths, parseFilesNamed, wholeFileRef } from '../model/file-ref.js';
 import { isRecord } from '../model/narrow.js';
-import { leadsToFile } from '../model/page-link.js';
 import { tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 
@@ -149,22 +148,6 @@ function linkText(node, refs) {
   parts.push(source.slice(position));
   node.replaceWith(...parts.filter((part) => part !== ''));
   return offered;
-}
-
-/**
- * The address of the file that a press in an HTML page leads to, as its link has it; the browser is kept from going there. None
- * for a press on anything else. A page with scripts does the same itself (server/page-link-script.js).
- * @param {MouseEvent} press
- * @param {Window & typeof globalThis} page — the window of the page
- * @returns {string | undefined}
- */
-export function pressedFileAddress(press, page) {
-  const link = press.target instanceof page.Element ? press.target.closest('a[href]') : null;
-  if (!(link instanceof page.HTMLAnchorElement)) return undefined;
-  const address = (link.getAttribute('href') ?? '').trim();
-  if (!leadsToFile({ address, host: link.host }, page.location.host)) return undefined;
-  press.preventDefault();
-  return address;
 }
 
 /**

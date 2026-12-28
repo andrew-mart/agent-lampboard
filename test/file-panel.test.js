@@ -936,7 +936,7 @@ async function loadedPage(panel, html) {
 async function pressLink(page, label) {
   const link = [...page.querySelectorAll('a')].find((one) => one.textContent === label);
   assert.ok(link !== undefined, `no link "${label}"`);
-  const inside = link.firstElementChild ?? link;
+  const inside = [...link.querySelectorAll('*')].at(-1) ?? link;
   const left = inside.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
   await settled();
   return left;
@@ -970,6 +970,29 @@ test('A link to a file in a page opens the file in the panel, at its line, and B
 
   await press(panel, '.panel-back');
   assert.deepEqual([state().path, panel.querySelector('.panel-body iframe') !== null], ['D:/dev/shop/docs/report.html', true]);
+});
+
+// Safari calls nobody's listener in a page whose scripts are off, the viewer's own neither
+test('A link to a file in a page opens the file where the browser calls no listener in the page', async () => {
+  serveTexts({ 'D:/dev/shop/src/limits.ts': 'export const rate = 10;\nexport const burst = 20;\n' });
+  const { panel, open } = filePanel();
+  const opens = async (/** @type {string} */ label) => {
+    open('D:/dev/shop/docs/report.html');
+    await settled();
+    const frame = panel.querySelector('.panel-body iframe');
+    assert.ok(frame instanceof window.HTMLIFrameElement && frame.contentDocument !== null);
+    Object.assign(frame.contentDocument, { addEventListener: () => undefined });
+    const page = await loadedPage(panel, `<a href="../src/limits.ts#L2"><code>limits</code></a> <a href="file:///D:/dev/shop/src/limits.ts">plain</a>
+      <a href="#end">end</a> <details><summary><a>more</a></summary></details>`);
+    await pressLink(page, label);
+    return [panel.querySelector('.panel-path')?.textContent, panel.querySelector('.panel-line')?.textContent, page.body.textContent?.replace(/\s+/g, ' ')];
+  };
+  const words = 'limits plain end more';
+
+  assert.deepEqual(await opens('limits'), ['D:/dev/shop/src/limits.ts', 'line 2', words]);
+  assert.deepEqual(await opens('plain'), ['D:/dev/shop/src/limits.ts', '', words]);
+  assert.deepEqual(await opens('end'), ['D:/dev/shop/docs/report.html', '', words]);
+  assert.deepEqual(await opens('more'), ['D:/dev/shop/docs/report.html', '', words]);
 });
 
 test('A link to a place in another page opens that page at the place', async () => {

@@ -1,11 +1,8 @@
 // @ts-check
 // Links to files in an HTML page that the side panel shows. A browser opens no file:/// address from a page of the web, so the
 // panel opens the file itself. As long as the page's scripts are off, the panel hears of the press in the page
-// (../view/shown-file.js). With them on the page is out of its reach, and tells of the press by a script of the viewer's
+// (../view/page-presses.js). With them on the page is out of its reach, and tells of the press by a script of the viewer's
 // (server/page-link-script.js).
-//
-// Safari calls no listener in a page whose scripts are off, the viewer's own neither (WebKit, seen on 2026-12-28): there such
-// a link opens only with the page's scripts on.
 import { isRecord, text } from './narrow.js';
 
 /**

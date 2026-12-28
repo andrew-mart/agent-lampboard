@@ -11,9 +11,10 @@ import { copyTicked } from './copy-ticked.js';
 import { h, isByTouch, isDark } from './dom.js';
 import { createFileBlame } from './file-blame.js';
 import { createFileEditor } from './file-editor.js';
-import { linkFileRefs, linkRelativeRefs, markFileLink, pageLinkTarget, pressedFileAddress } from './file-links.js';
+import { linkFileRefs, linkRelativeRefs, markFileLink, pageLinkTarget } from './file-links.js';
 import { wrapFileLines } from './file-wrap.js';
 import { icon } from './icons.js';
+import { onFileLinkPressed } from './page-presses.js';
 import { panelButton } from './panel-button.js';
 import { readFile } from './read-file.js';
 import { recall, remember } from './remembered.js';
@@ -260,11 +261,11 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
 
   /**
    * A link to a file pressed in the page shown.
-   * @param {string | undefined} address — as the link has it; none, something else was pressed
+   * @param {string} address — as the link has it
    */
   const followAddress = (address) => {
     const page = file;
-    if (address === undefined || page === undefined) return;
+    if (page === undefined) return;
     void fileViews().then(
       ({ docLinkTarget }) => {
         const linked = pageLinkTarget(address, page.path, docLinkTarget);
@@ -277,7 +278,8 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
   // for the page around it, and an older browser does not say
   window.addEventListener('message', ({ source, data }) => {
     const isPageShown = source !== null && source === body.querySelector('iframe')?.contentWindow;
-    if (isPageShown && window.navigator.userActivation?.isActive !== false) followAddress(pressedAddressTold(data));
+    const address = isPageShown && window.navigator.userActivation?.isActive !== false ? pressedAddressTold(data) : undefined;
+    if (address !== undefined) followAddress(address);
   });
 
   /** What was drawn let go of: what still comes for it is for no one. */
@@ -361,7 +363,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
         void mine.fileView.document.then((page) => {
           if (page) ready(page.scroll);
           const inPage = page?.keys?.document.defaultView ?? undefined;
-          inPage?.document.addEventListener('click', (event) => followAddress(pressedFileAddress(event, inPage)));
+          if (inPage !== undefined) onFileLinkPressed(inPage, followAddress);
         });
       },
       () => {
