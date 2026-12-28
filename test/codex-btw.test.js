@@ -38,6 +38,7 @@ function fakeCodex({ answer, draft = '', looksToAnswer = 2, fresh = false, switc
   const terminal = {
     pane: 'w4:p1',
     box: codexBox,
+    status: async () => 'idle',
     read,
     recent: async () => drawn().join('\n'),
     wait: async () => undefined,

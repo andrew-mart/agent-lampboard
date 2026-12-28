@@ -1,15 +1,17 @@
 // @ts-check
+import { setTimeout as delay } from 'node:timers/promises';
 
 /**
  * Makes a queue for work that is to be done one piece after another. A piece begins once the one before it is done, or has
- * failed.
- * @returns {<Done>(work: () => Promise<Done>) => Promise<Done>}
+ * failed; one with patience for so many ms alone begins then all the same, and what is asked for later waits for it.
+ * @returns {<Done>(work: () => Promise<Done>, patienceMs?: number) => Promise<Done>}
  */
 export function createTurns() {
   /** @type {Promise<unknown>} */
   let last = Promise.resolve();
-  return (work) => {
-    const done = last.then(work);
+  return (work, patienceMs) => {
+    const before = patienceMs === undefined ? last : Promise.race([last, delay(patienceMs, undefined, { ref: false })]);
+    const done = before.then(work);
     last = done.catch(() => undefined); // whoever asked for the work is told
     return done;
   };
@@ -28,15 +30,16 @@ export function createTurnsByPlace() {
      * @template Done
      * @param {string} place
      * @param {() => Promise<Done>} work
+     * @param {number} [patienceMs] - unless told it waits for as long as what was asked for before takes
      * @returns {Promise<Done>}
      */
-    async take(place, work) {
+    async take(place, work, patienceMs) {
       asked.set(place, askedAt(place) + 1);
       const queue = queues.get(place) ?? { inTurn: createTurns(), left: 0 };
       queues.set(place, queue);
       queue.left++;
       try {
-        return await queue.inTurn(work);
+        return await queue.inTurn(work, patienceMs);
       } finally {
         queue.left--;
         if (queue.left === 0) queues.delete(place);
