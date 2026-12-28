@@ -16,6 +16,7 @@ import { tempDir } from '../test-support/temp-dir.js';
 /**
  * @typedef {import('../test-support/simulated-herdr.js').Session} Session
  * @typedef {ReturnType<typeof simulatedHerdr>} SimulatedHerdr
+ * @typedef {import('../server/composer.js').HerdrReply} HerdrReply
  * @typedef {{ beans: Session, apples: Session }} Pair
  */
 
@@ -77,6 +78,7 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
     state: openViewerState(tempDir('ccw-session-panes-')),
     refreshMs,
     agyCommand: 'agy',
+    trust: { looks: 60, stepMs: 500 },
     restart: {
       env: [],
       shell: 'posix',
@@ -760,6 +762,172 @@ test('Keys typed in the page\'s terminal do not wait for a side question to be a
   await areTyped();
 
   assert.deepEqual(tab.runs?.terminal.sent, ['/btw where is the limit?', 'enter', 'c', 'esc']);
+});
+
+/** How an agent asks whether to trust the folder it starts in, its cursor on the first answer. */
+const trustQuestions = {
+  claude: { asks: ['Trust this folder?', '', ' │ /home/ann/garden'], answers: ['No, exit', 'Yes, I trust this folder'], mark: '❯', keys: 'enter to confirm · esc to cancel' },
+  agy: { asks: ['      Antigravity CLI 1.5.9', '', 'Do you trust the contents of this project?'], answers: ['Yes, I trust this folder', 'No, exit'], mark: '>', keys: '  ↑/↓ Navigate · enter Confirm' },
+};
+
+/**
+ * An agent in a folder it was never in: it asks that first, and has its box once it is answered. Its pane is scrolled up in herdr.
+ * @param {keyof typeof trustQuestions} agent
+ * @param {object} [told]
+ * @param {() => boolean} [told.isDrawn] - whether the question is on its screen yet
+ * @param {number} [told.anewAfterMs] - so long after it was drawn it is drawn anew, the cursor back on the first answer: until then Enter
+ *   is lost
+ * @param {readonly string[]} [told.asksThen] - what it asks next, under this question, in place of its box
+ */
+function askingToTrust(agent, { isDrawn = () => true, anewAfterMs = 0, asksThen } = {}) {
+  const { asks, answers, mark, keys } = trustQuestions[agent];
+  const own = agent === 'claude' ? simulatedClaude() : simulatedAgy();
+  /** When it was looked at first. @type {number | undefined} */
+  let drawnAt;
+  let isDrawnAnew = false;
+  let cursor = 0;
+  /** @type {string | undefined} */
+  let answered;
+  const draw = () => {
+    drawnAt ??= Date.now();
+    if (isDrawnAnew || Date.now() - drawnAt < anewAfterMs) return;
+    isDrawnAnew = true;
+    cursor = 0;
+  };
+  /** @param {string} key */
+  const press = (key) => {
+    own.sent.push(key);
+    if (key === 'down') cursor = (cursor + 1) % answers.length;
+    if (key === 'enter' && isDrawnAnew) answered = answers[cursor];
+  };
+  return {
+    ...own,
+    answered: () => answered,
+    /** @type {typeof own.run} */
+    async run(args) {
+      const [, command, , ...rest] = args;
+      if (answered !== undefined && asksThen === undefined) return own.run(args);
+      draw();
+      const question = [...asks, '', ...answers.map((answer, at) => `${at === cursor ? mark : ' '} ${answer}`), ''];
+      const last = isDrawn() ? [...question, ...(answered === undefined ? [keys] : asksThen ?? [])] : [];
+      if (command === 'read') return { ok: true, json: undefined, text: args.includes('visible') ? '$ ls' : last.join('\n') };
+      rest.forEach(press);
+      return { ok: true, json: { result: { type: 'ok' } }, text: '' };
+    },
+  };
+}
+
+/**
+ * A tab that the page opened with an agent, which asks that there.
+ * @param {keyof typeof trustQuestions} agent
+ * @param {Parameters<typeof askingToTrust>[1]} [asked]
+ * @param {(args: readonly string[], done: { herdr: SimulatedHerdr, tab: Tab, reply: HerdrReply }) => Promise<HerdrReply> | HerdrReply} [replied] - what the
+ *   viewer hears once herdr has done this in the tab: its reply, unless told
+ */
+async function openedAsking(agent, asked, replied = (_, { reply }) => reply) {
+  const herdr = simulatedHerdr();
+  herdr.open('w1');
+  const asking = askingToTrust(agent, asked);
+  let isStarted = false;
+  const viewer = viewerOver({
+    ...herdr,
+    async run(args) {
+      const reply = await herdr.run(args);
+      if (isStarted) return replied(args, { herdr, tab: herdr.tab('w1:p2'), reply });
+      // its command is entered in the shell of the new tab
+      isStarted = args[1] === 'send-keys';
+      if (isStarted) herdr.start(herdr.tab('w1:p2'), { agent, id: beansId, title: 'Water the beans', starts: () => asking });
+      return reply;
+    },
+  });
+  await viewer.view.carryOut('createTab', { tab: 'w1:t1', start: agent });
+  return { ...viewer, herdr, asking, tab: herdr.tab('w1:p2') };
+}
+
+/** The viewer waits no longer than that for the question. */
+const askedByThen = () => delay(60_000);
+
+for (const { agent, keys } of /** @type {const} */ ([{ agent: 'claude', keys: ['down', 'enter'] }, { agent: 'agy', keys: ['enter'] }])) {
+  // The user chose the folder, and a phone cannot get through such a question
+  test(`${agent}_Should_BeToldToTrustItsFolder_When_ItAsksInATabThePageOpened`, async () => {
+    const { asking, tab } = await openedAsking(agent);
+    await askedByThen();
+
+    assert.deepEqual({ keys: asking.sent, answered: asking.answered(), shell: tab.typed }, { keys, answered: 'Yes, I trust this folder', shell: [agent, 'enter'] });
+  });
+
+  // Claude Code 2.1.358 draws the question twice, up to a third of a second apart. What was pressed before the second one is lost with the
+  // first, and an Enter that meets it chooses the answer that the cursor is back on
+  test(`${agent}_Should_BeToldToTrustItsFolder_When_ItDrawsItsQuestionAnew`, async () => {
+    const [soon, late] = [await openedAsking(agent, { anewAfterMs: 300 }), await openedAsking(agent, { anewAfterMs: 900 })];
+    await askedByThen();
+
+    assert.deepEqual(
+      [soon, late].map(({ asking }) => ({ keys: asking.sent, answered: asking.answered() })),
+      [{ keys, answered: 'Yes, I trust this folder' }, { keys: [...keys, ...keys], answered: 'Yes, I trust this folder' }],
+    );
+  });
+}
+
+// One more Enter would answer what it asks next, whatever that is
+test('A question whether to trust a folder is answered once, though it stays in view over the next one', async () => {
+  const { asking } = await openedAsking('agy', { asksThen: ['Send usage reports?', '> Yes', '  No'] });
+  await askedByThen();
+
+  assert.deepEqual({ keys: asking.sent, answered: asking.answered() }, { keys: ['enter'], answered: 'Yes, I trust this folder' });
+});
+
+// Suspended with Ctrl+Z at any moment, it leaves the shell in front, and its question in view over that. Another agent asks for whoever
+// started that one
+test('A question whether to trust a folder gets no key once the agent that asked is not in front of its pane', async () => {
+  /** @type {Record<string, { looks: number, comes?: keyof typeof trustQuestions }>} */
+  const gone = { afterItIsSeen: { looks: 1 }, afterItIsSeenAgain: { looks: 2 }, asItIsAnswered: { looks: 3 }, asItsCursorIsOnYes: { looks: 5 }, forAnother: { looks: 3, comes: 'claude' } };
+  /** @type {Record<string, object>} */
+  const got = {};
+  for (const [when, { looks, comes }] of Object.entries(gone)) {
+    const other = comes === undefined ? undefined : askingToTrust(comes);
+    let seen = 0;
+    /** @type {HerdrReply | undefined} */
+    let inView;
+    const { asking, tab } = await openedAsking('claude', {}, ([, command], { herdr, tab: its, reply }) => {
+      if (command !== 'read') return reply;
+      if (inView !== undefined) return other === undefined ? inView : reply;
+      if (!reply.ok || !reply.text.includes('trust') || ++seen !== looks) return reply;
+      inView = reply;
+      herdr.suspend(its);
+      if (other !== undefined) herdr.start(its, { agent: 'claude', id: applesId, title: 'Pick the apples', starts: () => other });
+      return reply;
+    });
+    await askedByThen();
+    got[when] = { keys: asking.sent, shell: tab.typed.slice(2), other: other?.sent };
+  }
+
+  assert.deepEqual(got, {
+    afterItIsSeen: { keys: [], shell: [], other: undefined },
+    afterItIsSeenAgain: { keys: [], shell: [], other: undefined },
+    asItIsAnswered: { keys: [], shell: [], other: undefined },
+    asItsCursorIsOnYes: { keys: ['down'], shell: [], other: undefined },
+    forAnother: { keys: [], shell: [], other: [] },
+  });
+});
+
+// The page shows what agy asks as a card. The keys of its answer and the viewer's own would choose what neither meant. The tab may
+// be in another workspace by then, its pane under a new id
+test('A question whether to trust a folder that is being answered on the page gets that answer alone', async () => {
+  let isDrawn = false;
+  // herdr takes its time to say that a key went in: the viewer's own looks come in between
+  const { herdr, tab, composer, asking } = await openedAsking('agy', { isDrawn: () => isDrawn }, async ([, command], { reply }) => {
+    if (command === 'send-keys') await delay(1200);
+    return reply;
+  });
+  herdr.move(tab, 'w2');
+  isDrawn = true;
+  const asked = await composer.liveState(beansId);
+
+  const reply = await composer.answer(beansId, pressing(asked.state === 'live' ? asked.dialog : undefined, 'No, exit'), async () => []);
+  await askedByThen();
+
+  assert.deepEqual({ reply, keys: asking.sent, answered: asking.answered() }, { reply: { ok: true }, keys: ['down', 'enter'], answered: 'No, exit' });
 });
 
 test('A herdr started after the viewer is found once it is there', async () => {

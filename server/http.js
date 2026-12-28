@@ -86,6 +86,33 @@ export async function sendJson(response, body, status = 200) {
 }
 
 /**
+ * How often a reply that is not there yet says that it is coming. A page takes its request for lost after twenty seconds with no
+ * sign of one (public/view/ask-viewer.js: answerMs).
+ */
+const comingMs = 5000;
+
+/**
+ * JSON that may be long in coming, such as what became of work in a terminal: it waits for its turn there, and for the agent to be
+ * done. Until then the reply gets a space every few seconds, which JSON allows ahead of it. So a page tells it from a lost one,
+ * and a proxy in front of the viewer does not give it up: Cloudflare does after two minutes with nothing of a reply.
+ * @param {ServerResponse} response
+ * @param {Promise<unknown>} coming - when it fails, the page is told so in JSON: the status has gone by then
+ */
+export async function sendOnceDone(response, coming) {
+  // not to be compressed on the way: a proxy that does so holds the spaces back
+  response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, no-transform' });
+  const saying = setInterval(() => response.write(' '), comingMs);
+  try {
+    response.end(JSON.stringify(await coming));
+  } catch (error) {
+    response.end(JSON.stringify({ ok: false, error: 'viewer-failed' }));
+    throw error;
+  } finally {
+    clearInterval(saying);
+  }
+}
+
+/**
  * JSON the browser keeps and asks about again: the same reply as last time comes back as 304 Not Modified.
  * @param {ServerResponse} response
  * @param {unknown} body

@@ -6,7 +6,8 @@
 // buttons of the file (shown-file.js, file-elsewhere.js) or the list, the pin, ↻, to put it away and to close it. A name in
 // the code leads to where it is defined and used, the way back to the code as it was left.
 import { goalsOf, onlyGoal } from '../model/name-lookup.js';
-import { folderOrderOf, samePath } from '../model/project.js';
+import { samePath } from '../model/paths.js';
+import { folderOrderOf } from '../model/project.js';
 import { createChangesView } from './changes-view.js';
 import { copyTicked } from './copy-ticked.js';
 import { h, isNarrow } from './dom.js';

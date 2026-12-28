@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { toldOf } from '../server/dialog-answer.js';
+import { choiceDialog } from '../server/claude-dialog.js';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 // The icons are drawn when their module loads: the DOM is set up before it.
@@ -222,6 +224,30 @@ test('One’s own words not sent yet come back with their question, and with no 
 
   assert.deepEqual(words, { goneForAMoment: 'Purple ', next: '', goneBackTo: 'Purple ', notTaken: 'Purple ', ofAnother: '' });
   assert.deepEqual([notTaken.answers.map((given) => given.words), cardShowing(colour, { session }).ownWords().value], [['Purple'], '']);
+});
+
+// the tabs over it are ticked with its answers, and the cursor goes along them; drawn the same later, it is another question
+test('One’s own words half written stay with their question as an answer of it is ticked, and with no other', () => {
+  /** @param {string} tabs @param {string} question @param {readonly string[]} rows @param {number} since */
+  const asked = (tabs, question, rows, since) => {
+    const read = choiceDialog(['● Two questions.', '─'.repeat(60), tabs, question, ...rows, 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'].join('\n'));
+    assert.ok(read);
+    return toldOf({ ...read, since });
+  };
+  const [none, one] = [['❯ 1. [ ] Small', '  2. [ ] Large', '  3. [ ] Type something'], ['  1. [ ] Small', '❯ 2. [✔] Large', '  3. [ ] Type something']];
+  const card = cardShowing(asked('←  ☒ Colour  ☐ Sizes  ✔ Submit  →', 'Which sizes do you need?', none, 7));
+  card.write('And one for chil');
+
+  const words = [
+    asked('←  ☒ Colour  ☒ Sizes  ✔ Submit  →', 'Which sizes do you need?', one, 7),
+    asked('←  ☒ Colour  ☒ Sizes  ✔ Submit  →', 'Which ones do you have?', one, 7),
+    asked('←  ☒ Colour  ☐ Sizes  ✔ Submit  →', 'Which sizes do you need?', none, 8),
+  ].map((dialog) => {
+    card.show(dialog);
+    return card.ownWords().value;
+  });
+
+  assert.deepEqual(words, ['And one for chil', '', '']);
 });
 
 // The next question may be asked, and written for, while the answer to the one before is on its way still; or the reader may write on in the same line

@@ -16,6 +16,7 @@ import { movedTo, openedWith, succeeded } from './herdr.js';
 import { paneShell } from './pane-shell.js';
 import { createPaneTurns } from './pane-turns.js';
 import { createSessionPanes } from './session-panes.js';
+import { acceptTrust } from './trust.js';
 import { tabToContinue } from '../public/model/history.js';
 import { splitTabIcon } from '../public/model/tab-icon.js';
 
@@ -69,7 +70,6 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  * @property {import('./viewer-state.js').ViewerState} state
  * @property {Pick<import('./sessions.js').SessionIndex, 'find' | 'claudeModelOf' | 'codexPrompts'>} sessions
  * @property {Restarting} restart
- * @property {(pane: string) => void} trustFolder — the question whether to trust the folder answered yes, if it is asked
  */
 
 /**
@@ -79,8 +79,12 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  * @property {GoOn | undefined} goOn — none: a new session
  * @property {TabAgent['launchers'][number] | 'as-it-ran'} launcher — one of the agent's; as it ran: the session's own
  * @property {readonly ShellVariable[]} variables — to be set ahead of an agent that is started with any
- * @typedef {{ line: string, started: (pane: string, at: number) => void }} AgentStart — line: what starts the agent, typed
- *   into a shell; started: to be called once it is typed, at — when, ms
+ *
+ * @typedef {object} AgentStart
+ * @property {string} line — what starts the agent, typed into a shell
+ * @property {(pane: string, at: number) => void} [started] - to be called once it is typed, at — when, ms
+ * @property {boolean} [trustsFolder] - whether the agent may ask if its folder is to be trusted, and is told yes: the user chose the
+ *   folder (trust.js)
  */
 
 /**
@@ -102,12 +106,14 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  * @property {number} refreshMs — herdr is asked at most this often
  * @property {KnownSessions} sessions — tells the sessions that the viewer lists
  * @property {Restarting} restart — tells how a session is restarted where it runs
+ * @property {import('./trust.js').TrustPace} [trustPace] - how long an agent just started is watched for the question whether to trust its
+ *   folder: half a minute, unless told
  */
 
 /** @typedef {ReturnType<typeof createHerdrView>} HerdrView */
 
 /** @param {HerdrViewParts} parts */
-export function createHerdrView({ herdr, agents: entries, state, refreshMs, sessions, restart }) {
+export function createHerdrView({ herdr, agents: entries, state, refreshMs, sessions, restart, trustPace }) {
   /** @type {{ count: number, reply: SessionWorkspaces } | undefined} */
   let lastWorkspaces;
   /** The last look at herdr; its view: none without herdr. @type {{ at: number, view: Promise<HerdrShown | undefined> } | undefined} */
@@ -187,8 +193,10 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
   const startIn = async (pane, start) => {
     if (start === 'shell') return true;
     const at = await paneShell(herdr, pane).run(start.line);
-    if (at !== undefined) start.started(pane, at);
-    return at !== undefined;
+    if (at === undefined) return false;
+    start.started?.(pane, at);
+    if (start.trustsFolder === true) void acceptTrust(herdr, panes, pane, trustPace).catch((error) => console.error(`Watching pane ${pane} for the question whether to trust its folder failed`, error));
+    return true;
   };
 
   /**

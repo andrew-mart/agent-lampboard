@@ -5,6 +5,7 @@ import { boxOffers } from '../model/box-offers.js';
 import { isAskedAside, isBusy, whatCan } from '../model/box-state.js';
 import { askerNames, clearInputMessage, noAnswer, parseClearInput, parseStopOutcome, parseTakeBack, stopMessage, takeBackMessage } from '../model/composer.js';
 import { parseDialogReply } from '../model/dialog.js';
+import { whyNotDone } from '../model/herdr-commands.js';
 import { newId } from '../model/new-id.js';
 import { tellHerdr, tellViewer } from './ask-viewer.js';
 import { sendPrompt } from './send-prompt.js';
@@ -13,7 +14,9 @@ import { sendPrompt } from './send-prompt.js';
  * How long the box is held: a phone loses requests under way as its browser is put away, and nothing comes of one, not even
  * that it failed.
  */
-const answerMs = 30_000;
+const heldMs = 30_000;
+/** For so long an answer is taken that comes after that: it may give words back, and what goes first in the terminal takes minutes. */
+const takenMs = 10 * 60_000;
 /** After an answer to the agent's question the terminal redraws: the next question, or the box again. */
 const redrawMs = 400;
 /** The agent of a session opened again takes a few seconds to start: its terminal is looked at after each of these. */
@@ -36,9 +39,9 @@ const startsMs = [2000, 5000, 9000];
  */
 export function createTerminalCommands(session, { agent, held, set, say, giveBack, look }) {
   /** @param {string} path @param {Readonly<Record<string, unknown>>} [what] */
-  const tell = (path, what = {}) => tellViewer(path, { session, ...what });
+  const tell = (path, what = {}) => tellViewer(path, { session, ...what }, { withinMs: takenMs });
   /**
-   * The box is held until the viewer answers, or for so long. An answer that comes later is taken too: it may give words back.
+   * The box is held until the viewer answers, or for so long.
    * @template Answer
    * @param {'isDriving' | 'isStopping' | 'isReopening'} hold
    * @param {Promise<Answer>} answer
@@ -46,7 +49,7 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
    */
   const drive = async (hold, answer, take) => {
     set({ [hold]: true });
-    const isInTime = await isAnswered(answer, answerMs);
+    const isInTime = await isAnswered(answer, heldMs);
     set({ [hold]: false });
     if (!isInTime) say(noAnswer, 'error');
     take(await answer);
@@ -120,14 +123,14 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
         setTimeout(() => void look(), redrawMs);
         return reply;
       });
-      return (await isAnswered(answer, answerMs)) ? answer : { ok: false, error: 'send-failed' };
+      return (await isAnswered(answer, heldMs)) ? answer : { ok: false, error: 'send-failed' };
     },
     /** A session that does not run opened again in herdr, where it ran. */
     reopen() {
       say('Opening in herdr…', 'ok');
       void drive('isReopening', tellHerdr('reopenSession', { session }), (opened) => {
         if (opened.ok) say(`Opened in herdr — ${askerNames[agent()]} is resuming the session.`, 'ok');
-        else say('herdr did not open the session.', 'error');
+        else say(whyNotDone(opened, 'herdr did not open the session.'), 'error');
         lookAsItStarts();
       });
     },

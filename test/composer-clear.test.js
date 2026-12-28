@@ -99,7 +99,7 @@ test('The Clear CLI input menu action targets the open session once and preserve
   await settled();
   assert.deepEqual(posts, [['/api/input/clear', { session: sessionId }]]);
   assert.equal(input.value, 'Keep this draft');
-  assert.equal(window.localStorage.getItem('viewer.draft.' + sessionId), 'Keep this draft');
+  assert.equal(window.localStorage.getItem('viewer.box.' + sessionId), 'Keep this draft');
   assert.match(composer.element.querySelector('.composer-status')?.textContent ?? '', /CLI input cleared/);
 });
 
@@ -125,7 +125,7 @@ test('Opening Claude models loads the native choices at once without sending or 
   assert.deepEqual(posts, [{ address: '/api/send', session: sessionId, text: '/model', phrase: false }]);
   assert.equal(composer.element.querySelector('.dialog-option-label')?.textContent, 'Opus');
   assert.equal(box.value, 'Draft');
-  assert.equal(localStorage.getItem('viewer.draft.' + sessionId), 'Draft');
+  assert.equal(localStorage.getItem('viewer.box.' + sessionId), 'Draft');
 });
 
 test('Voice is offered beside the prompt only in Codex and never captures audio on page load', async (t) => {

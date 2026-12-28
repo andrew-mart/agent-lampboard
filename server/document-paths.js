@@ -4,7 +4,8 @@
 // by their whole paths, the folders beside it — a repository next to the papers about it.
 import { readdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { builtFolders, holdsPath } from '../public/model/project.js';
+import { holdsPath } from '../public/model/paths.js';
+import { builtFolders } from '../public/model/project.js';
 import { wholePath } from './files.js';
 
 /**

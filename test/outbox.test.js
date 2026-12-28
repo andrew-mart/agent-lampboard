@@ -120,37 +120,64 @@ test('A page opened anew has all that is known of a prompt, but for what is of n
   const outbox = createOutbox('s1');
   const whole = prompt('p1', { how: { now: true, throughFile: true }, uploads: ['shot.png'], told: { lastInFeed: 'u1' } });
   outbox.add(whole);
-  outbox.add(prompt('p2', { told: { lastInFeed: undefined }, picturesToCome: true }));
+  outbox.add(prompt('p2', { told: { lastInFeed: undefined, postponed: 'A menu is open.' }, picturesToCome: true }));
 
   const reopened = createOutbox('s1').all();
-  const [kept] = JSON.parse(localStorage.getItem('viewer.outbox.s1') ?? '');
+  const [kept] = JSON.parse(localStorage.getItem('viewer.prompts.s1') ?? '');
   const odd = { id: 'p3', text: 'Odd', at, after: 'p9', how: { now: 1, throughFile: 'yes' }, uploads: 'shot.png', told: 'yes', refused: 4, picturesToCome: 1 };
-  localStorage.setItem('viewer.outbox.s1', JSON.stringify([kept, 'p4', { id: 'p5', at }, { id: 'p6', text: 'No time' }, odd]));
+  localStorage.setItem('viewer.prompts.s1', JSON.stringify([kept, 'p4', { id: 'p5', at }, { id: 'p6', text: 'No time' }, odd]));
   const amongOthers = createOutbox('s1').all();
-  localStorage.setItem('viewer.outbox.s1', '{"p1": {}}');
+  localStorage.setItem('viewer.prompts.s1', '{"p1": {}}');
 
-  assert.deepEqual(reopened, [{ ...whole, after: undefined }, { ...prompt('p2', { told: { lastInFeed: undefined }, picturesToCome: true }), after: 'p1' }]);
+  assert.deepEqual(reopened, [{ ...whole, after: undefined }, { ...prompt('p2', { told: { lastInFeed: undefined, postponed: 'A menu is open.' }, picturesToCome: true }), after: 'p1' }]);
   assert.deepEqual(amongOthers, [{ ...whole, after: undefined }, { id: 'p3', text: 'Odd', at, how: {}, after: undefined }]);
   assert.deepEqual(createOutbox('s1').all(), []);
 });
 
-// it kept them in their order alone: behind one refused none went
-test('What a page of an older version left in the line goes one after another', () => {
-  localStorage.setItem('viewer.outbox.s1', JSON.stringify([{ id: 'p1', text: 'Run the tests', at, refused: 'Asleep.' }, { id: 'p2', text: 'Then commit', at }, { id: 'p3', text: 'And push', at }]));
+/** A page of an older version is open in another tab still, or was: it keeps a line of its own. @param {readonly object[]} line @param {string} [session] */
+const leftByOlder = (line, session = 's1') => localStorage.setItem(`viewer.outbox.${session}`, JSON.stringify(line));
+
+// it kept them in their order alone, and none went behind one refused. It sends what it finds in its line as words alone: it is to
+// find nothing of this one there
+test('What a page of an older version put in its line is taken into this one, behind what goes by itself there, one after another', () => {
+  const outbox = lineWith(['p1']);
+  outbox.add(prompt('p2', { uploads: ['shot.png'], refused: 'Asleep.' }));
+  // one with no words was to send the queue of the agent on
+  leftByOlder([{ id: 'o1', text: 'Run the tests', at, refused: 'Too long.' }, { id: 'o0', text: ' ', at }, { id: 'o2', text: 'Then commit', at }]);
+
+  const taken = lineOf(outbox);
+  const kept = createOutbox('s1').all();
+  leftByOlder([{ id: 'o3', text: 'And push', at }]);
+  leftByOlder([{ id: 'o0', text: '', at }], 's2');
+  createOutbox('s2').all();
+  outbox.leave('p1');
+  const later = outbox.next();
+  outbox.sendAgain('o1');
+
+  assert.deepEqual(taken, [['p1', 'p2: Asleep.', 'o1: Too long.', 'o2'], 'p1']);
+  // it may have sent them, and lost the answer
+  assert.deepEqual(kept.slice(2).map(({ after, told }) => [after, told]), [['p1', { lastInFeed: undefined }], ['o1', { lastInFeed: undefined }]]);
+  assert.deepEqual([later?.id, outbox.next()?.id, waitingSessions()], ['o3', 'o1', ['s1']]);
+});
+
+test('What a page of an older version put in its line stays there while the browser has no room for it here', (t) => {
+  leftByOlder([{ id: 'o1', text: 'Run the tests', at }]);
+  const full = t.mock.method(Object.getPrototypeOf(localStorage), 'setItem', () => {
+    throw new Error('QuotaExceededError');
+  });
   const outbox = createOutbox('s1');
 
-  const seen = [lineOf(outbox)];
-  outbox.sendAgain('p1');
-  outbox.leave('p1');
-  seen.push(lineOf(createOutbox('s1')));
+  const seen = [lineOf(outbox), lineOf(outbox), localStorage.getItem('viewer.outbox.s1') !== null];
+  full.mock.restore();
+  seen.push(lineOf(createOutbox('s1')), localStorage.getItem('viewer.outbox.s1') !== null);
 
-  assert.deepEqual(seen, [[['p1: Asleep.', 'p2', 'p3'], undefined], [['p2', 'p3'], 'p2']]);
+  assert.deepEqual(seen, [[['o1'], 'o1'], [['o1'], 'o1'], true, [['o1'], 'o1'], false]);
 });
 
 test('What the browser has no room for this page alone has, until there is room', (t) => {
   const outbox = createOutbox('s1');
   outbox.add(prompt('p1'));
-  const inBrowser = () => JSON.parse(localStorage.getItem('viewer.outbox.s1') ?? '[]').map((/** @type {{ id: string }} */ { id }) => id);
+  const inBrowser = () => JSON.parse(localStorage.getItem('viewer.prompts.s1') ?? '[]').map((/** @type {{ id: string }} */ { id }) => id);
   const full = t.mock.method(Object.getPrototypeOf(localStorage), 'setItem', () => {
     throw new Error('QuotaExceededError');
   });
@@ -172,7 +199,8 @@ test('What the browser has no room for this page alone has, until there is room'
 // for the page to send those of sessions not open too; other things the browser keeps are not taken for them
 test('The sessions with prompts in their lines are told by what the browser keeps, none where it keeps nothing', () => {
   for (const session of ['s1', 's2']) createOutbox(session).add(prompt('p1'));
-  localStorage.setItem('viewer.draft.s3', 'Half a prompt');
+  localStorage.setItem('viewer.box.s3', 'Half a prompt');
+  leftByOlder([{ id: 'o1', text: 'Run the tests', at }], 's4');
 
   const sessions = waitingSessions();
   const refuse = () => {
@@ -180,5 +208,5 @@ test('The sessions with prompts in their lines are told by what the browser keep
   };
   Object.assign(globalThis, { localStorage: new Proxy({}, { ownKeys: refuse }) });
 
-  assert.deepEqual([sessions, waitingSessions()], [['s1', 's2'], []]);
+  assert.deepEqual([sessions, waitingSessions()], [['s1', 's2', 's4'], []]);
 });

@@ -250,9 +250,10 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   });
   /** One sent again under its id, the answer to it lost on the way, is typed once. */
   const send = ofSession((session, asked) => {
-    const { id, refusalStands } = asked.body;
+    const { id, refusalStands, waits } = asked.body;
     const answer = outcomes.get(keyOf(session, id)) ?? type(asked);
-    if (refusalStands === true && isRecord(answer) && answer.ok === false) outcomes.set(keyOf(session, id), isBack);
+    const isSpent = isRecord(answer) && answer.ok === false && !(waits === true && answer.error === 'asking');
+    if (refusalStands === true && isSpent) outcomes.set(keyOf(session, id), isBack);
     return answer;
   });
   const giveBack = ofSession((session, { body: { id } }) => {
@@ -432,22 +433,34 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
         mark('kept', { pane: herdr.paneOf(tab).pane, count: null });
         await changed();
       },
+      /** A merge leaves its marks in the file of a desk, which cannot be read from now on. @param {string} desk */
+      async breaksDesk(desk) {
+        keptDesks.setBroken(desk, true);
+        await changed();
+      },
       /** The file of a desk that could not be read is put right. @param {string} desk */
       async mendsDesk(desk) {
-        keptDesks.mend(desk);
+        keptDesks.setBroken(desk, false);
         await changed();
       },
       /**
-       * On another device a note at the desk of a session is changed.
-       * @param {Session} session @param {import('../public/model/notes.js').NoteChange} change
+       * On another device a note is changed.
+       * @param {Session} session
+       * @param {import('../public/model/notes.js').NoteChange} change
+       * @param {string} [desk] - is the file of the desk that it is on, that of the session unless told
        */
-      async noteIsChangedElsewhere({ id }, change) {
-        replies['POST /api/notes']?.({ request: 'POST /api/notes', query: {}, body: { session: id, change } });
+      async noteIsChangedElsewhere({ id }, change, desk) {
+        replies['POST /api/notes']?.({ request: 'POST /api/notes', query: {}, body: { session: id, desk, change } });
         await changed();
       },
       /** On another device a session takes up another desk. @param {Session} session @param {string} path — the desk's file */
       async deskIsTakenUpElsewhere({ id }, path) {
         replies['POST /api/desk']?.({ request: 'POST /api/desk', query: {}, body: { session: id, action: 'choose', path } });
+        await changed();
+      },
+      /** On another device the desk of a session is moved to another folder. @param {Session} session @param {string} folder */
+      async deskIsMovedElsewhere({ id }, folder) {
+        replies['POST /api/desk']?.({ request: 'POST /api/desk', query: {}, body: { session: id, action: 'move', folder } });
         await changed();
       },
     },

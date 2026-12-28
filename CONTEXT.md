@@ -67,6 +67,9 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **Agents**: `server/agents.js` (`createAgents`) has an entry for each (`Agent`): its sessions in herdr's tabs, one of them in its pane, its commands, usage and models.
   An agent's modules are `server/claude-*.js`, `server/codex-*.js`, `server/agy-*.js`: `-tabs` finds its panes and starts it, `-terminal` carries out the page's commands, `-screen` reads its screen.
   One more agent is one more entry there, a line in `server/formats.js` on how to read its transcripts, and its files found in `server/sessions.js`.
+  For the page it is a line in each `Record<Agent, …>` of `public/`, such as `public/model/box-offers.js` and `public/model/feed-traits.js`.
+  Once its name is in `Agent` of `public/model/composer.js`, the type check asks for all of this but the files. No check asks for the two places
+  where the page reads the name: `agentOfSession` in `public/model/herdr.js`, `sessionOf` in `public/model/session-list.js`.
 - **herdr**: `server/herdr-view.js` tells what herdr shows (`layout`) and carries out the page's commands to it (`carryOut`). `server/terminal.js` has a pane's terminal for the page.
 - **Transcripts**: `server/sessions.js` (`createSessionIndex`) finds sessions and their files, `server/transcripts.js` (`createTranscripts`) reads what is in one.
   `server/stream.js` (`streamTranscript`) sends a feed and what is added to it, `server/branch.js` tells what was rewound.
@@ -91,6 +94,7 @@ A prompt goes into a terminal through these, one after another:
 - **Shared by both sides**: `public/model/`, functions and types that import nothing from outside the folder and use neither the DOM nor Node.
   Terminals: `composer.js`, `dialog.js`, `refusals.js`. herdr: `herdr.js`, `lamps.js`, `herdr-commands.js`. An entry as what the feed draws: `entry.js` (`interpretEntry`).
   What is kept of a session, read and changed: `notes.js`, `pins.js`, `bookmarks.js`, `later.js`. Values of unknown shape: `narrow.js` (`isRecord`, `text`, `count`). Ids: `ids.js`.
+  Paths compared, however they are written: `paths.js` (`pathKey`, `samePath`, `holdsPath`), and `folderKey` in `server/folders.js` for a folder of the viewer's own computer.
 - **The page as a whole**: `public/app.js` puts it together and says which part is told what. `public/sw.js`, the service worker, keeps its files, for it to open without the viewer.
 
 The rest is in `public/view/`:
@@ -130,16 +134,19 @@ The rest is in `public/view/`:
 
 ## Rules that hold across modules
 
-- **The viewer presses a key in an agent's terminal only right after a look that shows what the key is for** (`server/prompt-box.js`, `server/dialog-answer.js`),
-  and while the agent has the pane's keys (`isHeld` in `server/pane-turns.js`; `server/trust.js` does not ask that). Otherwise Enter allows a command just asked about, or a shell runs the prompt.
-- **In the pane of a session the viewer does one thing at a time** (`server/pane-turns.js`). Otherwise the keys of a prompt pick something in the menu that a rewind has open.
+- **The viewer presses a key in an agent's terminal only right after a look that shows what the key is for** (`server/prompt-box.js`, `server/dialog-answer.js`, `server/trust.js`),
+  and while the agent has the pane's keys (`isHeld` in `server/pane-turns.js`). Otherwise Enter allows a command just asked about, or a shell runs the prompt.
+- **In an agent's pane the viewer does one thing at a time** (`server/pane-turns.js`). Otherwise the keys of a prompt pick something in the menu that a rewind has open.
 - **Where a session runs is asked anew before anything is typed there** (`find` in `server/session-panes.js`). A pane's id from before may be another session's by then.
 - **Only the viewer says what became of a prompt.** The page tells it a prompt under an id, as often as it takes, and the viewer types it once (`server/told-once.js`).
   Until the viewer has answered, the prompt stays in the line (`public/view/outbox.js`). Otherwise a lost answer means a prompt typed twice, or not at all.
 - **A change of what is kept of a session names the state to reach, such as `check` or `uncheck`** (`public/model/checks.js`), and has an id as well (`public/view/viewer-store.js`).
   So it may be told again when its answer was lost, and be made on two devices at once.
 - **A change belongs to the desk that the page showed when it was made** (`public/view/viewer-store.js`, `server/desks.js`), though the session may be at another when the viewer hears of it.
+  The page names a desk by its file. One that was moved is known by the files where it was as well, and is told with them (`was`): it is the same desk.
 - **What is told is done only if the viewer says so** (`refusalIn` in `public/view/ask-viewer.js`). A login or a proxy in front of it may answer instead, with status 200.
+- **A change that was made is answered as made, though the rest of the answer cannot be read** (`server/api/kept.js`): what else is on the desk, say. The page tells a change that failed again and again,
+  and it would be made each time, over what others have changed since.
 - **A JSON file of the viewer's is changed by `server/state-file.js` alone, and one that cannot be read is not written over.** Its user made what is in it.
 - **The files of the agents are only read**, for the agents have them open. `server/agy-conversations.js` copies agy's database before it reads it.
 - **An address under `get` changes nothing** (`server/http.js`): any site can have a browser ask for it. What changes something is taken from the viewer's own page alone (`server/app.js`).
@@ -150,12 +157,13 @@ The rest is in `public/view/`:
 - **What was asked for a while ago opens only if the user has gone on to nothing else** (`willLead` in `public/view/page-address.js`), and what the page comes to takes the cursor
   only if they have written nothing meanwhile (`mayTakeCursor`). Otherwise the rest of a sentence is typed to another agent, or into a shell.
 - **What opens over the page is opened by `public/view/overlays.js`, which closes it too**: by Escape the one opened last, by a press outside, or with its session.
-  Code that waited closes the opening it was given (`OpenOverlay`), not the element, which may be open again. Exception: the dialogs of voice calls (`public/view/voice-settings.js`).
+  Code that waited closes the opening it was given (`OpenOverlay`), not the element, which may be open again.
 - **A key that opened or closed something does nothing more while held down** (`public/view/overlays.js`): the Escape that closed a menu would stop the agent.
   An Enter that ends a composed word sends nothing (`isEnterMeant` in `public/view/dom.js`).
 - **The page asks for no news by a timer while it is out of sight** (`public/view/polling.js`). The viewer tells it over its stream what changed (`topics` in `server/http.js`), and it asks then.
-  Exception: `public/view/tasks-view.js` has a timer of its own.
-- **Polls, prompts and changes have a time limit** (`withinMs` in `public/view/ask-viewer.js`). A phone loses requests without an error, and what comes after one would wait for good.
+- **Polls, and whatever the page tells the viewer, have a time limit** (`answerMs` in `public/view/ask-viewer.js`). A phone loses requests without an error, and what comes after one would wait for good.
+  What may take the viewer longer has a longer limit of its own, or says every few seconds that it is under way (`sendOnceDone` in `server/http.js`).
+  A command to herdr that was given up may be done all the same: the page says so, and looks at herdr (`carryOut` in `public/view/herdr-catch-up.js`).
 - **A text of an agent becomes markup only by `renderMarkdown`** (`public/view/markdown.js`), which sanitizes it. Otherwise a script in an answer runs in the page, which can type into terminals.
 - **No test uses the home folder, an agent or the herdr of whoever runs it** (`test-support/home-folder.js`, `test-support/own-agents.js`). Otherwise it works on their files and their account.
 - **The viewer in memory answers as the real one does** (`test/memory-viewer.test.js`). Otherwise the page is tested against answers that it never gets. A new address is added to both.

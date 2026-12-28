@@ -20,8 +20,34 @@ import { folderKey } from './folders.js';
 /** What Codex has ahead of its terminal's title while it asks something, its mark going on and off each second. */
 const askingMark = /^\[ [!.] \] Action Required(?: \| |$)/;
 
-/** A Codex pane's title as its thread gives it, whether Codex asks something or not. @param {string | undefined} title */
-const threadTitle = (title) => title?.replace(askingMark, '');
+/** A text as Codex writes it in its terminal's title: blanks in a row are one, and what has no width is left out. @param {string} text */
+const asTitled = (text) => text.replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/\s+/g, ' ');
+
+/** A Codex pane's title as its thread gives it, whether Codex asks something or not. @param {string} title */
+const threadTitle = (title) => asTitled(title.replace(askingMark, ''));
+
+/** What stands between the parts of the title: the thread's name, the folder's. */
+const bar = ' | ';
+/** What Codex ends a name with that it has cut for the title. */
+const cutMark = '...';
+/** How long a cut name is at least that tells a thread, its dots included. Codex cuts a thread's to 48 letters, a folder's to 24. */
+const shortestCut = 30;
+
+/**
+ * What the title has of a thread's name: all of it, or as much as Codex leaves of a long one, which may be the beginning of others too:
+ * `Water the beans by the wall and then the peas... | garden`.
+ * @param {string} title
+ * @param {string} name — both as the title has them (asTitled)
+ * @returns {string | undefined} — none: it does not name the thread
+ */
+function nameIn(title, name) {
+  if (title.includes(name)) return name;
+  // with bars and dots of its own, a cut name goes from the start of any part of the title to the end of that or a later one
+  const parts = title.split(bar);
+  const stretches = parts.flatMap((_, from) => parts.map((_, to) => parts.slice(from, to + 1).join(bar)));
+  const cut = stretches.filter((text) => text.length >= shortestCut && text.endsWith(cutMark) && name.startsWith(text.slice(0, -cutMark.length)));
+  return cut.toSorted((one, other) => other.length - one.length)[0];
+}
 
 /** How much earlier than its start a thread of Codex started from the page may be made: the clocks are the same. */
 const startSlackMs = 2000;
@@ -44,12 +70,12 @@ function madeAt(id) {
 
 /**
  * The threads the Codex panes run. First, in a pane's folder, the thread its title names. Several may have that name, as a fork has
- * that of the thread it goes on from: of those the terminal tells which it may show, then what its Codex was started with; and one
- * that is told in another pane is not here. Then of a folder's panes and threads left one pane runs the one thread with no name;
- * then a pane Codex was started in from the page runs the first thread not written yet — Codex opened, nothing sent in it, its
- * folder unknown — made after it started, the panes taken in the order they were started; last, the one pane left with none runs
- * the one thread not written yet. Panes that cannot be told apart are left out — a terminal, not a feed: a prompt would go to
- * another thread. A side conversation runs in the pane of the thread it forks: no pane is its own.
+ * that of the thread it goes on from, or begin with it, where Codex has cut it: of those the terminal tells which it may show, then
+ * what its Codex was started with; and one that is told in another pane is not here. Then of a folder's panes and threads left one
+ * pane runs the one thread with no name; then a pane Codex was started in from the page runs the first thread not written yet —
+ * Codex opened, nothing sent in it, its folder unknown — made after it started, the panes taken in the order they were started;
+ * last, the one pane left with none runs the one thread not written yet. Panes that cannot be told apart are left out — a terminal,
+ * not a feed: a prompt would go to another thread. A side conversation runs in the pane of the thread it forks: no pane is its own.
  * @param {readonly Pane[]} panes
  * @param {readonly LiveThread[]} open — the threads open now
  * @param {object} [known] - by pane id, but for the history
@@ -84,16 +110,24 @@ export function codexPanes(panes, open, { started = new Map(), startedWith = new
    * @returns {readonly LiveThread[]}
    */
   const namedBy = (pane) => {
+    if (pane.title === undefined) return [];
     const title = threadTitle(pane.title);
+    /** @param {readonly LiveThread[]} among */
+    const namedAmong = (among) => among.flatMap((thread) => {
+      const name = thread.name === undefined ? undefined : nameIn(title, asTitled(thread.name));
+      return name === undefined ? [] : [{ thread, name }];
+    });
     const here = [...(pane.cwd === undefined ? [] : left(folderKey(pane.cwd))), ...unplaced()];
-    const named = [...here, ...open.filter((thread) => thread.side !== undefined)].filter((thread) => thread.name !== undefined && title?.includes(thread.name) === true);
-    const longest = Math.max(...named.map((thread) => thread.name?.length ?? 0));
-    const ids = named.filter((thread) => thread.name?.length === longest).map((thread) => thread.side ?? thread.id);
+    const named = namedAmong([...here, ...open.filter((thread) => thread.side !== undefined)]);
+    const longest = Math.max(...named.map(({ name }) => name.length));
+    const ids = named.filter(({ name }) => name.length === longest).map(({ thread }) => thread.side ?? thread.id);
     const inFolder = here.filter((thread) => ids.includes(thread.id));
     if (inFolder.length > 0) return inFolder;
-    // Codex can enter a worktree while herdr still reports the shell's original directory: the whole name tells there, of a
-    // thread seen in this terminal before
-    const elsewhere = threads.filter((thread) => !taken.has(thread.id) && thread.cwd !== undefined && thread.name !== undefined && (title === thread.name || title?.startsWith(`${thread.name} | `) === true));
+    // Codex can enter a worktree while herdr still reports the shell's original directory: the name the title begins with tells
+    // there, of a thread seen in this terminal before
+    const elsewhere = namedAmong(threads.filter((thread) => !taken.has(thread.id) && thread.cwd !== undefined))
+      .filter(({ name }) => title === name || title.startsWith(name + bar))
+      .map(({ thread }) => thread);
     return elsewhere.some((thread) => wasSeenIn(thread, pane)) ? elsewhere : [];
   };
   /** @param {Pane} pane @returns {(thread: LiveThread) => boolean} */

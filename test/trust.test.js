@@ -34,9 +34,13 @@ const agyDialog = [
   '  ↑/↓ Navigate · enter Confirm',
 ].join('\n');
 
+/** Claude Code's box, under what was said. */
+const box = ['─'.repeat(40), '❯ ', '─'.repeat(40), '  ⏵⏵ accept edits on (shift+tab to cycle)'];
+
 // The question whether to trust the folder is told by its answers, and where the cursor stands — on no, as Claude Code
 // opens it, or on yes, as Antigravity CLI and older Claude Code ("Yes, proceed") do; an agent at work asks nothing,
-// though a prompt on its screen names the question
+// though a prompt on its screen names the question, or an answer quotes all of it. One left in view by an agent before is over
+// that of the next
 test('trustDialogOf_Should_FindQuestionAndWhereCursorStands', () => {
   assert.deepEqual(
     [
@@ -46,45 +50,33 @@ test('trustDialogOf_Should_FindQuestionAndWhereCursorStands', () => {
       agyDialog,
       ' ✻ Welcome to Claude Code!\n\n > \n   ? for shortcuts',
       ' > add autotrust this folder in agy\n\n ? for shortcuts',
+      [dialog('yes'), '', ...box].join('\n'),
+      [dialog('yes'), 'ann@box:~$ claude', dialog('no')].join('\n'),
     ].map(trustDialogOf),
-    [{ cursor: 'no' }, { cursor: 'yes' }, { cursor: 'yes' }, { cursor: 'yes' }, undefined, undefined],
+    [{ cursor: 'no' }, { cursor: 'yes' }, { cursor: 'yes' }, { cursor: 'yes' }, undefined, undefined, undefined, { cursor: 'no' }],
   );
 });
 
-/**
- * A pane whose screen goes through these, one per look, the last staying; the keys sent to it are kept.
- * @param {readonly string[]} screens
- */
-function paneShowing(screens) {
-  /** @type {string[]} */
-  const keys = [];
-  let look = 0;
-  /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
-  const run = async (args) => {
-    if (args[1] === 'send-keys') {
-      keys.push(args.slice(3).join(' '));
-      return { ok: true, json: undefined, text: '' };
-    }
-    const screen = screens[Math.min(look, screens.length - 1)] ?? '';
-    look++;
-    return { ok: true, json: undefined, text: screen };
-  };
-  return { run, keys };
+/** herdr with a pane that shows its shell, and then that. @param {string} screen */
+function paneShowing(screen) {
+  let looks = 0;
+  /** @type {import('../server/composer.js').RunHerdr} */
+  const run = async () => ({ ok: true, json: undefined, text: looks++ === 0 ? 'ann@box:~$ claude-fast' : screen });
+  return { run, looks: () => looks };
 }
+/** What test/session-panes.test.js has: the answer to the question. */
+const panes = { takeIn: async () => assert.fail('there is nothing to answer') };
 
-// Claude Code started by the viewer in a folder the user chose gets the answer yes — the cursor taken to it first —
-// and Claude Code that asks nothing gets no keys at all
-test('acceptTrust_Should_AnswerYes_When_ClaudeAsksToTrustFolder', async (t) => {
+// Claude Code that asks nothing is at its box. It is watched no longer
+test('acceptTrust_Should_AnswerNothing_When_AgentStartsWithoutAsking', async (t) => {
   // the watch keeps no process running, and there is nothing else here that does
   const running = setInterval(() => undefined, 1000);
   t.after(() => clearInterval(running));
-  const asked = paneShowing(['ann@box:~$ claude-fast', dialog('no'), dialog('yes')]);
-  const trusted = paneShowing(['ann@box:~$ claude-fast', ' ✻ Welcome to Claude Code!\n\n > \n   ? for shortcuts']);
-  const pace = { looks: 5, stepMs: 1 };
+  const pane = paneShowing(' ✻ Welcome to Claude Code!\n\n > \n   ? for shortcuts');
 
-  const outcomes = [await acceptTrust(asked.run, 'w1:p2', pace), await acceptTrust(trusted.run, 'w1:p3', pace)];
+  const outcome = await acceptTrust(pane.run, panes, 'w1:p3', { looks: 5, stepMs: 1 });
 
-  assert.deepEqual({ outcomes, asked: asked.keys, trusted: trusted.keys }, { outcomes: ['trusted', 'not-asked'], asked: ['down', 'enter'], trusted: [] });
+  assert.deepEqual({ outcome, looks: pane.looks() }, { outcome: 'not-asked', looks: 2 });
 });
 
 // An agent that neither asks nor tells that it is at work is watched for half a minute. A viewer closed meanwhile ends at once
@@ -92,7 +84,7 @@ test('Watching a pane for the question keeps no process running', async () => {
   const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
   const before = timers();
 
-  void acceptTrust(paneShowing(['ann@box:~$ claude-fast']).run, 'w1:p2', { looks: 2, stepMs: 50 });
+  void acceptTrust(paneShowing('').run, panes, 'w1:p2', { looks: 2, stepMs: 50 });
   await new Promise(setImmediate);
 
   assert.equal(timers(), before);

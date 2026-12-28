@@ -3,22 +3,30 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { meetingReader } from '../public/view/meeting-reader.js';
+import { pageAround } from '../test-support/around-view.js';
+import { giveDialogs } from '../test-support/browser-dialogs.js';
 import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 // jsdom requires parse5 and the server's module imports it: loaded together, Node 22.13 takes that for a cycle and fails
 const { writerAnswer } = await import('../server/meeting-answer.js');
 
-/** @param {import('node:test').TestContext} t */
-function open(t) {
+/** The reader of a session's meetings, open over a page of its own. @param {import('node:test').TestContext} t */
+function openOverPage(t) {
   const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });
   Object.assign(globalThis, { window, document: window.document });
-  const reader = meetingReader('desk');
+  giveDialogs(window);
+  const page = pageAround(window);
+  const reader = meetingReader('desk', page.overlays);
   reader.show();
   t.after(() => {
     reader.dismiss();
     window.close();
   });
-  return reader;
+  return { reader, page };
 }
+/** @param {import('node:test').TestContext} t */
+const open = (t) => openOverPage(t).reader;
+/** The dialog the notes are read in, none while it is put away. */
+const dialog = () => document.querySelector('dialog[open]');
 
 const limits = {
   id: 1,
@@ -148,18 +156,24 @@ const said = () => document.querySelector('.meeting-note')?.textContent;
 /** Follows a meeting over a line that is in the test's hands, a new one each time the reader connects. @param {import('node:test').TestContext} t */
 function follow(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const reader = open(t);
+  const { reader, page } = openOverPage(t);
   let line = new window.EventTarget();
+  let isLineOpen = false;
   class Line extends window.EventTarget {
     constructor() {
       super();
       line = this;
+      isLineOpen = true;
     }
-    close() {}
+    close() {
+      isLineOpen = false;
+    }
   }
   Object.assign(window, { WebSocket: Line, setTimeout: globalThis.setTimeout });
   reader.follow();
   return {
+    page,
+    isFollowing: () => isLineOpen,
     tell: (/** @type {object} */ message) => line.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify(message) })),
     close: (/** @type {number} */ code) => line.dispatchEvent(new window.CloseEvent('close', { code })),
     reconnect: () => t.mock.timers.tick(2200),
@@ -192,6 +206,29 @@ test('Who is back after the end of a meeting is told to save the notes still the
 test('Who follows a meeting before it has begun is told that there is no call yet', (t) => {
   follow(t).close(4004);
   assert.match(said() ?? '', /^No call yet/);
+});
+
+test('The notes of a meeting go with their session, and are followed no more', (t) => {
+  const { page, isFollowing } = follow(t);
+  page.overlays.pageShows(['desk']);
+  const before = [dialog() !== null, isFollowing()];
+
+  page.overlays.pageShows(['another']);
+
+  assert.deepEqual([before, dialog(), isFollowing()], [[true, true], null, false]);
+});
+
+// The browser tells of the shade around a dialog as of the dialog itself
+test('A press beside the notes of a meeting leaves them open: once it has ended they may be nowhere else', (t) => {
+  const { page, tell, isFollowing } = follow(t);
+  const notes = dialog();
+
+  page.press(notes);
+  const during = [dialog() === notes, isFollowing()];
+  tell({ kind: 'ended' });
+  page.press(notes);
+
+  assert.deepEqual([during, dialog() === notes, said()], [[true, true], true, 'Ended · save before closing']);
 });
 
 test('Saved meetings that could not be read are not said to be none', async (t) => {

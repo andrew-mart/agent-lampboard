@@ -3,7 +3,7 @@
 // device, sees the same ones. A change belongs to the desk that showed as it was made, though its session is at another one
 // by the time the viewer hears of it. The history of their changes is read from the viewer too; a step of it undone is a
 // change as any other.
-import { deskIn, onDeskLeft } from '../model/desks.js';
+import { deskIn, deskWas, onDeskLeft } from '../model/desks.js';
 import { isRecord } from '../model/narrow.js';
 import { newId } from '../model/new-id.js';
 import { changeNotes, joinNoteChanges, markOf, parseNotes, withName } from '../model/notes.js';
@@ -43,8 +43,9 @@ const notesKept = {
   address: '/api/notes?with=desk',
   isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.notes),
   nameIn: deskIn,
+  namesBefore: deskWas,
   isInCommon: true,
-  parse: (/** @type {unknown} */ answer) => parseNotes(isRecord(answer) ? answer.notes : undefined),
+  parse: (/** @type {unknown} */ answer, /** @type {readonly Note[]} */ before = []) => (isRecord(answer) && Array.isArray(answer.notes) ? parseNotes(answer.notes) : before),
   apply: changeNotes,
   join: joinNoteChanges,
   body: (/** @type {NoteChange} */ change, /** @type {string | undefined} */ desk) => ({ desk, change }),
@@ -54,11 +55,12 @@ const notesKept = {
 /**
  * @param {string} sessionId — one at the desk
  * @param {(notes: readonly Note[]) => void} onChange — the notes as they stand, each time they change
- * @param {(desk: string | undefined) => void} onDeskWrite — a change was written to a desk; desk: the file of the session's own
- *   by then: the first change makes it, and it may be another one since
+ * @param {(desk: string | undefined) => void} onDesk — told at which desk the session is, by its file, as each answer names it: the
+ *   first change makes one, and another may have been taken up since
  */
-export function createNotesStore(sessionId, onChange, onDeskWrite) {
+export function createNotesStore(sessionId, onChange, onDesk) {
   const notes = createViewerStore({ ...notesKept, session: sessionId });
+  notes.onName(onDesk);
   /** The desk of each note as it was among them last: the last words typed in one may come once it is gone from there. */
   /** @type {Map<string, string | undefined>} */
   const lastDesks = new Map();
@@ -68,16 +70,15 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
   });
   /** The desk a note is on, or was on last. @param {string} id */
   const deskOf = (id) => (notes.now().some((note) => note.id === id) ? notes.name() : (lastDesks.get(id) ?? notes.name()));
-  /** @param {NoteChange} made @param {string} [desk] - the one it is made at, if that is not the session's any more */
-  const make = async (made, desk) => {
-    const { ok } = await notes.change(made, { name: desk });
-    if (ok) onDeskWrite(notes.name());
-  };
   /** @param {Exclude<NoteChange, { note: Note }>} made */
-  const change = (made) => make(made, deskOf(made.id));
+  const change = (made) => notes.change(made, { name: deskOf(made.id) });
+  /** The desk of each step of a history that was read. @type {WeakMap<NoteStep, string | undefined>} */
+  const stepDesks = new WeakMap();
   return {
     /** The notes as they stand now, as far as the page knows. */
     now: notes.now,
+    /** The desk that the session is at, by its file, as far as the notes know. */
+    desk: notes.name,
     /** Told each time they change, though the store is let go of. */
     hearForGood: notes.hearForGood,
     /** What was changed told at once: whether the viewer has all of it. */
@@ -91,7 +92,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
      */
     add(text, shown, name) {
       const id = newId();
-      void make({ action: 'add', note: withName({ id, text, at: new Date().toISOString(), shown }, name) });
+      void notes.change({ action: 'add', note: withName({ id, text, at: new Date().toISOString(), shown }, name) });
       return id;
     },
     /**
@@ -132,19 +133,23 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
       // with the last words written in it
       if (!(await notes.flush(deskOf(id)))) return 'unsaved';
       // moved, it is answered with the notes that are left
-      const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, desk: deskOf(id), to }, { withinMs: answerMs }), Array.isArray);
+      const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, desk: deskOf(id), to }), Array.isArray);
       notes.reload();
       if (error === undefined) return 'moved';
       return error === 'no-answer' || error === 'viewer-failed' ? error : 'refused';
     },
-    /** A step of the history undone: its note as it was before it. @param {NoteStep} step */
+    /** A step of the history undone at the desk that it is of: its note as it was before it. @param {NoteStep} step */
     undo(step) {
-      void make(undoStep(step));
+      void notes.change(undoStep(step), { name: stepDesks.get(step) });
     },
     /** @returns {Promise<readonly NoteStep[] | undefined>} — the desk's changes, the latest first; none if the server did not answer */
     async history() {
-      const steps = await askViewer('/api/notes/history', { session: sessionId, desk: notes.name() }, { withinMs: answerMs });
-      return refusalIn(steps, Array.isArray) === undefined ? parseSteps(steps) : undefined;
+      const desk = notes.name();
+      const answer = await askViewer('/api/notes/history', { session: sessionId, desk }, { withinMs: answerMs });
+      if (refusalIn(answer, Array.isArray) !== undefined) return undefined;
+      const steps = parseSteps(answer);
+      for (const step of steps) stepDesks.set(step, desk);
+      return steps;
     },
     dispose: notes.dispose,
   };

@@ -68,6 +68,7 @@ test('liveState_Should_TellWhetherAgyWorksInItsPane_AndWhatItAsks', async () => 
         pane: 'w2:p1',
         dialog: {
           id: asking.dialog.id,
+          question: asking.dialog.question,
           lines: ['Run command?', 'npm test'],
           options: [{ label: 'Allow once', current: true, takesWords: false }, { label: 'Deny', current: false, takesWords: false }],
           ways: [{ label: 'Cancel (Esc)', leaves: true }],

@@ -1,4 +1,6 @@
 // @ts-check
+// What a call with Codex, or a meeting that it listens to, is begun with: chosen in a dialog, from which a call on another
+// device is followed, too, and the meetings saved are read.
 import { analysisSettings } from './meeting-analysis.js';
 import { h } from './dom.js';
 
@@ -7,13 +9,6 @@ import { h } from './dom.js';
 /** @param {string} title @param {string} label */
 export function action(title, label = title) {
   return h('button', { text: title, attrs: { type: 'button', 'aria-label': label } });
-}
-
-/** @param {HTMLDialogElement} dialog */
-export function openDialog(dialog) {
-  document.body.append(dialog);
-  if (typeof dialog.showModal === 'function') dialog.showModal();
-  else dialog.open = true;
 }
 
 /** @param {string} name @param {readonly [string,string][]} options */
@@ -30,8 +25,13 @@ function label(text, input) {
   return h('label', {}, [h('span', { text }), input]);
 }
 
-/** @param {(choices:Choices)=>void} start @param {()=>void} follow @param {()=>void} archive @param {string} session */
-export function settings(start, follow, archive, session) {
+/**
+ * @param {string} session
+ * @param {{ start: (choices: Choices) => void, follow: () => void, archive: () => void }} actions — follow: the call of the
+ *   session that goes on elsewhere; archive: its meetings saved
+ * @param {import('./overlays.js').Overlays} overlays
+ */
+export function settings(session, { start, follow, archive }, overlays) {
   const analysis = analysisSettings(session);
   const title = h('h2', { text: 'Voice & meetings' });
   const done = action('Close', 'Close voice settings');
@@ -112,14 +112,8 @@ export function settings(start, follow, archive, session) {
       'Only share audio and images with permission. They go to Codex.';
   }
   store.onchange = mode.onchange = source.onchange = refresh;
-  function dismiss() {
-    if (modal.open && typeof modal.close === 'function') modal.close();
-    modal.remove();
-  }
+  const dismiss = () => overlays.close(modal);
   done.onclick = dismiss;
-  modal.onclose = () => {
-    if (!modal.open) modal.remove();
-  };
   saved.onclick = () => {
     dismiss();
     archive();
@@ -154,7 +148,7 @@ export function settings(start, follow, archive, session) {
     open() {
       analysis.reset();
       refresh();
-      openDialog(modal);
+      overlays.open(modal, { of: session, closesOn: 'shade' });
     },
     dismiss,
   };

@@ -20,15 +20,15 @@ const desksOf = (t) => ({
 /**
  * A store over a viewer that keeps these notes on the desk of the session, and the notes it shows each time, by their texts.
  * @param {import('node:test').TestContext} t @param {readonly import('../public/model/notes.js').Note[]} notes
- * @param {(desk: string | undefined) => void} [onDeskWrite]
+ * @param {(desk: string | undefined) => void} [onDesk]
  */
-async function storeOver(t, notes, onDeskWrite = () => {}) {
+async function storeOver(t, notes, onDesk = () => {}) {
   openBarePage(t);
   const viewer = createViewerByHand();
   /** @type {string[][]} */
   const shown = [];
   const { release } = desksOf(t);
-  const store = createNotesStore(t.name, (notes) => shown.push(notes.map((note) => note.text)), onDeskWrite);
+  const store = createNotesStore(t.name, (notes) => shown.push(notes.map((note) => note.text)), onDesk);
   let kept = { desk: release, notes };
   await viewer.next('GET /api/notes').answer(kept);
   /** What the viewer is told next, made at the desk it was made at, and answered. */
@@ -55,19 +55,6 @@ async function storeOver(t, notes, onDeskWrite = () => {}) {
 
 /** @param {string} text @param {string} at */
 const note = (text, at) => ({ id: at, text, at, shown: /** @type {const} */ ('inline') });
-
-test('only a confirmed note change calls for a desk refresh', async (t) => {
-  let writes = 0;
-  const { store, viewer, nextChange } = await storeOver(t, [], () => { writes++; });
-  store.add('Plan', 'inline', '');
-  assert.equal(writes, 0);
-  await nextChange();
-  store.add('Ideas and more', 'inline', '');
-  await viewer.next('POST /api/notes').answer({ ok: false, error: 'Too long' }, 413);
-  store.add('Ideas', 'inline', '');
-  await viewer.next('POST /api/notes').fail();
-  assert.equal(writes, 1);
-});
 
 // A note written the way asked — set apart from the start — is the one whose id comes back; a step undone shows at
 // once, the server told the change that undoes it; the history is read as the server keeps it
@@ -367,16 +354,21 @@ test('A note of a desk that was left is put on another one only once what was wr
   assert.deepEqual([meanwhile, desk, viewer.waiting()], [['POST /api/notes'], release, ['POST /api/notes/move']]);
 });
 
-// Its steps are those of the desk shown: undone at another one, a note removed would come back there
-test('The history is asked for of the desk that is shown, and a step of it is undone there', async (t) => {
-  const { release } = desksOf(t);
-  const { store, viewer, nextMade } = await storeOver(t, [note('# Plan', '1')]);
-
-  void store.history();
+// At another one a note that was removed would come back there
+test('The history is that of the desk shown, and a step of it is undone there, though the session has gone on to another one', async (t) => {
+  const { release, ideas } = desksOf(t);
+  const { store, viewer } = await storeOver(t, [note('# Plan', '1')]);
+  const reading = store.history();
   const asked = viewer.next('GET /api/notes/history');
-  store.undo({ id: 's1', at: '2026-10-27T10:00:00.000Z', action: 'remove', before: note('# Rent', '2'), after: undefined });
+  await asked.answer([{ id: 's1', at: '2026-10-27T10:00:00.000Z', action: 'remove', before: note('# Rent', '2') }]);
+  const [removal] = (await reading) ?? [];
+  assert.ok(removal !== undefined);
+  store.reload(ideas);
 
-  assert.deepEqual([asked.query, (await nextMade()).desk], [{ session: t.name, desk: release }, release]);
+  store.undo(removal);
+
+  const { desk, change } = viewer.next('POST /api/notes').body;
+  assert.deepEqual([asked.query, desk, change], [{ session: t.name, desk: release }, release, { action: 'put', note: note('# Rent', '2') }]);
 });
 
 test('Of a note on two desks, what waits to be told for the one is not lost in what is told for the other', async (t) => {
@@ -396,18 +388,23 @@ test('Of a note on two desks, what waits to be told for the one is not lost in w
   assert.deepEqual([toldAt(release, told), toldAt(ideas, told)].map((made) => made.map(({ name }) => name)), [['Week', undefined, 'Week plan'], ['Plan of the week']]);
 });
 
-test('Told that a change is written, the page is told at which desk the session is by then', async (t) => {
+test('The page is told at which desk the session is by each answer that names one, though it tells no notes, and by no other', async (t) => {
   const { release, ideas } = desksOf(t);
   /** @type {(string | undefined)[]} */
   const at = [];
-  const { store, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')], (desk) => at.push(desk));
-  store.rename('1', 'Week');
-  await nextMade();
-  store.setShown('1', 'panel');
-  isAtAnotherDesk(ideas, []);
-  await nextMade();
+  const { store, viewer } = await storeOver(t, [note('# Plan', '1')], (desk) => at.push(desk));
+  /** @param {Parameters<import('../test-support/viewer-by-hand.js').Unanswered['answer']>} answer */
+  const heardAfter = async (...answer) => {
+    at.length = 0;
+    store.rename('1', `Week ${answer.length}`);
+    await viewer.next('POST /api/notes').answer(...answer);
+    return [...at];
+  };
 
-  assert.deepEqual(at, [release, ideas]);
+  const read = [...at];
+  const [made, refused, failed] = [await heardAfter({ desk: release, notes: [] }), await heardAfter({ ok: false, error: 'Too long' }, 413), await heardAfter({ ok: false, error: 'viewer-failed', desk: ideas }, 500)];
+
+  assert.deepEqual([read, made, refused, failed], [[release], [release], [], [ideas]]);
 });
 
 /** What the page is told of the store meanwhile. @param {import('node:test').TestContext} t */

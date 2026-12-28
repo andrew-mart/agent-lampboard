@@ -34,11 +34,11 @@ export const isTrouble = (error) => error instanceof Trouble;
 /**
  * Goes on in trouble, and only then: any other error is a mistake in our own code.
  * @template Told
- * @param {() => Told} tell — tells what to go on with
+ * @param {(why: string) => Told} tell — tells what to go on with; why: what is wrong, as the log has it
  * @returns {(error: unknown) => Told}
  */
-const inTrouble = (tell) => (error) => {
-  if (isTrouble(error)) return tell();
+export const inTrouble = (tell) => (error) => {
+  if (isTrouble(error)) return tell(error.message);
   throw error;
 };
 
@@ -167,7 +167,7 @@ export function createStateFile(file, { what, empty, parse, startsOver, staysInM
 
   /** @param {string} target — is the broken file */
   const putAside = (target) => {
-    const aside = `${target}.broken-${new Date().toISOString().replaceAll(':', '-')}`;
+    const aside = `${target}.broken-${new Date().toISOString().replaceAll(':', '-')}-${randomUUID().slice(0, 8)}`;
     renameSync(target, aside);
     console.error(`${file} was put aside as ${aside}, for the ${what} in it could not be read`);
   };

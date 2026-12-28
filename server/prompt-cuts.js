@@ -7,69 +7,143 @@
 // into its box, whichever page opens the session first.
 import { randomUUID } from 'node:crypto';
 import { promptCut } from '../public/model/composer.js';
+import { count, isRecord, recordOf, text as textOf } from '../public/model/narrow.js';
+import { createStateFile } from './state-file.js';
 
 /** How much of its terminal Claude Code reads at a time: a prompt no longer comes in one read — whole, or not at all. */
 const readBytes = 1024;
+/** @param {string} text */
+const comesInPieces = (text) => Buffer.byteLength(text) > readBytes;
 
 /**
  * @typedef {import('../public/model/composer.js').PromptCut} PromptCut
  * @typedef {{ id: string, text: string, cut: PromptCut }} HeldCut — the prompt as the page sent it, and what the agent lost of it.
  *   id: its own, for the same words may come cut short once more
+ * @typedef {{ text: string, until: number }} Awaited — a prompt as it went into the terminal, not written down yet; until: it is
+ *   looked for no longer
  */
 
 /**
  * @template Mark
- * @param {{ written: (session: string, mark: Mark) => Promise<{ prompts: readonly string[], mark: Mark }>, stop: (session: string) => Promise<unknown>, wait: (ms: number) => Promise<void>, now: () => number, pollMs: number, giveUpMs: number }} deps
- *   — written: the prompts the session's transcript wrote down past a mark, and the mark after them; stop: Claude
- *   stopped, as the page's Stop does; pollMs: how often the transcript is read; giveUpMs: how long a prompt is waited
- *   for — Claude Code writes one it queued only once it takes it
+ * @param {object} deps
+ * @param {(session: string, mark: Mark) => Promise<{ prompts: readonly string[], mark: Mark }>} deps.written - the prompts the
+ *   session's transcript wrote down past a mark, and the mark after them
+ * @param {(session: string, one: Omit<HeldCut, 'id'>) => Promise<void>} deps.hold - one that came cut short, for a page to put back
+ * @param {(session: string) => Promise<unknown>} deps.stop - Claude stopped, as the page's Stop does
+ * @param {(ms: number) => Promise<void>} deps.wait
+ * @param {() => number} deps.now
+ * @param {number} deps.pollMs - how often the transcript is read
+ * @param {number} deps.giveUpMs - how long a prompt is waited for: Claude Code writes one it queued only once it takes it
  */
-export function createCutWatch({ written, stop, wait, now, pollMs, giveUpMs }) {
-  /** Of each session those that no page has taken yet, the earliest first. @type {Map<string, readonly HeldCut[]>} */
-  const held = new Map();
+export function createCutWatch({ written, hold, stop, wait, now, pollMs, giveUpMs }) {
+  /** The prompts looked for, of each session that is read now, in the order they were sent. @type {Map<string, readonly Awaited[]>} */
+  const awaited = new Map();
   /** @param {string} session */
-  const heldOf = (session) => held.get(session) ?? [];
+  const isToRead = (session) => awaited.get(session)?.some(({ text, until }) => comesInPieces(text) && now() < until) === true;
+
+  /**
+   * What the session has written down: one of the prompts looked for, whole or with a piece gone, or another one, typed in its terminal.
+   * @param {string} session
+   * @param {string} prompt
+   */
+  const hear = async (session, prompt) => {
+    const all = awaited.get(session) ?? [];
+    /** @param {Awaited} found */
+    const lookForOthers = (found) => awaited.set(session, all.filter((one) => one !== found));
+    const whole = all.find(({ text }) => oneSpaced(text) === oneSpaced(prompt));
+    if (whole !== undefined) return void lookForOthers(whole);
+    for (const one of all) {
+      const cut = comesInPieces(one.text) ? promptCut(one.text, prompt) : undefined;
+      if (cut === undefined) continue;
+      lookForOthers(one);
+      await hold(session, { text: one.text, cut });
+      await stop(session);
+      return;
+    }
+  };
+
   return {
     /**
-     * Reads what the session writes down till the prompt sent comes, or the watch gives up. A prompt that comes in one
-     * read is not watched.
+     * Looks for a prompt in what the session writes down, until it is there, the agent has given it back, or it is given up. One that comes
+     * in a single read is looked for along with others alone: it comes whole, and is not to be taken for one of them with a piece gone.
      * @param {string} session
-     * @param {string} sent — the prompt as it went into the terminal
+     * @param {string} text — the prompt as it went into the terminal
      * @param {Mark} mark — where the transcript stood before it went
      */
-    async watch(session, sent, mark) {
-      if (Buffer.byteLength(sent) <= readBytes) return;
-      const until = now() + giveUpMs;
+    async watch(session, text, mark) {
+      const others = awaited.get(session);
+      if (others === undefined && !comesInPieces(text)) return;
+      awaited.set(session, [...(others ?? []), { text, until: now() + giveUpMs }]);
+      // the session is read already
+      if (others !== undefined) return;
       let at = mark;
-      while (now() < until) {
-        const read = await written(session, at);
-        at = read.mark;
-        for (const prompt of read.prompts) {
-          if (oneSpaced(prompt) === oneSpaced(sent)) return;
-          const cut = promptCut(sent, prompt);
-          if (cut === undefined) continue;
-          held.set(session, [...heldOf(session), { id: randomUUID(), text: sent, cut }]);
-          await stop(session);
-          return;
+      try {
+        while (isToRead(session)) {
+          const read = await written(session, at);
+          at = read.mark;
+          for (const prompt of read.prompts) await hear(session, prompt);
+          await wait(pollMs);
         }
-        await wait(pollMs);
+      } finally {
+        awaited.delete(session);
       }
     },
     /**
-     * The prompt the session got cut short, held whole till a page takes it; of several, the earliest.
+     * The agent gave these words back before it wrote them down, one prompt or several together: they are looked for no more. What is sent
+     * next may be made of them, and is another prompt.
      * @param {string} session
-     * @returns {HeldCut | undefined}
+     * @param {string} words
      */
-    held: (session) => heldOf(session)[0],
-    /**
-     * Taken by a page — put back into its box: no other page puts it there again.
-     * @param {string} session
-     * @param {string | undefined} id
-     */
-    take(session, id) {
-      held.set(session, heldOf(session).filter((one) => one.id !== id));
+    givenBack(session, words) {
+      const others = awaited.get(session)?.filter(({ text }) => !oneSpaced(words).includes(oneSpaced(text)));
+      if (others !== undefined) awaited.set(session, others);
     },
   };
+}
+
+/**
+ * The prompts that came cut short, each held whole until a page has put it back into its box. They are kept in a file, for the viewer may
+ * be started anew before the session is opened: its agent was stopped, and nobody else has the words. What cannot be written there is
+ * held as long as the viewer runs.
+ * @param {string} file
+ * @param {{ startsOver: boolean }} kind — is told in state-file.js
+ */
+export function createHeldCuts(file, { startsOver }) {
+  /** Of each session the earliest first. @type {import('./state-file.js').StateFile<Readonly<Record<string, readonly HeldCut[]>>>} */
+  const written = createStateFile(file, { what: 'prompts cut short', empty: {}, parse: (json) => recordOf(json, parseHeldCuts), startsOver });
+  /** Of a session with one that could not be written down, all. @type {Map<string, readonly HeldCut[]>} */
+  const unwritten = new Map();
+  /** @param {string} session */
+  const heldOf = async (session) => unwritten.get(session) ?? (await written.tryRead())[session] ?? [];
+  /** @param {string} session @param {(held: readonly HeldCut[]) => readonly HeldCut[]} next */
+  const change = async (session, next) => {
+    const all = await written.tryChange(({ [session]: held = [], ...others }) => {
+      const left = next(unwritten.get(session) ?? held);
+      return left.length === 0 ? others : { ...others, [session]: left };
+    });
+    if (all === undefined) unwritten.set(session, next(await heldOf(session)));
+    else unwritten.delete(session);
+  };
+  return {
+    /** @param {string} session @param {Omit<HeldCut, 'id'>} one */
+    hold: (session, one) => change(session, (held) => [...held, { id: randomUUID(), ...one }]),
+    /** The one to be put back next: the earliest. @param {string} session @returns {Promise<HeldCut | undefined>} */
+    first: async (session) => (await heldOf(session))[0],
+    /** One that a page has put back: no other page puts it there again. @param {string} session @param {string | undefined} id */
+    take: (session, id) => change(session, (held) => held.filter((one) => one.id !== id)),
+  };
+}
+
+/** @param {unknown} json @returns {readonly HeldCut[] | undefined} */
+function parseHeldCuts(json) {
+  return Array.isArray(json) ? json.flatMap((one) => parseHeldCut(one) ?? []) : undefined;
+}
+
+/** @param {unknown} json @returns {HeldCut | undefined} */
+function parseHeldCut(json) {
+  if (!isRecord(json) || !isRecord(json.cut)) return undefined;
+  const [id, text, after, lost] = [textOf(json.id), textOf(json.text), textOf(json.cut.after), count(json.cut.lost)];
+  return id === undefined || text === undefined || after === undefined || lost === undefined ? undefined : { id, text, cut: { lost, after } };
 }
 
 /** @param {string} text — its spaces and line ends one space each, none at its ends */

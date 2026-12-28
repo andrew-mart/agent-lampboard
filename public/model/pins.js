@@ -3,6 +3,7 @@
 // session's project folder, every session in it showing them, or to the session alone; the last pinned first. The
 // /api/pins contract, shared with the server.
 import { isRecord, text } from './narrow.js';
+import { pathKey } from './paths.js';
 
 /**
  * @typedef {'folder' | 'session'} PinScope — the session's project folder, or the session alone
@@ -17,15 +18,12 @@ import { isRecord, text } from './narrow.js';
  */
 
 /**
- * A path as pins are compared: whole though it is written from the home folder, if that is known; with forward slashes, and
- * without the one that a folder's may end in; a Windows path in one case.
+ * What a pinned path is known by (pathKey): whole though it is written from the home folder, if that is known.
  * @param {string} path
  * @param {string} [home] - the home folder
  */
-export function pinKey(path, home) {
-  const whole = home === undefined ? path : path.replace(/^~(?=[\\/])/, () => home.replace(/[\\/]+$/, ''));
-  const slashed = withoutEndSlash(whole).replaceAll('\\', '/');
-  return /^[a-z]:\//i.test(slashed) ? slashed.toLowerCase() : slashed;
+function pinKey(path, home) {
+  return pathKey(home === undefined ? path : path.replace(/^~(?=[\\/])/, () => home.replace(/[\\/]+$/, '')));
 }
 
 /** A folder's path without the slash it may end in — a root's kept, ~/ too. @param {string} path */
@@ -130,14 +128,17 @@ export function pinAsFound({ kind: _said, ...pin }, kind) {
 }
 
 /**
- * The /api/pins reply: a session's pins, its desk's and its own; a reply of another shape is none of either.
+ * The /api/pins reply: a session's pins, its desk's and its own. What the viewer cannot read of them it does not tell.
  * @param {unknown} json
+ * @param {SessionPins} [before] - is what was told before: what is not told now stays as it is there
  * @returns {SessionPins}
  */
-export function parseSessionPins(json) {
-  if (!isRecord(json)) return { folder: [], session: [] };
-  const home = text(json.home);
-  return { ...(home === undefined ? {} : { home }), folder: parsePins(json.folder), session: parsePins(json.session) };
+export function parseSessionPins(json, before = { folder: [], session: [] }) {
+  if (!isRecord(json) || !(Array.isArray(json.folder) || Array.isArray(json.session))) return before;
+  const home = text(json.home) ?? before.home;
+  /** @param {PinScope} scope */
+  const pinsOf = (scope) => (Array.isArray(json[scope]) ? parsePins(json[scope]) : before[scope]);
+  return { ...(home === undefined ? {} : { home }), folder: pinsOf('folder'), session: pinsOf('session') };
 }
 
 /**

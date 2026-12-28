@@ -1,7 +1,7 @@
 // @ts-check
 // A meeting that a Codex session follows by voice: the socket its sound is set up over, what was written down of the meetings
 // before, and the project that the page may tell Codex of.
-import { placeOf } from '../../public/model/herdr.js';
+import { takesCalls } from '../../public/model/box-offers.js';
 import { isSessionId } from '../../public/model/ids.js';
 import { createVoiceGateway } from '../codex-voice.js';
 import { refuseSocket, sendJson } from '../http.js';
@@ -61,8 +61,8 @@ export function meetingAddresses({ state: { meetings }, connectCodex, sessions, 
   async function joinVoice({ url, request, socket, head }) {
     const session = url.searchParams.get('session');
     if (!isSessionId(session)) return refuseSocket(socket, '403 Forbidden');
-    const isLive = placeOf(await herdrView.layout(), { kind: 'session', id: session })?.pane.agent === 'codex';
-    if (!isLive || isClosed) return refuseSocket(socket, '404 Not Found');
+    const isCallable = takesCalls(await herdrView.layout(), session);
+    if (!isCallable || isClosed) return refuseSocket(socket, '404 Not Found');
     voice.upgrade(request, socket, head, session);
   }
 }

@@ -13,8 +13,9 @@ import { tempDir } from './temp-dir.js';
 
 /**
  * @typedef {import('./memory-viewer.js').Knows} Knows
- * @typedef {(request: string, told?: Readonly<Record<string, unknown>>) => Promise<{ status: number, text: string }>} Ask —
- *   request: "GET /api/live"; told: what goes with it, in its address or its body
+ * @typedef {(request: string, told?: Readonly<Record<string, unknown>>, changeId?: string) => Promise<{ status: number, text: string }>} Ask —
+ *   request: "GET /api/live"; told: what goes with it, in its address or its body; changeId: of a change, the id that it is told
+ *   under
  */
 
 const written = '2026-11-09T09:00:00.000Z';
@@ -24,10 +25,10 @@ const written = '2026-11-09T09:00:00.000Z';
  * @param {(address: string, init: RequestInit) => Promise<Response>} fetch
  * @returns {Ask}
  */
-export const askedBy = (fetch) => async (request, told = {}) => {
+export const askedBy = (fetch) => async (request, told = {}, changeId) => {
   const [method = 'GET', path = ''] = request.split(' ');
   const query = new URLSearchParams(Object.entries(told).map(([name, value]) => [name, String(value)]));
-  const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1' };
+  const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1', ...(changeId === undefined ? {} : { 'X-Viewer-Change': changeId }) };
   const response = await (method === 'GET' ? fetch(`${path}?${query}`, { headers }) : fetch(path, { method, headers, body: JSON.stringify(told) }));
   return { status: response.status, text: await response.text() };
 };
@@ -104,8 +105,8 @@ export async function startRealViewer(t, knows) {
   const state = { ...openViewerState(kept), workspaceIcons: iconsByHand() };
   const origin = await startViewerIn(t, root, { state, herdr: { run, isQuick: true } });
   const ask = askedBy((address, init) => fetch(`${origin}${address}`, { ...init, headers: { ...init.headers, Origin: origin } }));
-  return async (request, told = {}) => {
-    const { status, text } = await ask(request, JSON.parse(there(JSON.stringify(told))));
+  return async (request, told = {}, changeId) => {
+    const { status, text } = await ask(request, JSON.parse(there(JSON.stringify(told))), changeId);
     return { status, text: text.replaceAll(root, '') };
   };
 }

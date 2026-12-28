@@ -7,6 +7,7 @@ import { ways } from '../model/box-state.js';
 import { isRecord, text } from '../model/narrow.js';
 import { newId } from '../model/new-id.js';
 import { createKeptList } from './kept-list.js';
+import { recall } from './remembered.js';
 
 /** @typedef {import('../model/box-state.js').Waiting} Waiting */
 /** @typedef {Omit<Waiting, 'after'>} NewPrompt */
@@ -14,7 +15,12 @@ import { createKeptList } from './kept-list.js';
 
 const notGoneBefore = 'The prompt before it did not go.';
 /** Where the browser keeps the line of a session: under this and the session's id. */
-const keyStart = 'viewer.outbox.';
+const keyStart = 'viewer.prompts.';
+/**
+ * Where a page of an older version keeps a line of its own, open in another tab still for all that is known. It sends all that it finds
+ * there as words alone, whatever else belongs to them: so nothing of this line is there, and what it puts there is taken into this one.
+ */
+const olderKeyStart = 'viewer.outbox.';
 
 /**
  * @param {string} session
@@ -22,6 +28,18 @@ const keyStart = 'viewer.outbox.';
  */
 export function createOutbox(session, { onChange = () => undefined } = {}) {
   const line = createKeptList(`${keyStart}${session}`, parseLine);
+  const olderKey = `${olderKeyStart}${session}`;
+  const older = createKeptList(olderKey, parseOlder);
+  /** The line as it is now, with what a page of an older version has put in its own by then. */
+  const all = () => {
+    if (recall(olderKey) !== '') {
+      older.change((left) => {
+        line.change((here) => withOlder(here, left));
+        return line.isKept() ? [] : left;
+      });
+    }
+    return line.all();
+  };
   /** @param {(all: readonly Waiting[]) => readonly Waiting[]} next */
   const change = (next) => {
     line.change(next);
@@ -30,7 +48,7 @@ export function createOutbox(session, { onChange = () => undefined } = {}) {
   /** @param {string} id @param {(one: Waiting) => Waiting} next */
   const changeOne = (id, next) => change((all) => all.map((one) => (one.id === id ? next(one) : one)));
   /** @param {string} id */
-  const find = (id) => line.all().find((one) => one.id === id);
+  const find = (id) => all().find((one) => one.id === id);
   /**
    * Nothing is typed any more under the id that one went by: it goes by another, and what was sent behind it goes after that.
    * @param {string} id
@@ -45,11 +63,11 @@ export function createOutbox(session, { onChange = () => undefined } = {}) {
   };
 
   return {
-    all: line.all,
+    all,
     find,
     isKept: line.isKept,
     /** The one whose turn it is. */
-    next: () => line.all().find((one) => !isHeld(one) && one.after === undefined),
+    next: () => all().find((one) => !isHeld(one) && one.after === undefined),
     /**
      * A prompt put in the line, before anything else is done with it, behind the last one there that goes by itself.
      * @param {NewPrompt} prompt
@@ -95,27 +113,58 @@ function parseLine(kept) {
   /** @type {Waiting[]} */
   const line = [];
   for (const item of kept) {
-    const one = isRecord(item) ? parsePrompt(item) : undefined;
+    const one = parsePrompt(item);
     if (one === undefined) continue;
-    // a page of an older version kept them in their order alone, each to go after the one before it
-    const after = isRecord(item) && 'after' in item ? text(item.after) : line.at(-1)?.id;
+    const after = isRecord(item) ? text(item.after) : undefined;
     line.push({ ...one, after: line.some(({ id }) => id === after) ? after : undefined });
   }
   return line;
 }
 
-/** @param {Record<string, unknown>} item @returns {NewPrompt | undefined} */
+/**
+ * What a page of an older version kept. It did not say whether the viewer was told of one: it may have been. One with no words was to
+ * send the queue of the agent on, as it was then.
+ * @param {readonly unknown[]} kept
+ * @returns {readonly NewPrompt[]}
+ */
+function parseOlder(kept) {
+  return kept.flatMap((item) => {
+    const one = parsePrompt(item);
+    return one === undefined || one.text.trim() === '' ? [] : [{ ...one, told: { lastInFeed: undefined } }];
+  });
+}
+
+/**
+ * A line with what a page of an older version left, behind what goes by itself there: each of those went after the one before it.
+ * @param {readonly Waiting[]} line @param {readonly NewPrompt[]} left
+ * @returns {readonly Waiting[]}
+ */
+function withOlder(line, left) {
+  let after = line.findLast((one) => goesByItself(one, line, undefined))?.id;
+  /** @type {Waiting[]} */
+  const taken = [];
+  for (const one of left) {
+    if (line.some(({ id }) => id === one.id)) continue;
+    taken.push({ ...one, after });
+    after = one.id;
+  }
+  return [...line, ...taken];
+}
+
+/** @param {unknown} item @returns {NewPrompt | undefined} */
 function parsePrompt(item) {
+  if (!isRecord(item)) return undefined;
   const [id, words, at, refused] = [item.id, item.text, item.at, item.refused].map(text);
   if (id === undefined || words === undefined || at === undefined) return undefined;
   const { told, uploads, picturesToCome, how } = item;
+  const postponed = isRecord(told) ? text(told.postponed) : undefined;
   return {
     id,
     text: words,
     at,
     how: howOf(how),
     ...(refused === undefined ? {} : { refused }),
-    ...(isRecord(told) ? { told: { lastInFeed: text(told.lastInFeed) } } : {}),
+    ...(isRecord(told) ? { told: { lastInFeed: text(told.lastInFeed), ...(postponed === undefined ? {} : { postponed }) } } : {}),
     ...(Array.isArray(uploads) ? { uploads: uploads.filter((name) => typeof name === 'string') } : {}),
     ...(picturesToCome === true ? { picturesToCome } : {}),
   };
@@ -132,7 +181,7 @@ function howOf(kept) {
 /** The sessions with prompts in their lines, as the browser has them: for the page to send those of sessions not open too. */
 export function waitingSessions() {
   try {
-    return Object.keys(localStorage).flatMap((key) => (key.startsWith(keyStart) ? [key.slice(keyStart.length)] : []));
+    return Object.keys(localStorage).flatMap((key) => [keyStart, olderKeyStart].flatMap((start) => (key.startsWith(start) ? [key.slice(start.length)] : [])));
   } catch {
     return []; // the browser keeps nothing: what waits is held by the page of its session
   }

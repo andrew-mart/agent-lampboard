@@ -156,16 +156,106 @@ test('codexThreads_And_codexPanes_Should_ListSideConversationWithItsThread_AndGi
   );
 });
 
-// Codex may go over to a worktree while herdr tells the folder of its shell still: the terminal it was seen in and its whole name
-// tell its thread there. While Codex asks something the name has a mark ahead of it, going on and off
+// Codex may go over to a worktree while herdr tells the folder of its shell still: the terminal it was seen in and the name that the
+// title begins with tell its thread there. While Codex asks something the name has a mark ahead of it, going on and off
 test('codexPanes_Should_GivePaneTheThread_When_ItsTitleHasTheMarkOfAQuestion', () => {
-  const beans = { id: 'thread-beans', cwd: 'D:\\dev\\garden-beds', name: 'Water the beans', activeAt: 1 };
-  const history = { 'thread-beans': { workspace: 'Garden', tab: '1', earlierTabs: [], terminal: 'term_1', folder: 'D:\\dev\\garden', firstSeen: 1, lastSeen: 2, open: true, note: undefined } };
+  const seen = { workspace: 'Garden', tab: '1', earlierTabs: [], terminal: 'term_1', folder: 'D:\\dev\\garden', firstSeen: 1, lastSeen: 2, open: true, note: undefined };
+  const threads = [
+    { id: 'thread-beans', cwd: 'D:\\dev\\garden-beds', name: 'Water the beans', activeAt: 1 },
+    { id: 'thread-peas', cwd: 'D:\\dev\\garden-beds', name: 'Pick the peas by the wall and then the beans behind the shed', activeAt: 2 },
+  ];
+  const history = { 'thread-beans': seen, 'thread-peas': seen };
   const paneOf = (/** @type {string} */ title) => ({ ...codexPane('w1:p1', 'D:\\dev\\garden', title), terminal: 'term_1' });
 
-  const titles = ['Water the beans', 'Water the beans | garden', '[ ! ] Action Required | Water the beans | garden', '[ . ] Action Required | Water the beans'];
+  const beans = ['Water the beans', 'Water the beans | garden', '[ ! ] Action Required | Water the beans | garden', '[ . ] Action Required | Water the beans'];
+  const peas = ['Pick the peas by the wall and then the beans ...', '[ ! ] Action Required | Pick the peas by the wall and then the beans ... | garden'];
+  const another = 'Water the beans and the roses | garden';
 
-  assert.deepEqual(titles.map((title) => [...codexPanes([paneOf(title)], [beans], { history }).sessions]), titles.map(() => [['w1:p1', 'thread-beans']]));
+  assert.deepEqual(
+    [...beans, ...peas, another].map((title) => [...codexPanes([paneOf(title)], threads, { history }).sessions]),
+    [...beans.map(() => [['w1:p1', 'thread-beans']]), ...peas.map(() => [['w1:p1', 'thread-peas']]), []],
+  );
+});
+
+// Codex cuts a name longer than 48 letters to the first 45 for its title, and puts three dots after them. A name may have dots and
+// bars of its own; the folder's is cut as well, to 24 letters, and /title may put it first
+test('codexPanes_Should_GivePaneTheThread_When_CodexHasCutItsLongNameInTheTitle', () => {
+  const cut = [
+    ['Water the beans by the wall and then the peas behind the shed', 'Water the beans by the wall and then the peas... | garden'],
+    ['Water the beans by the wall and then the peas behind the shed', '[ ! ] Action Required | Water the beans by the wall and then the peas... | garden'],
+    ['Water the beans by the wall and then the peas behind the shed', 'Water the beans by the wall and then the peas... | the-garden-behind-the...'],
+    ['Water the beans by the wall and then the peas behind the shed', 'garden | Water the beans by the wall and then the peas...'],
+    ['Water the beans by the wall and the peas now or later on', 'Water the beans by the wall and the peas now ... | garden'],
+    ['Water the beans by the wall and then the pea.... and so on', 'Water the beans by the wall and then the pea.... | garden'],
+    ['Water the beans | and then the peas behind the shed, all of them', 'Water the beans | and then the peas behind th... | garden'],
+    ['Water the beans by the wall... | and then the peas behind the shed', 'Water the beans by the wall... | and then the... | garden'],
+  ];
+  /** @param {string | undefined} name @param {string | undefined} title */
+  const told = (name, title) => {
+    const others = ['Water the beans', 'Water the beans by the wall...'].map((other) => ({ id: other, cwd: '/home/ann/garden', name: other, activeAt: 2 }));
+    const threads = [{ id: 'long', cwd: '/home/ann/garden', name, activeAt: 1 }, ...others];
+    return Object.fromEntries(codexPanes([codexPane('w1:p1', '/home/ann/garden', title)], threads).sessions);
+  };
+
+  assert.deepEqual(cut.map(([name, title]) => ({ title, told: told(name, title) })), cut.map(([, title]) => ({ title, told: { 'w1:p1': 'long' } })));
+});
+
+// Blanks in a row are one in the title, and what has no width is left out: what makes a sign an emoji, or one of several. A title
+// that has it still names the thread as well
+test('codexPanes_Should_GivePaneTheThread_When_CodexWritesItsNameOtherwiseInTheTitle', () => {
+  const threads = [
+    { id: 'blanks', cwd: '/home/ann/garden', name: 'Dig  the bed', activeAt: 1 },
+    { id: 'emoji', cwd: '/home/ann/garden', name: '\u26a0\ufe0f Water the beans', activeAt: 2 },
+    { id: 'both', cwd: '/home/ann/garden', name: 'Water the  beans \u{1f468}\u200d\u{1f33e} by the wall and then the peas behind the shed', activeAt: 3 },
+    { id: 'whole', cwd: '/home/ann/garden', name: '\u26a0\ufe0f Pick the apples', activeAt: 4 },
+  ];
+  const titles = [
+    'Dig the bed | garden',
+    '\u26a0 Water the beans | garden',
+    'Water the beans \u{1f468}\u{1f33e} by the wall and then the p... | garden',
+    '\u26a0\ufe0f Pick the apples | garden',
+  ];
+  const panes = titles.map((title, at) => codexPane(`w1:p${at + 1}`, '/home/ann/garden', title));
+
+  assert.deepEqual(Object.fromEntries(codexPanes(panes, threads).sessions), { 'w1:p1': 'blanks', 'w1:p2': 'emoji', 'w1:p3': 'both', 'w1:p4': 'whole' });
+});
+
+// A few words with dots after them are a name of their own, or that of the folder: not every thread that begins so is meant
+test('codexPanes_Should_TellNoThreadByAShortBeginningOfItsName', () => {
+  const threads = [
+    { id: 'rain', cwd: '/home/ann/garden', name: 'Wait for the rain, then water the beans by the wall and the peas', activeAt: 1 },
+    { id: 'house', cwd: '/home/ann/garden', name: 'the-garden-behind-the-old-house has beans to be watered, and peas', activeAt: 2 },
+    { id: 'bed', cwd: '/home/ann/garden', name: 'Dig the bed', activeAt: 3 },
+  ];
+  const panes = ['Wait... | garden', 'Dig the bed | the-garden-behind-the...'].map((title, at) => codexPane(`w1:p${at + 1}`, '/home/ann/garden', title));
+
+  assert.deepEqual(Object.fromEntries(codexPanes(panes, threads).sessions), { 'w1:p2': 'bed' });
+});
+
+// What Codex leaves of a long name may begin several, and be the whole of one that ends in dots: the conversation in the terminal
+// tells which of them it runs. A name with no dots after it is whole, though others begin with it
+test('codexPanes_Should_AskTheTerminal_When_SeveralNamesAreCutToTheSame', () => {
+  const thread = (/** @type {string} */ id, /** @type {string} */ name) => ({ id, cwd: '/home/ann/garden', name, activeAt: 1 });
+  const threads = [
+    thread('shed', 'Water the beans by the wall and then the peas behind the shed'),
+    thread('gate', 'Water the beans by the wall and then the peas at the gate'),
+    thread('dots', 'Water the beans by the wall and then the peas...'),
+    thread('peas', 'Water the beans by the wall and then the peas'),
+    thread('beans', 'Water the beans'),
+  ];
+  const pane = codexPane('w1:p1', '/home/ann/garden', 'Water the beans by the wall and then the peas... | garden');
+  const whole = codexPane('w1:p2', '/home/ann/garden', 'Water the beans by the wall and then the peas | garden');
+  const asked = codexPanes([pane], threads);
+
+  assert.deepEqual(
+    {
+      sessions: [...asked.sessions],
+      toAsk: asked.doubtful.map((one) => one.threads.map(({ id }) => id)),
+      shown: [...codexPanes([pane], threads, { mayShow: new Map([['w1:p1', ['gate']]]) }).sessions],
+      whole: [...codexPanes([whole], threads).sessions],
+    },
+    { sessions: [], toAsk: [['shed', 'gate', 'dots']], shown: [['w1:p1', 'gate']], whole: [['w1:p2', 'peas']] },
+  );
 });
 
 // A thread and its fork have one name. Which of them a tab runs is told by the conversation in its terminal; where that is no answer,
@@ -270,9 +360,11 @@ test('codexPanes_Should_GivePaneTheThread_When_ItsTitleNamesTheSideConversationB
   const threads = [
     { id: 'garden', cwd: 'D:\\dev\\garden', name: 'Identify vegetable in notes.md', activeAt: 2 },
     { id: 'spider', cwd: 'D:\\dev\\garden', name: 'Count spider legs', activeAt: 3, side: 'garden' },
+    { id: 'bed', cwd: 'D:\\dev\\garden', name: 'Is this bed too dry for beans, or is it the wall that takes…', activeAt: 4, side: 'garden' },
   ];
+  const titles = ['Count spider legs | garden', 'Is this bed too dry for beans, or is it the w... | garden'];
 
-  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Count spider legs | garden')], threads).sessions], [['w1:p1', 'garden']]);
+  assert.deepEqual(titles.map((title) => [...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', title)], threads).sessions]), titles.map(() => [['w1:p1', 'garden']]));
 });
 
 // A thread Codex holds open now — its lock held, its session's file written yet or not — is one Codex runs; one whose

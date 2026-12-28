@@ -89,6 +89,14 @@ test('An Escape held down closes one thing', (t) => {
   ]);
 });
 
+test('An Escape held down with nothing open is the page\'s once', (t) => {
+  const page = emptyPage(t);
+
+  for (const repeat of [false, true, true]) page.escape(undefined, { repeat });
+
+  assert.equal(page.agentStopped(), 1);
+});
+
 // A terminal sends each press on to its program, where Escape stops the agent: what is held down was for the menu alone.
 // Pressed anew, with nothing open, it is the program's, held down or not
 test('The rest of an Escape held down is kept from what has the focus', (t) => {
@@ -1014,11 +1022,11 @@ test('Escape in the browser\'s own dialog is left to the browser', (t) => {
   const menu = put('div', { hidden: true });
   page.overlays.open(menu);
   const dialog = put('dialog');
-  dialog.showModal();
+  const opening = page.overlays.open(dialog, { closesOn: 'shade' });
 
   const escape = page.escape(dialog);
   const during = { agentStopped: page.agentStopped(), prevented: escape.defaultPrevented, menu: !menu.hidden };
-  dialog.remove();
+  opening.close();
   page.escape(document.body);
 
   assert.deepEqual(

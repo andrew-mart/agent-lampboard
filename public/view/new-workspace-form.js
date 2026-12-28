@@ -2,6 +2,7 @@
 // The form of a new workspace: the folder it opens in, its name, which follows the folder until another is typed, and what
 // it starts with.
 import { systemFolder, workspaceNameOf } from '../model/folders.js';
+import { unheard } from '../model/herdr-commands.js';
 import { h, isEnterMeant } from './dom.js';
 import { folderExample, offerFolders } from './folder-offers.js';
 import { iconButton } from './icon-button.js';
@@ -16,6 +17,7 @@ const refusals = {
   'no-folder': 'There is no such folder.',
   'not-created': 'The folder could not be made.',
   failed: 'herdr did not open the workspace.',
+  'no-answer': unheard,
 };
 
 /**

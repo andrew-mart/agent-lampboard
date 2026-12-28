@@ -109,7 +109,8 @@ for (const { which, make } of [
     };
     assert.deepEqual(await on(left ?? ''), { notes: ['It is the clock', 'Where the bug is'], pins: [] });
     assert.deepEqual(await on(next), { notes: ['What is next'], pins: [spec] });
-    assert.deepEqual([shown?.path, shown?.notes.map(({ text }) => text)], [next, ['What is next']]);
+    assert.ok(shown !== undefined && 'notes' in shown);
+    assert.deepEqual([shown.path, shown.notes.map(({ text }) => text)], [next, ['What is next']]);
   });
 }
 
@@ -150,9 +151,10 @@ for (const { what, putThere } of [
 
     await desks.changeNotes('task', { action: 'add', note: note('n1', 'Where the bug is') }, named);
     await desks.changePins('task', { action: 'remove', path: spec.path }, named);
-    const { path, notes, pins } = (await desks.changePins('task', { action: 'add', pin: plan }, named)) ?? {};
+    const shown = await desks.changePins('task', { action: 'add', pin: plan }, named);
 
-    assert.deepEqual([path, notes?.map(({ text }) => text), pins], [deskPathIn(folder('acme'), 'acme'), ['Where the bug is'], [plan, spec]]);
+    assert.ok(shown !== undefined && 'notes' in shown);
+    assert.deepEqual([shown.path, shown.notes.map(({ text }) => text), shown.pins], [deskPathIn(folder('acme'), 'acme'), ['Where the bug is'], [plan, spec]]);
     assert.equal(existsSync(named) && readFileSync(named, 'utf8'), before);
   });
 }
@@ -286,6 +288,41 @@ test('desks_Should_MoveDeskToAnotherFolder_AndNoteToAnotherDesk', async () => {
   );
 });
 
+/** Whether the file system takes two names for one that differ in case alone, as those of Windows and of a Mac do. @param {string} folder */
+const isBlindToCase = (folder) => existsSync(folder) && existsSync(folder.toUpperCase()) && existsSync(folder.toLowerCase());
+
+test('Of two folders whose names differ in case alone, each has the desk chosen for it', async (t) => {
+  const { desks, folder, deskOf } = desksOf({ upper: { startedIn: 'App' }, lower: { startedIn: 'app' } });
+  if (isBlindToCase(folder('App'))) return t.skip('these two are one folder here');
+
+  await desks.create('upper', 'Release');
+  await desks.create('lower', 'Ideas');
+
+  assert.deepEqual([(await deskOf('upper'))?.name, (await deskOf('lower'))?.name], ['Release', 'Ideas']);
+});
+
+// They kept what is chosen for a folder under its path in one case, on Linux too.
+test('The desk that an older version has as chosen for a folder is found, but not for a folder of another case', async (t) => {
+  const { desks, registry, folder, deskOf } = desksOf({ session: { startedIn: 'App' }, other: { startedIn: 'shop' } });
+  const [chosen, next] = [deskPathIn(folder('elsewhere'), 'Release'), deskPathIn(folder('elsewhere'), 'Next')];
+  for (const [path, name] of [[chosen, 'Release'], [next, 'Next']]) await createDeskFiles().make(String(path), String(name));
+  const older = folder('App').replaceAll('\\', '/').toLowerCase();
+  mkdirSync(join(registry, '..'), { recursive: true });
+  const keep = () => writeFileSync(registry, JSON.stringify({ workspaces: {}, folders: { [older]: chosen }, recent: [] }));
+  keep();
+
+  const found = (await deskOf('session'))?.name;
+  await desks.choose('session', next);
+  const kept = JSON.parse(readFileSync(registry, 'utf8'));
+
+  assert.deepEqual([found, (await deskOf('session'))?.name, Object.values(kept.folders)], ['Release', 'Next', [next]]);
+  assert.deepEqual(kept.recent, [next, chosen], 'the desk left is offered next');
+  if (isBlindToCase(folder('App'))) return t.skip('there is no other folder of that path here');
+  keep();
+  mkdirSync(older, { recursive: true });
+  assert.equal(await deskOf('session'), undefined);
+});
+
 // The name of a desk may be a link to a place that is not there now.
 test('A name with no desk behind it is passed over, for the next desk or a new one', { timeout: 20_000 }, async (t) => {
   const { desks, folder, notesOf, deskOf } = desksOf({ plain: { startedIn: 'notes' } });
@@ -351,6 +388,44 @@ test('A desk moved stays that of the session that moves it and of those it is ch
     const folders = await Promise.all(['mover', 'chooser', 'blog', 'plain'].map(async (id) => (await deskOf(id))?.folder));
     assert.deepEqual([folders, await notesOf('mover')], [[folder('projects/shop'), folder('projects/shop'), folder('projects/blog'), undefined], []]);
   }
+});
+
+// A page may know it by one of them still, and is to go on with it as the same desk
+test('A desk is told with the files where it was before it was moved, though it cannot be read, but not with one where another desk is by now', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const { desks, folder } = desksOf({ task: { startedIn: 'acme' } });
+  const [first, second, third] = ['acme', 'shop', 'blog'].map((name) => deskPathIn(folder(name), 'release'));
+  assert.ok(first && second && third);
+  for (const name of ['shop', 'blog']) mkdirSync(folder(name));
+  /** Where the desk is, and where it is told to have been: with what is on it, and among those offered. */
+  const places = async () => {
+    const [{ path, was }, state] = [await desks.own('task'), await desks.state('task')];
+    assert.deepEqual([state.current?.path, state.was], [path, was]);
+    return [path, was];
+  };
+
+  await desks.create('task', 'release');
+  const made = await places();
+  await desks.move('task', folder('shop'));
+  const changed = await desks.changeNotes('task', { action: 'add', note: note('n1', 'Ask Ben') }, first);
+  await desks.move('task', folder('blog'));
+  writeFileSync(third, '<<<<<<< HEAD');
+  const broken = await places();
+  await createDeskFiles().make(first, 'release');
+  const taken = await places();
+
+  assert.deepEqual([made, [changed?.path, changed?.was]], [[first, undefined], [second, [first]]]);
+  assert.deepEqual([broken, taken], [[third, [first, second]], [third, [second]]]);
+});
+
+test('A desk moved back to where it was is not told to have been there, but where it was meanwhile', async () => {
+  const { desks, folder } = desksOf({ task: { startedIn: 'acme' }, other: { startedIn: 'shop' } });
+  await desks.create('task', 'release');
+
+  await desks.move('task', folder('shop'));
+  await desks.move('task', folder('acme'));
+
+  assert.deepEqual((await desks.at('task')).was, [deskPathIn(folder('shop'), 'release')]);
 });
 
 test('A desk is moved though one beside it is broken', async () => {

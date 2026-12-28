@@ -55,8 +55,13 @@ const refusals = {
 };
 
 /** Why a file was not uploaded. */
-/** @type {Readonly<Record<'too-large' | 'bad-name' | 'failed', string>>} */
-const uploadRefusals = { 'too-large': 'too big', 'bad-name': 'a name no folder can hold', failed: 'the viewer did not take it' };
+/** @type {Readonly<Record<'too-large' | 'bad-name' | 'failed' | 'no-answer', string>>} */
+const uploadRefusals = {
+  'too-large': 'too big',
+  'bad-name': 'a name no folder can hold',
+  failed: 'the viewer did not take it',
+  'no-answer': 'the viewer did not answer, and it may be there all the same',
+};
 /** Why a file, or a folder's zip, was not downloaded. */
 /** @type {Readonly<Record<'not-found' | 'too-large' | 'failed', string>>} */
 

@@ -68,6 +68,21 @@ test('A note put away opens once the notes of its session are read, its card pre
   assert.deepEqual([waiting, page.texts('.panel-name')], [[[], ['Freeze on Friday']], ['Freeze on Friday']]);
 });
 
+test('A note put away stays in the dock while its desk cannot be read, and opens once that can, its card pressed before', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.key('Escape');
+  await page.viewer.breaksDesk('Release');
+  await page.reload();
+
+  await page.press('Open Freeze on Friday');
+  const waiting = [page.texts('.panel-name'), page.texts('.doc-card')];
+  await page.viewer.mendsDesk('Release');
+  await page.passes(60_000);
+
+  assert.deepEqual([waiting, page.texts('.panel-name')], [[[], ['Freeze on Friday']], ['Freeze on Friday']]);
+});
+
 test('A note put away opens beside the session shown, if that is at the same desk, though it was opened from another', async (t) => {
   const another = session({ title: 'Write more tests', cwd: '/home/ann/shop', minutesAgo: 30 });
   const page = await openPage(t, { ...knows, sessions: [checkout, another] }, { at: `#/${checkout.id}` });

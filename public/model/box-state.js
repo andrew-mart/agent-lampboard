@@ -31,8 +31,9 @@ export const ways = /** @type {const} */ (['now', 'throughFile']);
  * @property {How} how
  * @property {string | undefined} [after] - the id of the one it was sent behind and goes after, as long as that one waits
  * @property {string | undefined} [refused] - why it waits for the reader
- * @property {{ lastInFeed: string | undefined } | undefined} [told] - the viewer was told of it, so the terminal may have it;
- *   lastInFeed: the id of the last prompt that the agent had written down by then, as far as the page knew
+ * @property {{ lastInFeed: string | undefined, postponed?: string } | undefined} [told] - the viewer was told of it, so the terminal
+ *   may have it; lastInFeed: the id of the last prompt that the agent had written down by then, as far as the page knew; postponed:
+ *   why the agent did not take it yet. It goes by itself once that is over
  * @property {readonly string[]} [uploads] - its pictures, by the names that the viewer has them under
  * @property {true | undefined} [picturesToCome] - they are not all with the viewer: they go up from the page that sent it, or went
  *   with that page. It does not go before they are

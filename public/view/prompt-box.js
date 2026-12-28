@@ -38,6 +38,7 @@ const saidMs = 4000;
  * @typedef {object} BoxPage
  * @property {(session: string, text: string, lastInFeed: string | undefined) => void} onTaken — a prompt is in the terminal of its
  *   session, told of first when the agent had written down the one with this id last
+ * @property {(session: string, words: string) => void} onGivenBack — these words of a prompt, or of several, are in the box again
  * @property {(session: string) => string | undefined} lastInFeed — the id of the prompt that the agent of a session wrote down
  *   last, as far as its feed on the page knows
  * @property {import('./page-address.js').PageAddress['willLead']} willLead — asked for as a question goes aside: Codex answers in a
@@ -82,9 +83,17 @@ function createPromptBox(session, page) {
   let agent = 'claude';
   /** Draws the box, while the page shows it. @type {((state: import('../model/box-state.js').BoxState) => void) | undefined} */
   let draw;
-  const draftKey = `viewer.draft.${session}`;
+  const draftKey = `viewer.box.${session}`;
+  /**
+   * Where a page of an older version, open in another tab still for all that is known, has the words of its box: it writes there at each
+   * letter, over whatever another tab has written. A box opened empty shows them until it has words of its own.
+   */
+  const olderKey = `viewer.draft.${session}`;
+  let showsOlder = false;
+  /** The words that the browser has for the box. */
+  const kept = () => recall(draftKey) || (showsOlder ? recall(olderKey) : '');
   /** The words the browser keeps of the box, whether it does, and whether this page wrote them, not another tab. */
-  let draft = recall(draftKey);
+  let draft = kept();
   let isDraftKept = true;
   let isDraftOurs = true;
   let held = boxWith(draft);
@@ -94,10 +103,14 @@ function createPromptBox(session, page) {
     held = { ...held, ...change };
     if (held.text === '' && held.sending === undefined) held.wasCut = false;
     // the browser goes on keeping the words that left for a line it has no room for
-    if (held.text !== draft && (held.text !== '' || prompts.isLineKept())) {
+    if (held.text !== draft && (held.text !== '' || !prompts.isHereAlone(draft))) {
+      const wereOlder = showsOlder && recall(draftKey) === '';
       draft = held.text;
       isDraftKept = remember(draftKey, draft);
       isDraftOurs = true;
+      // its words are here now, or gone from here to the agent
+      if (wereOlder && isDraftKept) remember(olderKey, '');
+      showsOlder = false;
     }
     try {
       draw?.({ ...held, can: whatCan(held) });
@@ -118,11 +131,11 @@ function createPromptBox(session, page) {
   // ---------- What comes into the box
 
   /** Another tab wrote in the box since this page did. */
-  const isWrittenElsewhere = () => isDraftKept && recall(draftKey) !== draft;
+  const isWrittenElsewhere = () => kept() !== draft;
   /** What another tab wrote in the box since is in it here, too; what it sent from there is not. */
   const catchUp = () => {
     if (!isWrittenElsewhere()) return;
-    draft = recall(draftKey);
+    draft = kept();
     isDraftOurs = false;
     set({ text: draft });
   };
@@ -164,10 +177,10 @@ function createPromptBox(session, page) {
    * @param {string} prompt
    */
   const giveBack = (prompt) => {
-    catchUp();
-    const { text, images } = promptForBox(prompt, held.text);
-    set({ text });
+    const { text, images } = promptForBox(prompt);
+    putBefore(text);
     loadAgain(images);
+    page.onGivenBack(session, text);
   };
   /** Pictures of a prompt that the viewer has still, in the box again. @param {readonly string[]} addresses */
   const loadAgain = (addresses) => void readInto(addresses.map(pictureSent), () => say('Some images of the message could not be loaded again.', 'error'));
@@ -258,6 +271,8 @@ function createPromptBox(session, page) {
 
   /** The one this box took last, by its id: it is told again until the viewer knows that. @type {string | undefined} */
   let cutTaken;
+  /** Where the browser notes the one that any of its tabs put back last: each that is in sight is told of it, and they have one draft. */
+  const cutKey = `viewer.cut-taken.${session}`;
   /**
    * The prompt that the agent got cut short, held whole by the viewer: put back, and the viewer told so, for no other page
    * to put it back too.
@@ -267,7 +282,9 @@ function createPromptBox(session, page) {
     void tellViewer('/api/cut-taken', { session, id });
     if (id === cutTaken) return;
     cutTaken = id;
-    giveBack(text);
+    if (recall(cutKey) === id) catchUp();
+    else giveBack(text);
+    remember(cutKey, id);
     set({ wasCut: true });
     say(promptCutMessage(cut, agent), 'error');
   };
@@ -318,6 +335,7 @@ function createPromptBox(session, page) {
      */
     show(whose, drawIt) {
       agent = whose;
+      showsOlder ||= recall(draftKey) === '';
       catchUp();
       draw = drawIt;
       set({ terminal: notHeard(agent), queued: [], later: later.open(), sideQuestion: side.now(), answered: side.answered() });
@@ -361,7 +379,7 @@ function createPromptBox(session, page) {
     /** The reader wrote in the box: its words as they are now. @param {string} text */
     type(text) {
       // what another tab put there in the same moment stays where it is, around the words that this page knew
-      set({ text: isWrittenElsewhere() ? within(aroundIn(recall(draftKey), nothingAround, draft), text) : text });
+      set({ text: within(aroundIn(kept(), nothingAround, draft), text) });
     },
     /** Paste was pressed: what it is to give has its place in the box. @returns {() => void} — it is there, or does not come */
     holdPlace() {

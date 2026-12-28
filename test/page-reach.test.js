@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { opensAt } from '../test-support/clock.js';
-import { answer, askedAtOnce } from '../test-support/memory-viewer.js';
+import { answer, askedAtOnce, session } from '../test-support/memory-viewer.js';
 import { openPage } from '../test-support/page.js';
 import { checkout, icons } from '../test-support/sessions.js';
 
 // What the page does as its viewer comes back into reach, and when a request is lost on its way to it
 
+const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md'] };
+
 test('Opened out of reach of the viewer, a session has all the viewer keeps of it once the viewer is back', async (t) => {
-  const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md'] };
   const knows = { sessions: [checkout], herdr: { shop: { tests: { session: checkout } } }, desks: [release] };
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.type('Then commit');
@@ -90,6 +91,193 @@ test('The background work of a session is asked for anew once a request for it i
   assert.deepEqual([lost, page.texts('.tasks-chip')], [[], ['Look for the clock']]);
 });
 
+/** A page whose reader has what a command puts out in the background open under the feed. @param {import('node:test').TestContext} t */
+async function readingOutput(t) {
+  const page = await openPage(t, { sessions: [checkout], herdr });
+  const task = { id: 'toolu_2', kind: 'shell', title: 'Start the shop', detail: 'npm start', startedAt: '2026-11-10T11:59:00.000Z', state: 'running', taskId: 'b2', hasOutput: true };
+  page.viewer.answers('GET /api/tasks', [task]);
+  page.viewer.answers('GET /api/tasks/output', { text: '.', from: 0, size: 1 });
+  await page.open(checkout);
+  await page.press('Start the shop', { in: '.tasks-bar' });
+  return { page, openRow: () => page.press('Start the shop', { in: '.tasks-list' }) };
+}
+
+test('What a command puts out is read anew once a request for it is lost under way, and not taken for gone', async (t) => {
+  const { page, openRow } = await readingOutput(t);
+  page.viewer.hold('GET /api/tasks/output', { times: 1 });
+  await openRow();
+
+  await page.passes(20_000);
+
+  assert.deepEqual([page.texts('.task-output'), page.texts('.task-note')], [['.'], []]);
+});
+
+const threeTabs = { shop: { tests: { session: checkout }, server: {}, logs: {} } };
+
+test('A tab moved, its answer lost and the news of it, stands in its new place once herdr is looked at, and the bar is taken up again', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr: threeTabs }, { at: `#/${checkout.id}` });
+  page.viewer.dropsStreams();
+  page.viewer.hold('POST /api/herdr/moveTab', { times: 1 });
+  await page.dragTab('tests', { after: 'server' });
+
+  await page.passes(20_000);
+  const moved = page.tabs();
+  await page.dragTab('tests', { after: 'logs' });
+
+  assert.deepEqual([moved, page.tabs()], [['server', 'tests', 'logs'], ['server', 'logs', 'tests']]);
+});
+
+const inHerdr = { sessions: [checkout, icons], herdr: threeTabs, desks: [release] };
+const unheard = 'The viewer did not answer: it may be done all the same.';
+/** Presses, one after another. @param {readonly string[]} names @returns {(page: Page) => Promise<void>} */
+const presses = (...names) => async (page) => {
+  for (const name of names) await page.press(name);
+};
+/** What is asked from the row of the workspace open, in the sidebar. @param {string} name @returns {(page: Page) => Promise<void>} */
+const inItsRow = (name) => async (page) => {
+  await page.press('shop', { in: '.herdr-workspaces' });
+  await page.press(name);
+};
+const closeWorkspace = 'Close the workspace: what runs in its tabs stops';
+const restore = 'Restore: open the tab again in herdr, its latest conversation resumed — the others along';
+const quit = { session: undefined, agent: undefined, status: /** @type {const} */ ('unknown') };
+/**
+ * What is done in herdr or in a terminal, and where its reader is told what came of that.
+ * @type {{ what: string, request: string, at?: string, act: (page: Page) => Promise<void>, told: string, says?: string }[]}
+ */
+const orders = [
+  { what: 'The tab closed', request: 'POST /api/herdr/closeTab', act: presses('tests', 'Close this tab', 'Close'), told: '[role="alertdialog"] .failed' },
+  { what: 'A copy of the tab', request: 'POST /api/herdr/duplicateTab', act: presses('tests', 'Duplicate this tab'), told: '.herdr-tab-failed' },
+  { what: 'An icon for the tab', request: 'POST /api/herdr/renameTab', act: presses('tests', 'Icon of this tab', '🐞'), told: '.herdr-tab-failed' },
+  { what: 'The lamps of the tab turned off', request: 'POST /api/herdr/setTabLamps', act: presses('tests', 'Turn its lamps off'), told: '.herdr-tab-failed' },
+  {
+    what: 'A new tab',
+    request: 'POST /api/herdr/createTab',
+    async act(page) {
+      await page.key('Alt+T');
+      await page.key('Enter');
+    },
+    told: '.herdr-tab-new-failed',
+  },
+  {
+    what: 'A new workspace',
+    request: 'POST /api/herdr/createWorkspace',
+    async act(page) {
+      await page.press('New workspace');
+      await page.type('/home/ann/shop');
+      await page.key('Enter');
+    },
+    told: '.herdr-new-error:not(:empty)',
+  },
+  {
+    what: 'The workspace closed',
+    request: 'POST /api/herdr/closeWorkspace',
+    async act(page) {
+      await inItsRow(closeWorkspace)(page);
+      await page.press(closeWorkspace);
+    },
+    told: '.herdr-row-failed',
+  },
+  {
+    what: 'The workspace put in a group',
+    request: 'POST /api/herdr/groupWorkspace',
+    async act(page) {
+      await inItsRow('Put this workspace in a group')(page);
+      await page.type('Work');
+      await page.key('Enter');
+    },
+    told: '.herdr-row-failed',
+  },
+  {
+    what: 'A tab closed opened again',
+    request: 'POST /api/herdr/reopenSession',
+    at: '#/pane/w1:p2',
+    async act(page) {
+      await page.viewer.tab('tests', quit);
+      await page.press("The tab's conversations, and the tabs closed");
+      await page.press(restore);
+    },
+    told: '.history-error',
+  },
+  { what: 'A session that does not run opened again', request: 'POST /api/herdr/reopenSession', at: `#/${icons.id}`, act: presses('Open in herdr'), told: '.composer-status' },
+  {
+    what: 'The session restarted',
+    request: 'POST /api/herdr/restartSession',
+    act: presses('Show session details', 'Restart the session', 'Press again to restart'),
+    told: '.head-restart.failed',
+    says: 'No answer — it may have restarted',
+  },
+  {
+    what: 'The agent quit',
+    request: 'POST /api/herdr/exitSession',
+    act: presses('Show session details', 'Exit to the terminal', 'Press again to exit'),
+    told: '.head-restart.failed',
+    says: 'No answer — it may have quit',
+  },
+  {
+    what: 'The conversation of a tab gone on with',
+    request: 'POST /api/herdr/continueTab',
+    at: '#/pane/w1:p1',
+    async act(page) {
+      await page.viewer.tab('tests', quit);
+      await page.press('Continue');
+    },
+    told: '.continue-tab-failed',
+  },
+  {
+    what: 'A rewind',
+    request: 'POST /api/rewind',
+    act: presses('Rewind to before this message', 'Restore conversation'),
+    told: '.rewind-status',
+    says: 'The viewer did not answer: the session may be rewound all the same. Look at its terminal before you try again.',
+  },
+  {
+    what: 'A note saved to a file',
+    request: 'POST /api/file/create',
+    async act(page) {
+      await presses('Freeze on Friday', 'Save the note to a file')(page);
+      await page.key('Enter');
+    },
+    told: '.note-file-told',
+    says: 'The viewer did not answer: the file may be there all the same.',
+  },
+];
+for (const { what, request, at = `#/${checkout.id}`, act, told, says = unheard } of orders) {
+  test(`${what}: that nothing is heard of it is told after a while, and that it may be done all the same`, async (t) => {
+    const page = await openPage(t, inHerdr, { at });
+    page.viewer.answers(request, { ok: true });
+    page.viewer.hold(request);
+    await act(page);
+    const meanwhile = page.texts(told);
+    // nor is anything else, the viewer being out of reach by then
+    page.viewer.hold('GET /api/herdr');
+
+    // a little more than that for the words told
+    await page.passes(21_000);
+
+    assert.deepEqual([page.viewer.asked(request).length, meanwhile.includes(says), page.texts(told)], [1, false, [says]]);
+  });
+}
+
+test('A side conversation archived, its answer lost, is gone from its thread once herdr is looked at; one that is not can be archived still', async (t) => {
+  const thread = session({ title: 'Move the clock out', cwd: '/home/ann/shop', minutesAgo: 5, agent: 'codex' });
+  const aside = session({ title: 'Which clock?', cwd: '/home/ann/shop', minutesAgo: 4, agent: 'codex' });
+  const page = await openPage(t, { sessions: [thread, aside], herdr: { shop: { move: { session: thread, side: aside.id } } } }, { at: `#/${aside.id}` });
+  const archive = presses('Archive this side conversation, as Codex does: press again', 'Press again to archive it');
+  const canArchive = () => page.texts('.head-side-archive').length;
+  page.viewer.dropsStreams();
+  page.viewer.answers('POST /api/side/archive', { ok: true }, { times: 1 });
+  page.viewer.hold('POST /api/side/archive', { times: 2 });
+
+  await archive(page);
+  await page.passes(20_000);
+  const notDone = canArchive();
+  await archive(page);
+  await page.passes(20_000);
+
+  assert.deepEqual([notDone, canArchive()], [1, 0]);
+});
+
 test('What was on its way as the page was put away is asked for anew at once as it is come back to', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] });
   page.viewer.hold('GET /api/sessions', { times: 1 });
@@ -130,7 +318,23 @@ test('A page whose first request for the list is lost under way keeps up with th
 });
 
 /** What a page with a session open asks for again and again. */
-const askedAllTheWhile = [...askedAtOnce, 'GET /api/usage', 'GET /api/usage/agy', 'GET /api/usage/codex', 'GET /api/system', 'GET /api/branch'];
+const askedAllTheWhile = [...askedAtOnce, 'GET /api/usage', 'GET /api/usage/agy', 'GET /api/usage/codex', 'GET /api/system', 'GET /api/branch', 'GET /api/tasks'];
+
+test('Out of sight the page asks for nothing, nor for what a command puts out; as it is come back to it asks for all of it', async (t) => {
+  const { page, openRow } = await readingOutput(t);
+  await openRow();
+  const requests = [...askedAllTheWhile, 'GET /api/live', 'GET /api/tasks/output'];
+  const asked = () => requests.map((request) => page.viewer.asked(request).length);
+  await page.goesOutOfSight();
+  const before = asked();
+
+  await page.passes(5 * 60_000);
+  const meanwhile = asked();
+  await page.comesIntoSight();
+
+  assert.deepEqual(meanwhile, before);
+  assert.deepEqual(asked().map((times, at) => times > (before[at] ?? 0)), requests.map(() => true));
+});
 
 // A browser opens few connections to one viewer, and a request that never ends has one of them
 test('However long the viewer answers nothing, the page waits for one answer to each thing it asks all the while', async (t) => {
@@ -171,7 +375,6 @@ test('However slowly an answer comes, the page waits for it as long as more of i
 
 /** What the page says of changes not saved. @param {Awaited<ReturnType<typeof openPage>>} page */
 const unsaved = (page) => page.texts('.unsaved-notice');
-const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md'] };
 const atDesk = { sessions: [checkout], desks: [release] };
 
 test('What is changed out of reach of the viewer is said not to be saved yet, until all of it is', async (t) => {

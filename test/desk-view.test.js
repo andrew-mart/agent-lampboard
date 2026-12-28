@@ -177,9 +177,15 @@ test('parseDesk_Should_ReadViewersReplies_LeavingOutWhatItCannotRead', () => {
   assert.deepEqual(
     {
       state: parseDeskState({ current: null, offered: [orders, { name: 'no path' }, { ...orders, trouble: 'Cannot read it' }] }),
+      moved: parseDeskState({ current: orders, was: ['/home/ann/.desks/orders.json', 7], offered: [orders] }),
       refused: deskRefusalOf('exists'),
       odd: deskRefusalOf('on fire'),
     },
-    { state: { current: undefined, offered: [orders, { ...orders, trouble: 'Cannot read it' }] }, refused: 'exists', odd: 'failed' },
+    {
+      state: { current: undefined, offered: [orders, { ...orders, trouble: 'Cannot read it' }] },
+      moved: { current: orders, was: ['/home/ann/.desks/orders.json'], offered: [orders] },
+      refused: 'exists',
+      odd: 'failed',
+    },
   );
 });

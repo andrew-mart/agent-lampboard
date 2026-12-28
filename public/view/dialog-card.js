@@ -124,7 +124,7 @@ export function createDialogCard({ session, asker, answer }) {
   const ownWords = (dialog, option, at) => {
     const words = h('input', { className: 'dialog-own', attrs: { type: 'text', placeholder: 'An answer of your own', 'aria-label': 'An answer of your own' } });
     const go = h('button', { className: 'dialog-own-send', text: option.checked === undefined ? 'Answer' : 'Add', attrs: { type: 'button' } });
-    const line = `${dialog.id} ${at}`;
+    const line = `${dialog.question ?? dialog.id} ${at}`;
     const submit = async () => {
       const written = words.value;
       const text = written.replace(/\s+/g, ' ').trim();
