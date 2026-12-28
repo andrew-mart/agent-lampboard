@@ -7,7 +7,7 @@ import { succeeded } from './herdr.js';
 /**
  * @typedef {object} Terminal
  * @property {() => Promise<string | undefined>} read — what its screen shows, as text; none when herdr does not tell
- * @property {(...keys: string[]) => Promise<boolean>} keys — pressed one after another; false: herdr did not take them
+ * @property {(...keys: string[]) => Promise<boolean>} keys — pressed one after another; false: they did not go in
  * @property {(text: string) => Promise<boolean>} text — put in as the agent takes it, typed or pasted
  * @property {(ms: number) => Promise<void>} wait
  */
@@ -21,6 +21,8 @@ import { succeeded } from './herdr.js';
  *   there instead
  * @property {(screen: string) => boolean} asks — whether it asks anything there, a question too tall for the screen to be read
  *   included
+ * @property {(screen: string) => string | undefined} [ownWordsIn] - what is typed on the line for one's own words, as much of it as is
+ *   in view, where long ones push the question over them off a small screen
  *
  * @typedef {Terminal & { pane: string, box: PromptBox, status: () => Promise<string | undefined> }} AgentTerminal — with the
  *   agent's prompt box, to type into; status: what the agent does there now, as it tells itself (busy, idle); none: it has the
@@ -46,20 +48,29 @@ export const briefLooks = 8;
  * A pane's terminal through herdr: what an agent's is made of. Which of its screens is read, and whether a text is typed or
  * pasted, is up to the agent. styled — what is in view, with its styles; lastLines — its last lines in text, though the
  * pane is scrolled up in herdr; recent — what it showed lately, lines scrolled off the screen included; paste — a text that
- * comes in whole; typed all the same where herdr is reached by its program alone (herdr.js).
+ * comes in whole.
  * @param {import('./composer.js').RunHerdr} herdr
- * @param {string} pane
+ * @param {import('./pane-turns.js').HeldPane} held — nothing is typed there once it is not; told to give up, nothing is read, either
  * @param {AgentTerminal['status']} status
  * @typedef {ReturnType<typeof paneTerminal>} PaneTerminal
  */
-export function paneTerminal(herdr, pane, status) {
+export function paneTerminal(herdr, { place: { pane }, isHeld, signal }, status) {
   /** @param {readonly string[]} source */
   const shown = async (...source) => {
-    const reply = await herdr(['pane', 'read', pane, '--source', ...source]);
-    return reply.ok ? reply.text : undefined;
+    const reply = signal.aborted ? undefined : await herdr(['pane', 'read', pane, '--source', ...source]);
+    return reply?.ok ? reply.text : undefined;
   };
-  /** @param {'send-keys' | 'send-text' | 'paste-text'} command @param {readonly string[]} what */
-  const sent = async (command, ...what) => succeeded(await herdr(['pane', command, pane, ...what]));
+  /**
+   * @param {'send-keys' | 'send-text' | 'paste-text'} command
+   * @param {readonly string[]} what
+   * @returns {Promise<boolean>} — false: it did not go in. One whose answer is lost may have: what came of it shows on the screen,
+   *   and told that it did not the page would send a prompt twice
+   */
+  const sent = async (command, ...what) => {
+    if (!(await isHeld())) return false;
+    const reply = await herdr(['pane', command, pane, ...what]);
+    return succeeded(reply) || (!reply.ok && reply.isLost === true);
+  };
   return {
     pane,
     status,
@@ -73,7 +84,7 @@ export function paneTerminal(herdr, pane, status) {
     /** @param {string} text */
     paste: (text) => sent('paste-text', text),
     /** @param {number} ms */
-    wait: (ms) => delay(ms),
+    wait: (ms) => delay(ms, undefined, { signal }).catch(() => undefined), // not for long, once told to give up
   };
 }
 
@@ -124,8 +135,37 @@ export async function settleWhileChanging(terminal, ready, watched, { still, mos
  * accent, two characters in the name of a file on a Mac, are the one letter they make: an agent may show them so.
  * @param {string} text
  */
-export function squash(text) {
+function squash(text) {
   return text.normalize('NFC').replace(/[\s│…]/g, '');
+}
+
+// What a screen shows is compared with a text known to have gone there, or to be in the conversation, as a terminal draws it:
+// "re sign" may be "resign", broken at the edge of a narrow one. Whose draft stands in a box, before Enter sends it, is told by its
+// words: "Deploy nowhere" is not "Deploy now here", whoever typed it (prompt-box.js: isSameWords).
+
+/** Whether two texts are the same, as drawn. @param {string} one @param {string} other */
+export function isSameDrawn(one, other) {
+  return squash(one) === squash(other);
+}
+
+/** Whether a text starts so, or is no more than that, as drawn. @param {string} text @param {string} start */
+export function startsDrawn(text, start) {
+  return squash(text).startsWith(squash(start));
+}
+
+/** Whether it ends so. @param {string} text @param {string} end */
+export function endsDrawn(text, end) {
+  return squash(text).endsWith(squash(end));
+}
+
+/** Whether another one is a part of it. @param {string} text @param {string} part */
+export function hasDrawn(text, part) {
+  return squash(text).includes(squash(part));
+}
+
+/** How many letters of it are drawn. @param {string} text */
+export function lettersDrawn(text) {
+  return squash(text).length;
 }
 
 /**

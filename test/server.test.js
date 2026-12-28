@@ -110,8 +110,8 @@ function fakeComposer(takenBack, refused) {
         calls.push(['archiveSide', id]);
         return { ok: true };
       },
-      /** @param {string} id @returns {Promise<import('../server/composer.js').StopReply>} */
-      interrupt: async (id) => {
+      /** @param {string} id @param {import('../server/composer.js').Unanswered} [_unanswered] @returns {Promise<import('../server/composer.js').StopReply>} */
+      interrupt: async (id, _unanswered) => {
         calls.push(['interrupt', id]);
         return { ok: true, pane: 'w3D:p1', prompt: takenBack };
       },
@@ -631,6 +631,37 @@ test('dialog_Should_PassAnswerFromViewerPage_And_RefuseKeys', async (t) => {
     { answered: [200, { ok: true }], refused: [400, 400, 400, 400, 400], calls: [['answer', sessionId, JSON.stringify(own)], ['answer', sessionId, JSON.stringify(onward)]] },
   );
 });
+
+// Of a long command the terminal may show a part alone, and the next one be alike in that. The agent writes nothing down while it waits
+// for an answer: what it wrote last tells the two apart. One shown whole tells itself: an agent may ask it while it works on
+for (const { shown, isPart, late } of [
+  { shown: 'in part', isPart: true, late: { ok: false, error: 'no-dialog' } },
+  { shown: 'whole', isPart: undefined, late: { ok: true } },
+]) {
+  test(`An answer to a question shown ${shown} is ${late.ok ? 'taken' : 'refused'} once the transcript went on`, async (t) => {
+    /** @type {string[]} */
+    const given = [];
+    const asked = { id: 'of-what-is-asked', lines: ['$ python3 -'], options: [{ label: 'Yes', current: true, takesWords: false }], effort: undefined, ways: [], sessionOnly: false, isPart };
+    const { file, base, port } = await withServer(t, {
+      terminal: {
+        liveState: async () => ({ state: 'live', status: 'busy', pane: 'w1:p1', dialog: asked, queued: [] }),
+        answer: async (_session, { dialog }) => {
+          given.push(dialog);
+          return { ok: true };
+        },
+      },
+    });
+    const idNow = async () => (await (await fetch(`${base}/api/live?session=${sessionId}`)).json()).dialog.id;
+    const answer = async (/** @type {string} */ dialog) => JSON.parse((await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, dialog, pressed: { option: 0 }, words: '' }))).body);
+
+    const [first, again] = [await idNow(), await idNow()];
+    await appendFile(file, promptLine('u2', 'The first command ran'));
+    await utimes(file, new Date(), new Date(Date.now() + 1000));
+    const outcomes = [await answer(first), await answer(await idNow())];
+
+    assert.deepEqual({ isSame: first === again, outcomes, given }, { isSame: true, outcomes: [late, { ok: true }], given: outcomes.filter(({ ok }) => ok).map(() => 'of-what-is-asked') });
+  });
+}
 
 // The page learns where sessions ran in herdr, closed ones included, to find them and open them again
 test('history_Should_TellWhereSessionsRanInHerdr', async (t) => {
@@ -2729,7 +2760,7 @@ test('interrupt_Should_GiveAgysPromptBack_When_AgyHadDoneNothingForItYet', { tim
   });
   const thinking = { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-10T06:35:01Z', thinking: 'The list is long' };
   await appendFile(join(home, 'brain', started, '.system_generated', 'logs', 'transcript_full.jsonl'), `${JSON.stringify(thinking)}\n`);
-  const { port } = await withServer(t, { agy: home });
+  const { port } = await withServer(t, { agy: home, terminal: { interrupt: async (_, unanswered = async () => undefined) => ({ ok: true, pane: 'w3D:p1', prompt: (await unanswered())?.text }) } });
   const stop = async (/** @type {string} */ session) => JSON.parse((await post(port, '/api/interrupt', pageHeaders(port), JSON.stringify({ session }))).body);
 
   assert.deepEqual([await stop(waiting), await stop(started)], [

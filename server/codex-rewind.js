@@ -3,7 +3,7 @@
 // prompts, the newest first; ← and → step between them; Enter reverts the conversation to before the one browsed and
 // puts it back into the box. The one browsed — drawn in reverse video — is checked by its text before Enter: on any
 // surprise Esc leaves, and nothing is reverted. Codex reverts the conversation alone: files stay as they are.
-import { settleOn, squash, withoutStyles } from './agent-terminal.js';
+import { endsDrawn, isSameDrawn, settleOn, startsDrawn, withoutStyles } from './agent-terminal.js';
 import { takeOut } from './codex-box.js';
 import { codexBrowsedPrompt, codexDraft, codexInputBox } from './codex-screen.js';
 
@@ -68,38 +68,39 @@ async function browseTo(terminal, { stepsUp, prompt }) {
     await terminal.keys(...repeat('right', furthest), ...repeat('left', target - 1));
     const browsed = await browsedOnceDrawn(terminal);
     if (browsed === undefined) return false;
-    if (sameStart(browsed, prompt)) return true;
+    if (isPrompt(browsed, prompt)) return true;
   }
   return false;
 }
 
+/** @typedef {NonNullable<ReturnType<typeof codexBrowsedPrompt>>} BrowsedPrompt */
+
 /**
  * The prompt Codex shows browsed once it has drawn the keys: the same on two looks running; none: it browses no more.
  * @param {import('./agent-terminal.js').StyledTerminal} terminal
- * @returns {Promise<string | undefined>}
+ * @returns {Promise<BrowsedPrompt | undefined>}
  */
 async function browsedOnceDrawn(terminal) {
-  /** @type {string | undefined} */
+  /** @type {BrowsedPrompt | undefined} */
   let last;
   for (let look = 0; look < browseLooks; look++) {
     await terminal.wait(browseStepMs);
     const styled = await terminal.styled();
     const browsed = styled === undefined || !browsingMarker.test(withoutStyles(styled)) ? undefined : codexBrowsedPrompt(styled);
-    if (browsed !== undefined && browsed === last) return browsed;
+    if (browsed !== undefined && browsed.text === last?.text) return browsed;
     last = browsed;
   }
   return last;
 }
 
 /**
- * Whether the screen shows the prompt, spaces aside: all of it, or — a long one — its start. Text past the prompt's end
- * is another prompt that begins with it.
- * @param {string} shown
+ * Whether the prompt browsed is this one, spaces aside: all of it; or, of one taller than the room for it, its beginning or its
+ * end. A shorter prompt this one begins with is another.
+ * @param {BrowsedPrompt} browsed
  * @param {string} prompt
  */
-function sameStart(shown, prompt) {
-  const start = squash(shown);
-  return start.length > 0 && squash(prompt).startsWith(start);
+function isPrompt({ text, isWhole }, prompt) {
+  return isWhole ? isSameDrawn(prompt, text) : text.trim() !== '' && (startsDrawn(prompt, text) || endsDrawn(prompt, text));
 }
 
 /**

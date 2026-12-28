@@ -4,7 +4,7 @@
 // the blank line over the footer. A
 // picker — an update offer, a choice of model — marks its chosen option with › as well, numbered: no box then, unless
 // Codex's footer is under it — a numbered list typed into the box.
-import { besideQuestions, byArrows, cancelling, labelAndDetail, toNext, toPrevious } from './dialog-steps.js';
+import { besideQuestions, byArrows, cancelling, labelAndDetail, rowsOver, toNext, toNextRow, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
 
 /**
  * @typedef {import('./dialog-steps.js').ScreenOption} ScreenOption
@@ -144,6 +144,8 @@ const noOptionsFooter = /\bNo options · enter (?:submit|accept|queue) · esc sk
 
 /** The last lines of the screen, where the keys of a question are told. */
 const footerLines = 5;
+/** How the footer begins under one asked while Codex works. */
+const askedAtWork = 'enter submit';
 
 /**
  * Codex's async question occupies the bottom of the screen. Ignore similar text in the conversation above a prompt.
@@ -152,27 +154,61 @@ const footerLines = 5;
  */
 function questionFooter(screen) {
   const tail = screen.trimEnd().split('\n').slice(-footerLines);
-  const start = tail.findLastIndex((line) => line.trimStart().startsWith('enter submit'));
+  const start = tail.findLastIndex((line) => line.trimStart().startsWith(askedAtWork));
   if (start === -1) return undefined;
   const footer = tail.slice(start).map((line) => line.trim()).join(' ');
   if (!/^enter submit\s+(?:ctrl\+|\^)\] skip\s+.*shift\+→ (?:main prompt|prev question)(?:\s+shift\+← (?:next question|queued messages))?$/.test(footer)) return undefined;
   return { previous: footer.includes('prev question'), next: footer.includes('next question') };
 }
 
+/** The key that gives an answer, but for a question asked while Codex works, which is told of otherwise: Esc is no key to leave that. */
+const answeringKey = /\benter to (?:submit|confirm)\b/i;
+
 /**
- * Whether Codex asks something in its plan mode: it tells of the notes to an answer there. Nothing of it is marked as its box is, but the
- * prompt over it is.
- * @param {string} screen
+ * Whether Codex asks something in its box's place: the keys told for it end the screen. Such keys may be told in the conversation, or in a
+ * draft, but the box is under those, or its rule or footer.
+ * @param {readonly string[]} lines
  */
-function asksInPlanMode(screen) {
-  const footer = screen.trimEnd().split('\n').slice(-footerLines).map((line) => line.trim()).join(' ');
-  return / notes \| enter to submit (?:answer|all)\b/.test(footer);
+function endsInAnsweringKeys(lines) {
+  const keys = lines.findLastIndex((line) => answeringKey.test(line));
+  return keys !== -1 && !lines.slice(keys).some((line) => isBoxLine(line) || ruleLine.test(line) || boxFooter.test(line));
+}
+
+/**
+ * Whether it is set in as the conversation is, the row under the cursor too: in its plan mode, or about a tool of an MCP server.
+ * @param {readonly string[]} lines
+ */
+function asksSetIn(lines) {
+  return endsInAnsweringKeys(lines) && lines.findLast((line) => /^ {0,2}› /.test(line))?.startsWith('  ') === true;
+}
+
+/** The keys told under what Codex asks over the conversation. */
+const keysOver = 'enter select · esc back';
+/** Those told under its box, some of them in a narrow terminal, while the box has the keys. */
+const keysOfBox = /\? for shortcuts|← for agents|esc to interrupt/;
+
+/**
+ * What Codex asks over the conversation — whether to give it full access — as it would stand at the screen's edge, without what is left of
+ * the conversation beside it. Its empty box is still drawn under it, but tells of no keys then.
+ * @param {readonly string[]} lines
+ * @returns {string[] | undefined}
+ */
+function askedOver(lines) {
+  const keys = lines.findLastIndex((line) => line.trimEnd().endsWith(keysOver));
+  const edge = (lines[keys] ?? '').indexOf(keysOver) - 2;
+  const under = lines.slice(keys + 1);
+  const isOverEmptyBox = under.includes(promptMark + codexPlaceholder) && !under.some((line) => keysOfBox.test(line));
+  return edge > 0 && isOverEmptyBox ? lines.slice(0, keys + 1).map((line) => line.slice(edge)) : undefined;
 }
 
 /** An option of a picker: the chosen one marked ›, the others indented as far. */
 const optionLine = /^(›| ) (\d+)\. (.+)$/;
+/** One after the ninth of a list of commands, where digits are keys: it has no number. */
+const optionWithoutNumber = /^(›| ) {5}(\S.*)$/;
 /** A line under an option, set in past its number, or as far as what stands beside it: its description, or what a long option goes on with. */
 const detailLine = /^ {5,}(\S.*)$/;
+/** What stands over the options in view where the first ones are out of it, and under them where the last ones are. */
+const [moreOver, moreUnder] = ['↑', '↓'];
 /** The rules about Codex's box, and about a note to an answer. */
 const ruleLine = /^─{3,}\s*$/;
 /** The line for one's own words: the last choice of a question, or all there is under one without choices. */
@@ -180,8 +216,12 @@ const ownWords = /^(?:Type your answer|Other(?:\s*\(write an answer\))?)$/;
 
 /** The keys between several questions, in the footer under one. */
 const betweenQuestions = /←\/→ to navigate questions/;
+/** Which of its options is the chosen one, told under a question with more of them than there is room for, and how many there are. */
+const optionCount = /\boption \d+\/(\d+)\b/;
 /** How Codex begins to ask: whether it may run a command, edit files, let a tool go on; and a question of its own. */
 const opening = /^\s*(?:(?:Would you like to|Do you want to|Approve|Allow)\b|Question \d+\/\d+ \()|needs your approval/;
+/** What stands for the rest of a long command: how many lines there are in all, and the key that shows them, in the terminal alone. */
+const restLeftOut = /^\[… (\d+) lines?\] (?:\^|ctrl\+)(\w) view all$/i;
 /** What Codex would write stands in the conversation, right over this. */
 const aboutEdits = /^\s*Would you like to make the following edits/;
 /** What Codex asks is set in under the conversation, whose lines begin at the edge. */
@@ -196,56 +236,82 @@ const setIn = /^(?: {2}|\s*$)/;
 export function codexDialog(screen) {
   if (codexInputBox(screen) !== undefined) return undefined;
   const beside = questionFooter(screen);
-  const drawn = screen.split('\n');
-  // a question asked while Codex works, or in its plan mode, is set in, all of it, by two columns
-  const isSetIn = beside !== undefined || asksInPlanMode(screen);
-  const lines = isSetIn ? drawn.map((line) => line.replace(/^  /, '')) : drawn;
-  const list = openLineIn(lines, beside) ?? optionsIn(lines);
+  const all = screen.split('\n');
+  const drawn = askedOver(all) ?? all;
+  // set in, all of it is so by two columns; the prompts over it are not
+  const isSetIn = beside !== undefined || asksSetIn(drawn);
+  const lines = isSetIn ? drawn.map((line) => (line.startsWith('  ') ? line.slice(2) : '')) : drawn;
+  const list = beside === undefined ? openLineIn(lines) ?? optionsIn(lines) : optionsIn(lines) ?? typedOver(lines);
   if (list === undefined) return undefined;
-  const { said, whole } = wordsOver(drawn, list.first, { isSetApart: beside !== undefined });
-  const isOneOfSeveral = lines.slice(list.last + 1).some((line) => betweenQuestions.test(line));
+  const { said, whole, isPart } = wordsOver(drawn, list.first, { isSetApart: beside !== undefined });
+  const under = lines.slice(list.last + 1).join(' ');
+  const isOneOfSeveral = betweenQuestions.test(under);
+  const above = rowsOver(list.options);
+  const count = Number(optionCount.exec(under)?.[1] ?? 0);
+  const rows = wholeList(list.options, { above, below: Math.max(0, count - above - list.options.length) });
+  const onward = beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside);
   return {
     lines: said,
     // how many are not answered yet stands over one of several
     question: isOneOfSeveral ? said.at(-1) : whole,
     options: byArrows(list.options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) }),
-    ways: beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside),
+    rows,
+    isPart,
+    ways: [...toRowsOutOfView(rows), ...(list.goesOn ? [toNextRow(rows)] : []), ...onward],
   };
 }
 
-/** What a question can be answered with, and the lines it stands on. @typedef {{ options: ScreenOption[], first: number, last: number }} OptionList */
+/**
+ * What a question can be answered with, and the lines it stands on.
+ * @typedef {{ options: ScreenOption[], first: number, last: number, goesOn?: boolean }} OptionList — goesOn: there are more under them
+ */
 
 /**
  * The line for one's own words under a question without options: all there is to answer it with. It is marked as the prompt box is,
- * over a footer of its own; under a question asked while Codex works it is not.
+ * over a footer of its own.
  * @param {readonly string[]} lines
- * @param {QuestionsBeside | undefined} beside
  * @returns {OptionList | undefined}
  */
-function openLineIn(lines, beside) {
-  const hasNoOptions = lines.some((line) => noOptionsFooter.test(line));
-  const at = lines.findLastIndex((line) => (beside === undefined ? hasNoOptions && line.startsWith(promptMark) : line === 'Type your answer'));
-  if (at === -1) return undefined;
-  return { options: [{ label: (lines[at] ?? '').replace(/^› /, '').trim(), current: true }], first: at, last: at };
+function openLineIn(lines) {
+  const at = lines.some((line) => noOptionsFooter.test(line)) ? lines.findLastIndex((line) => line.startsWith(promptMark)) : -1;
+  return at === -1 ? undefined : { options: [{ label: (lines[at] ?? '').slice(promptMark.length).trim(), current: true }], first: at, last: at };
 }
 
 /**
- * The numbered options around the chosen one, with the lines set in under each.
+ * The same under one asked while Codex works, where nothing marks it: the block of lines right over the keys, under the question.
+ * @param {readonly string[]} lines
+ * @returns {OptionList | undefined}
+ */
+function typedOver(lines) {
+  const keys = lines.findLastIndex((line) => line.startsWith(askedAtWork));
+  const last = lines.findLastIndex((line, at) => at < keys && line.trim() !== '');
+  const first = lines.findLastIndex((line, at) => at < last && line.trim() === '') + 1;
+  const block = lines.slice(first, last + 1);
+  // options with the cursor on none
+  if (block.some((line) => optionLine.test(line))) return undefined;
+  return { options: [{ label: block.map((line) => line.trim()).join(' '), current: true }], first, last };
+}
+
+/**
+ * The numbered options around the chosen one, with the lines set in under each, and with the arrows that tell of more.
  * @param {readonly string[]} lines
  * @returns {OptionList | undefined}
  */
 function optionsIn(lines) {
+  const isOption = (line = '') => optionLine.test(line) || optionWithoutNumber.test(line);
   // a note is marked as the chosen option is, between rules
-  const chosen = lines.findLastIndex((line, at) => line.startsWith(promptMark) && optionLine.test(line) && !ruleLine.test(lines[at - 1] ?? ''));
-  if (chosen === -1) return undefined;
-  const isPart = (line = '') => optionLine.test(line) || detailLine.test(line);
+  const chosen = lines.findLastIndex((line, at) => line.startsWith(promptMark) && isOption(line) && !ruleLine.test(lines[at - 1] ?? ''));
+  const isPart = (line = '') => isOption(line) || detailLine.test(line);
   let first = chosen;
   while (isPart(lines[first - 1])) first -= 1;
   // a line set in over the first option is the question's
-  while (!optionLine.test(lines[first] ?? '')) first += 1;
+  while (first < chosen && !optionLine.test(lines[first] ?? '')) first += 1;
   let last = chosen;
   while (isPart(lines[last + 1])) last += 1;
-  return { options: optionsOf(lines.slice(first, last + 1)), first, last };
+  const options = chosen === -1 ? [] : optionsOf(lines.slice(first, last + 1));
+  if (!options.some((option) => option.current)) return undefined;
+  // the arrow over them is no part of what is asked
+  return { options, first: lines[first - 1] === moreOver ? first - 1 : first, last, goesOn: lines[last + 1] === moreUnder };
 }
 
 /**
@@ -254,8 +320,8 @@ function optionsIn(lines) {
  * @param {readonly string[]} lines
  * @param {number} first — the line of the first option
  * @param {{ isSetApart: boolean }} question - isSetApart: asked while Codex works, it is all that is set in there
- * @returns {{ said: string[], whole: string }} — said: its lines, set in no more than they are among each other; whole: all of it, as
- *   it is drawn, with what is to be edited, which stands in the conversation over the question
+ * @returns {{ said: string[], whole: string, isPart: boolean }} — said: its lines, set in no more than they are among each other; whole:
+ *   all of it, as it is drawn, with what is to be edited, which stands in the conversation over the question; isPart: Codex leaves some out
  */
 function wordsOver(lines, first, { isSetApart }) {
   const end = lines.findLastIndex((line, at) => at < first && line.trim() !== '') + 1;
@@ -265,10 +331,14 @@ function wordsOver(lines, first, { isSetApart }) {
   const said = lines.slice(from, end).map((line) => line.replace(/^  /, '').trimEnd()).filter((line) => line !== '');
   return {
     // how many questions there are may stand at the end of the first line
-    said: said.map((line, at) => (at === 0 ? line.replace(/\s{2,}\d+ of \d+$/, '') : line)),
+    said: said.map((line, at) => (at === 0 ? line.replace(/\s{2,}\d+ of \d+$/, '') : line.replace(restLeftOut, toldOfRest))),
     whole: lines.slice(aboutEdits.test(lines[from] ?? '') ? edge : from, end).join('\n'),
+    isPart: said.some((line) => restLeftOut.test(line)),
   };
 }
+
+/** What the page is told of a command it has a part of alone. @param {string} _ @param {string} count @param {string} letter */
+const toldOfRest = (_, count, letter) => `Only a part of it is shown here: it has ${count} lines. Ctrl+${letter.toUpperCase()} shows them all in the terminal.`;
 
 /**
  * The ways on from a question asked while Codex works, which has keys of its own for them: Esc would stop the turn.
@@ -281,17 +351,24 @@ function waysFromAsync({ previous, next }) {
 }
 
 /**
+ * The options on these lines. Those without a number come after the ninth.
  * @param {readonly string[]} lines
  * @returns {ScreenOption[]}
  */
 function optionsOf(lines) {
   /** @type {ScreenOption[]} */
   const options = [];
+  /** Whether the next option may have no number: what a tenth with one goes on with is set in as far. */
+  let isPastNumbers = false;
   for (const line of lines) {
-    const [, mark, number, label] = optionLine.exec(line) ?? [];
-    const [, detail] = detailLine.exec(line) ?? [];
     const previous = options.at(-1);
-    if (number !== undefined && label !== undefined) options.push({ number, ...labelAndDetail(label.trim()), current: mark === '›' });
+    const [, mark, number, label] = optionLine.exec(line) ?? [];
+    const [, markAlone, name] = (isPastNumbers ? optionWithoutNumber.exec(line) : null) ?? [];
+    const [, detail] = detailLine.exec(line) ?? [];
+    if (number !== undefined && label !== undefined) {
+      options.push({ number, ...labelAndDetail(label.trim()), current: mark === '›' });
+      isPastNumbers = number === '9';
+    } else if (name !== undefined) options.push({ ...labelAndDetail(name.trim()), current: markAlone === '›' });
     else if (detail !== undefined && previous !== undefined) options[options.length - 1] = { ...previous, detail: [previous.detail, detail.trim()].filter(Boolean).join(' ') };
   }
   return options;
@@ -304,8 +381,8 @@ function optionsOf(lines) {
  * @returns {string | undefined}
  */
 export function codexInputBox(screen) {
-  if (questionFooter(screen) !== undefined || asksInPlanMode(screen)) return undefined;
   const lines = screen.split('\n');
+  if (questionFooter(screen) !== undefined || endsInAnsweringKeys(lines) || askedOver(lines) !== undefined) return undefined;
   const top = lines.findLastIndex(isBoxLine);
   if (top === -1) return undefined;
   // Recent Codex draws rules around the box. Blank lines between them belong to a pasted draft.
@@ -314,10 +391,11 @@ export function codexInputBox(screen) {
   const under = end === -1 ? [] : lines.slice(end);
   // an open-ended question's line is marked as the box is, its own footer under it
   if (under.some((line) => noOptionsFooter.test(line))) return undefined;
-  // so is a picker's chosen option — "› 1. Update now": the box, a numbered list typed into it, has its rules around it, or —
+  // so is a picker's chosen option — "› 1. Update now", or one with no number: the box, a list typed into it, has its rules around it, or —
   // the keys at the other column, or an earlier Codex — its footer under it
   const isRuled = bottom !== -1 && ruleLine.test(lines[top - 1] ?? '');
-  if (/^\d+\. /.test(lines[top]?.slice(promptMark.length) ?? '') && !isRuled && !under.some((line) => boxFooter.test(line))) return undefined;
+  const isOption = optionLine.test(lines[top] ?? '') || optionWithoutNumber.test(lines[top] ?? '');
+  if (isOption && !isRuled && !under.some((line) => boxFooter.test(line))) return undefined;
   const [first = '', ...further] = lines.slice(top, end === -1 ? undefined : end);
   const typed = (first.startsWith('!') ? '!' : '') + first.slice(promptMark.length);
   return [typed, ...further.map((line) => line.replace(/^ {2}/, ''))].map((line) => line.trimEnd()).join('\n');
@@ -358,11 +436,21 @@ const reverseVideo = /\u001b\[7m(.*?)\u001b\[(?:0|27)m/gs;
  * The prompt Codex shows browsed while it browses its prompts to rewind to one: the one drawn in reverse video — a
  * long one on its lines in turn. None without one.
  * @param {string} styled — the screen with its styles: herdr's read in ansi
- * @returns {string | undefined}
+ * @returns {{ text: string, isWhole: boolean } | undefined} — isWhole: false of one taller than the room over the box, its
+ *   beginning out of view, or its end
  */
 export function codexBrowsedPrompt(styled) {
-  const parts = [...styled.matchAll(reverseVideo)].map((match) => (match[1] ?? '').replace(/\u001b\[[0-9;]*m/g, '').trim());
-  return parts.length === 0 ? undefined : parts.join(' ');
+  const parts = [...styled.matchAll(reverseVideo)];
+  const [first] = parts;
+  const last = parts.at(-1);
+  if (first === undefined || last === undefined) return undefined;
+  const plain = (/** @type {string} */ text) => text.replace(/\u001b\[[0-9;]*m/g, '');
+  const lines = codexColumns(plain(styled)).main.split('\n');
+  const lineAt = (/** @type {number} */ place) => styled.slice(0, place).split('\n').length - 1;
+  const hasBeginning = /^\s*›/.test(lines[lineAt(first.index)] ?? '');
+  // one that ends in view has its answer under it, or what Codex says in its place
+  const under = lines.slice(lineAt(last.index + last[0].length) + 1).find((line) => line.trim() !== '');
+  return { text: parts.map((part) => plain(part[1] ?? '').trim()).join(' '), isWhole: hasBeginning && !isBoxRule(under ?? '') };
 }
 
 /**
@@ -410,8 +498,8 @@ const dividerDrift = 2;
 
 /**
  * Codex's screen as two, where it draws a side conversation — its /btw — beside the thread it forks: the thread's lines
- * left of the divider, the side conversation's right of it, and which of them takes the keys — the one Codex draws its
- * box between rules in. A screen with no divider is the thread's alone.
+ * left of the divider, the side conversation's right of it, and which of them takes the keys. A screen with no divider is the
+ * thread's alone.
  * @param {string} screen
  * @returns {{ main: string, side: string | undefined, focus: 'main' | 'side' }}
  */
@@ -423,8 +511,20 @@ export function codexColumns(screen) {
     const at = barNear(line, column);
     return at === -1 ? { main: line.trimEnd(), side: '' } : { main: line.slice(0, at).trimEnd(), side: line.slice(at + 1).trimEnd() };
   });
+  const main = parts.map((part) => part.main).join('\n');
   const side = parts.map((part) => part.side).join('\n');
-  return { main: parts.map((part) => part.main).join('\n'), side, focus: boxBetweenRules(side) ? 'side' : 'main' };
+  return { main, side, focus: sideHasKeys(main, side) ? 'side' : 'main' };
+}
+
+/**
+ * Whether the keys go to the side conversation: Codex draws rules about the box they go to; and what it asks — a list to pick
+ * from as well — stands in the place of that box, which keeps the keys till it is answered, the other box in view without rules.
+ * @param {string} main
+ * @param {string} side
+ */
+function sideHasKeys(main, side) {
+  if (boxBetweenRules(side)) return true;
+  return !boxBetweenRules(main) && codexInputBox(main) !== undefined && codexInputBox(side) === undefined;
 }
 
 /**
@@ -463,5 +563,10 @@ function barNear(line, column) {
 function boxBetweenRules(column) {
   const lines = column.split('\n');
   const top = lines.findLastIndex(isBoxLine);
-  return top > 0 && /^─{3,}/.test(lines[top - 1] ?? '');
+  return top > 0 && isBoxRule(lines[top - 1] ?? '');
+}
+
+/** @param {string} line */
+function isBoxRule(line) {
+  return /^─{3,}/.test(line);
 }

@@ -4,9 +4,11 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { overShell, shellAtPrompt, succeeded } from './herdr.js';
 
-/** A shell shows its prompt within a few seconds — a new tab's, and one an agent was ended over. */
+/** A shell an agent was ended over shows its prompt within a few seconds. */
 export const shellStepMs = 150;
 export const shellLooks = 30;
+/** A new one may take longer: a computer just started reads its start-up files for the first time. */
+const promptLooks = 100;
 
 /**
  * @param {import('./composer.js').RunHerdr} herdr
@@ -19,23 +21,34 @@ export function paneShell(herdr, pane) {
     const info = await processes();
     return succeeded(info) ? overShell(info.json) : [];
   };
+  /** The shell shows something, its prompt, and nothing runs over it: what it starts with, an agent on its way out. */
+  const atItsPrompt = async () => {
+    for (let look = 0; look < promptLooks; look++) {
+      const screen = await herdr(['pane', 'read', pane, '--source', 'visible', '--format', 'text']);
+      if (screen.ok && screen.text.trim() !== '' && (await running()).length === 0) return true;
+      await delay(shellStepMs);
+    }
+    return false;
+  };
   return {
     running,
     /**
-     * A command typed once the shell shows its prompt — what is typed before it may be lost — and Enter.
+     * A command typed at the shell's prompt, and Enter. What is typed before may be lost, or taken by what runs over the shell.
      * @param {string} command
-     * @returns {Promise<number | undefined>} — when, ms; none: herdr did not take the keys
+     * @returns {Promise<number | undefined>} — when, ms; none: the prompt never came, or herdr did not take the keys
      */
     async run(command) {
-      for (let look = 0; look < shellLooks; look++) {
-        const screen = await herdr(['pane', 'read', pane, '--source', 'visible', '--format', 'text']);
-        if (screen.ok && screen.text.trim() !== '') break;
-        await delay(shellStepMs);
-      }
+      if (!(await atItsPrompt())) return undefined;
       const at = Date.now();
       const taken = succeeded(await herdr(['pane', 'send-text', pane, command])) && succeeded(await herdr(['pane', 'send-keys', pane, 'enter']));
       return taken ? at : undefined;
     },
+    /**
+     * A line someone left unfinished at the prompt given up, as Ctrl+C does it in every shell: it stays in view, and is not run
+     * with the command typed next.
+     * @returns {Promise<boolean>} — false: herdr did not take the key
+     */
+    giveUpLine: async () => succeeded(await herdr(['pane', 'send-keys', pane, 'ctrl+c'])),
     /** @returns {Promise<boolean | undefined>} — whether nothing runs over the shell; none: herdr does not tell */
     async isAtPrompt() {
       const info = await processes();

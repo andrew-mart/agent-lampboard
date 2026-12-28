@@ -406,20 +406,22 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   }
 
   /**
-   * Finds the files that hold a Codex session's whole conversation. The file of a fork has only what was said in it since.
+   * Finds the files that hold a Codex session's whole conversation, as they are now: a session may have gone on in another one
+   * since the list was read. The file of a fork has only what was said in it since.
    * @param {string} id
    * @param {number} [end] The byte of its file to stop at.
    * @returns {Promise<import('./joined.js').Parts | undefined>} Nothing if they do not tell where it was forked.
    */
   async function codexConversation(id, end) {
-    const file = await find(id);
+    const file = (await filesFor(id)).find((one) => one.id === id);
     if (file?.agent !== 'codex') return undefined;
-    const [first, ...later] = file.parts;
+    const parts = await partsOf(file.path);
+    const [first, ...later] = parts;
     // of a session that has gone on in another file since it is not told which one it was forked in
     if (end !== undefined && later.length > 0) return undefined;
     /** @type {import('./joined.js').Parts} */
-    const itself = end === undefined ? file.parts : [{ ...first, end }];
-    const from = codexForkedFrom((await readLineAt(file.parts, 0).catch(() => undefined)) ?? '');
+    const itself = end === undefined ? parts : [{ ...first, end }];
+    const from = codexForkedFrom((await readLineAt(parts, 0).catch(() => undefined)) ?? '');
     if (from === undefined) return itself;
     const before = await codexConversation(from.thread, from.end);
     return before === undefined ? undefined : [...before, ...itself];

@@ -143,7 +143,7 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
       const agent = tab.runs;
       if (command === 'process-info') {
         const running = agent === undefined ? [] : [{ pid: agent.pid, argv: agent.session.argv ?? [agent.session.agent] }];
-        const shell = tab.innerShell === undefined ? { pid: tab.shell } : { pid: tab.innerShell, name: 'bash', argv: ['bash', '--norc'] };
+        const shell = tab.innerShell === undefined ? { pid: tab.shell, name: 'bash', argv: ['-bash'] } : { pid: tab.innerShell, name: 'bash', argv: ['bash', '--norc'] };
         return told({ process_info: { pane_id: tab.pane, shell_pid: tab.shell, foreground_processes: [...(agent === undefined || !hasJobControl ? [shell] : []), ...running] } });
       }
       if (agent === undefined) return toShell(tab, args);

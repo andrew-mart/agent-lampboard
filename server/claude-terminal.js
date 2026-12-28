@@ -1,12 +1,12 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
-import { settleOn, squash } from './agent-terminal.js';
+import { settleOn } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { clearDraft, putIntoBox, sendTyped, takeOutOneOf, takeQueueOut } from './prompt-box.js';
+import { clearDraft, isInBox, sendTyped, takeOut, takeQueueOut, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
 import { driveStop } from './stop.js';
 
@@ -21,8 +21,9 @@ import { driveStop } from './stop.js';
  * A text is typed: of one pasted, longer than three lines, the model is told it was pasted, and a picture's path pasted
  * turns into the picture. A \ right before Enter is taken for a line break: a space parts the last one of a text from it.
  * @param {import('./agent-terminal.js').PaneTerminal} pane
+ * @param {number | undefined} waitingSince — when it began to wait for an answer, if it waits for one and tells since when
  */
-function claudeTerminal(pane) {
+function claudeTerminal(pane, waitingSince) {
   return {
     ...pane,
     async read() {
@@ -36,7 +37,14 @@ function claudeTerminal(pane) {
       const whole = text.endsWith('\\') ? `${text} ` : text;
       return holdsKeys(text) ? pane.paste(whole) : pane.type(whole);
     },
-    box: claudeBox,
+    box: {
+      ...claudeBox,
+      /** @param {string} screen */
+      dialogOf(screen) {
+        const asked = choiceDialog(screen);
+        return asked === undefined ? undefined : { ...asked, since: waitingSince };
+      },
+    },
   };
 }
 
@@ -58,18 +66,18 @@ function takesKeysOn(screen) {
 }
 
 /** @type {import('./composer.js').ComposedAgent} */
-export function claudeSession(pane, { status }) {
-  const terminal = claudeTerminal(pane);
+export function claudeSession(pane, { status, statusSince }) {
+  const terminal = claudeTerminal(pane, status === 'waiting' ? statusSince : undefined);
   return {
     pane: terminal.pane,
     async look() {
       const screen = await terminal.read();
       // its queue is in its transcript, and shows in the page's feed
-      return { status, dialog: screen === undefined ? undefined : choiceDialog(screen), queued: [] };
+      return { status, dialog: screen === undefined ? undefined : terminal.box.dialogOf(screen), queued: [] };
     },
-    send: (prompt) => (prompt === '/model' ? openPicker(terminal) : sendPrompt(terminal, prompt)),
-    sendNow: (prompt) => sendNow(terminal, prompt),
-    takeOut: (texts) => takeOutOneOf(terminal, texts),
+    send: (prompt, how) => (prompt === '/model' ? openPicker(terminal) : sendPrompt(terminal, prompt, how)),
+    sendNow: (prompt, how) => sendNow(terminal, prompt, how),
+    takeOut: (text) => takeOut(terminal, text),
     takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
     clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, draftOf),
     btw: (question) => driveBtw(terminal, question),
@@ -88,10 +96,11 @@ export function claudeSession(pane, { status }) {
  * A prompt into the box, then Enter: Claude Code queues it itself while it works.
  * @param {ClaudeTerminal} terminal
  * @param {string} prompt
+ * @param {{ wasLeft: boolean }} how
  * @returns {Promise<Sent>}
  */
-async function sendPrompt(terminal, prompt) {
-  const typed = await typePrompt(terminal, prompt);
+async function sendPrompt(terminal, prompt, how) {
+  const typed = await typePrompt(terminal, prompt, how);
   return typed.ok ? sendTyped(terminal, prompt, 'enter') : typed;
 }
 
@@ -101,13 +110,14 @@ async function sendPrompt(terminal, prompt) {
  * Claude reads the messages in the same turn; otherwise the turn is stopped and they go next.
  * @param {ClaudeTerminal} terminal
  * @param {string} prompt — none: the queue goes alone
+ * @param {{ wasLeft: boolean }} how
  * @returns {Promise<Sent>}
  */
-async function sendNow(terminal, prompt) {
+async function sendNow(terminal, prompt, how) {
   // into the box without Enter: Enter would only queue it as well
-  const ready = prompt === '' ? await freeBox(terminal) : await typePrompt(terminal, prompt);
+  const ready = prompt === '' ? await freeBox(terminal) : await typePrompt(terminal, prompt, how);
   if (!ready.ok) return ready;
-  return (await terminal.keys('ctrl+x')) && (await terminal.keys('ctrl+s')) ? { ok: true } : { ok: false, error: 'send-failed' };
+  return (await terminal.keys('ctrl+x')) && (await terminal.keys('ctrl+s')) ? { ok: true } : { ok: false, error: 'send-failed', isTyped: true };
 }
 
 /**
@@ -116,15 +126,16 @@ async function sendNow(terminal, prompt) {
  * sends follows only once the prompt stands there.
  * @param {ClaudeTerminal} terminal
  * @param {string} prompt
+ * @param {{ wasLeft: boolean }} how
  * @returns {Promise<Sent>}
  */
-async function typePrompt(terminal, prompt) {
+async function typePrompt(terminal, prompt, how) {
   const free = await freeBox(terminal);
   if (!free.ok) return free;
-  const held = shownInBox(free.screen) ?? '';
+  if (isInBox(terminal.box, free.screen, prompt, how)) return { ok: true };
   // behind the ! of a shell command, alone in the box even, the prompt would run
-  if (held.startsWith('!') && squash(held) !== squash(prompt)) return { ok: false, error: 'box-not-empty' };
-  return putIntoBox(terminal, prompt, held);
+  if (shownInBox(free.screen)?.startsWith('!') === true) return { ok: false, error: 'box-not-empty' };
+  return typeIntoBox(terminal, prompt);
 }
 
 /**

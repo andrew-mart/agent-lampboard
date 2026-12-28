@@ -5,7 +5,7 @@
 // meanwhile, or taken back by the agent, and another asked in its place. A key goes there only right after a look that shows
 // the question it answers, and the cursor on what the key is for.
 import { createHash } from 'node:crypto';
-import { briefLooks, settleOn, showsEndOf } from './agent-terminal.js';
+import { briefLooks, hasDrawn, lettersDrawn, settleOn } from './agent-terminal.js';
 import { isWhereMeant } from './dialog-steps.js';
 
 /**
@@ -32,7 +32,7 @@ const answerStepMs = 150;
  * @returns {import('../public/model/dialog.js').Dialog}
  */
 export function toldOf(asked) {
-  const { lines, options, effort, ways, sessionOnly } = asked;
+  const { lines, options, effort, ways, sessionOnly, isPart } = asked;
   return {
     id: idOf(asked),
     lines,
@@ -40,6 +40,7 @@ export function toldOf(asked) {
     effort: effort && { ...effort, levels: effort.levels.map(({ steps, ...level }) => level) },
     ways: ways.map(({ steps, ...way }) => way),
     sessionOnly: sessionOnly === true,
+    isPart,
   };
 }
 
@@ -123,23 +124,28 @@ async function shownAfter(terminal, { asked, words }, { before, key, next }) {
   /** @param {string} screen */
   const isReady = (screen) => {
     const now = terminal.box.dialogOf(screen);
-    if (now !== undefined && asksStill(now, asked) && isWhereMeant(now, { asked, before, key, next })) return true;
-    return key === 'words' && holdsWords(terminal, screen, words);
+    if (now === undefined) return key === 'words' && holdsWords(terminal, screen, words);
+    return asksStill(now, asked) && isWhereMeant(now, { asked, before, key, next });
   };
   const screen = await settleOn(terminal, isReady, briefLooks);
   // with one's own words alone in view the question is what it was
   return screen === undefined ? undefined : terminal.box.dialogOf(screen) ?? before;
 }
 
+/** So many letters tell one's own words from an answer of the next question that begins as they do. */
+const tellingLetters = 24;
+
 /**
- * Whether own words stand where they were typed: long ones push the question they answer out of a small screen. Not in the
- * prompt box, back in the question's place: Enter would send them as a prompt.
+ * Whether own words stand where they were typed, the question they answer out of view: long ones push it off a small screen. All that is in
+ * view on their line has to be of them. Not in the prompt box, back in the question's place: Enter would send them as a prompt.
  * @param {AgentTerminal} terminal
  * @param {string} screen
  * @param {string} words
  */
 function holdsWords(terminal, screen, words) {
-  return terminal.box.textIn(screen) === undefined && showsEndOf(screen, words);
+  if (terminal.box.textIn(screen) !== undefined) return false;
+  const typed = terminal.box.ownWordsIn?.(screen) ?? '';
+  return lettersDrawn(typed) >= tellingLetters && hasDrawn(words, typed);
 }
 
 /**

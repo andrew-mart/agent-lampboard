@@ -5,8 +5,9 @@
 
 /**
  * @typedef {import('../server/composer.js').HerdrReply} HerdrReply
- * @typedef {{ at: number, what: 'refused' | 'asked' | 'asked, drawn late' | 'asked before' }} Trouble — at: which of the things
- *   sent it comes with, the first one 1; refused: herdr does not take it; asked: the agent takes it and at once asks whether
+ * @typedef {{ at: number, what: 'refused' | 'unanswered' | 'asked' | 'asked, drawn late' | 'asked before' }} Trouble — at: which of the
+ *   things sent it comes with, the first one 1; refused: herdr does not take it; unanswered: it does, and the agent, but herdr's
+ *   answer is lost on the way; asked: the agent takes it and at once asks whether
  *   to run a command; drawn late: a tenth of a second passes before its screen shows either; before: it asks first, and what
  *   was sent comes into the question
  */
@@ -101,6 +102,7 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
     if (comes === 'asked before') question = commandQuestion('npm test');
     take();
     if (comes === 'asked' || comes === 'asked, drawn late') question = commandQuestion('npm test');
+    if (comes === 'unanswered') return { ok: false, error: 'herdr did not answer', missing: false, isLost: true };
     return { ok: true, json: { result: { type: 'ok' } }, text: '' };
   };
   return {
@@ -115,7 +117,9 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
       if (command === 'read') return { ok: true, json: undefined, text: earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open()) };
       if (command === 'send-keys') return take(counted(rest), () => { for (const key of rest) press(key, open()); });
       const text = rest.join(' ');
-      return take(text, () => (command === 'paste-text' ? paste : type)(text, open()));
+      // what comes within the marks of a paste is one, whoever put them there
+      const marked = /^\u001b\[200~([^]*?)\u001b\[201~$/.exec(text)?.[1];
+      return take(marked ?? text, () => (command === 'paste-text' || marked !== undefined ? paste : type)(marked ?? text, open()));
     },
   };
 }
@@ -159,6 +163,28 @@ export function deafAfter(agent, sent) {
       if (args[1] === 'read' || agent.sent.length < sent) return agent.run(args);
       if (++lost > 50) throw new Error('sent to for good, though it takes nothing');
       return { ok: true, json: undefined, text: '' };
+    },
+  };
+}
+
+/**
+ * An agent in whose terminal something is done right after so many things were sent to it; none: after the first look.
+ * @param {SimulatedAgent} agent
+ * @param {number} sent
+ * @param {() => void} done
+ * @returns {SimulatedAgent}
+ */
+export function meanwhile(agent, sent, done) {
+  let isDone = false;
+  return {
+    ...agent,
+    async run(args) {
+      const reply = await agent.run(args);
+      if (!isDone && agent.sent.length === sent) {
+        isDone = true;
+        done();
+      }
+      return reply;
     },
   };
 }
@@ -218,19 +244,26 @@ const keysIn = (text) => (/^\S*(?:\n|$)/.test(text) ? text.split('\n').filter((l
 
 /**
  * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
- * how many are out of view, none of them marked; a shell command with its ! in the mark's place. A letter and an accent of its
- * own show as the one letter they make. The rule over it ends in the session's name, if it was given one.
+ * how many are out of view, none of them marked; a shell command with its ! in the mark's place, on the first line in view of a
+ * tall one. A letter and an accent of its own show as the one letter they make. The rule over it ends in the session's name, if it
+ * was given one.
  * @param {string} text
  * @param {string | undefined} name
  */
 function claudeBox(text, name) {
-  const lines = text.normalize('NFC').split('\n');
+  const forTheShell = text.startsWith('!');
+  const lines = (forTheShell ? text.slice(1) : text).normalize('NFC').split('\n');
   const out = Math.max(0, lines.length - linesInView);
-  const shell = text.startsWith('!');
   const [first = '', ...rest] = lines.slice(out);
-  const marked = out > 0 ? `  ${first}` : shell ? `! ${first.slice(1)}` : `❯ ${first}`;
+  const mark = out > 0 ? ' ' : '❯';
   const top = name === undefined ? rule : `${'─'.repeat(37)} ${name} ─`;
-  return [out > 0 ? `─── ↑ ${out} more ${'─'.repeat(37)}` : top, marked.trimEnd(), ...rest.map((line) => `  ${line}`), rule, shell ? '  ! for shell mode' : '  ⏵⏵ auto mode on'];
+  return [
+    out > 0 ? `─── ↑ ${out} more ${'─'.repeat(37)}` : top,
+    `${forTheShell ? '!' : mark} ${first}`.trimEnd(),
+    ...rest.map((line) => `  ${line}`),
+    rule,
+    forTheShell ? '  ! for shell mode' : '  ⏵⏵ auto mode on',
+  ];
 }
 
 /** How the rewind's confirmation shows a message: three rows of it at most. @param {string} message */
@@ -485,7 +518,7 @@ const codexAnswers = new Map([['y', '1'], ['n', '2']]);
 
 /**
  * Codex at its prompt box, a side conversation beside its thread or none: the keys go to one of the two, its box drawn
- * between rules. What it asks stands in the place of the box that has the keys.
+ * between rules, with a hint while it is empty. What it asks stands in the place of the box that has the keys.
  * @param {object} [start]
  * @param {string} [start.box] - of the thread
  * @param {readonly string[]} [start.queue]
@@ -522,6 +555,11 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     // the hint about shortcuts stands under an empty box alone
     return boxes.thread !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack];
   };
+  /** How its queue shows a message: three lines of it at most. @param {string} text */
+  const followUp = (text) => {
+    const lines = text.split('\n');
+    return boxLines('  ↳', [...lines.slice(0, 3), ...(lines.length > 3 ? ['…'] : [])].join('\n  '));
+  };
   /** What it says of its turn over the box. */
   const turn = () => {
     if (!isAtWork) return [];
@@ -532,7 +570,8 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   /** A command for the shell has its ! in the mark's place. @param {'thread' | 'side'} which */
   const boxOf = (which) => {
     const hint = which === 'thread' ? 'Ask Codex to do anything' : 'Ask a follow-up question';
-    const text = (boxes[which] === '' ? hint : boxes[which].replace(/^!/, '')).split('\n');
+    const empty = focus === which ? hint : '';
+    const text = (boxes[which] === '' ? empty : boxes[which].replace(/^!/, '')).split('\n');
     // of a draft with more lines the first one in view has an ↑ at its edge
     const [first = '', ...rest] = text.slice(-linesInView);
     const lines = boxLines(boxes[which].startsWith('!') ? '!' : '›', [text.length > linesInView ? `${first.padEnd(26)}  ↑` : first, ...rest].join('\n'));
@@ -545,8 +584,8 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     backtrack === 'reverted' ? '• Conversation reverted to this point. File changes are unchanged.' : '• Tomatoes',
     '',
     ...turn(),
-    ...(queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.map((text) => `  ↳ ${text}`), '    shift+← edit last queued message']),
-    ...(question !== undefined ? asking(question) : asks && own.isOpen() ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
+    ...(queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.flatMap(followUp), '    shift+← edit last queued message']),
+    ...(question !== undefined ? asking(question) : asks && own.isOpen() && focus === 'thread' ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
   ];
   /** @param {Question | undefined} question */
   const side = (question) => {
@@ -564,7 +603,8 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     else if (key === 'esc' && isAtWork && !isStopped) isStopped = true;
     else if (backtrack !== 'none' && key === 'enter') [backtrack, boxes.thread] = ['reverted', prompt];
     else if (key === 'esc') backtrack = backtrack === 'none' ? 'primed' : backtrack === 'primed' ? 'browsing' : 'none';
-    else if (key === 'shift+left' && boxes.thread === '') boxes.thread = queue.pop() ?? '';
+    // in the place of whatever the box holds
+    else if (key === 'shift+left' && queue.length > 0) boxes.thread = queue.pop() ?? '';
     else pressInBox(key, 'thread');
   };
   /** @param {string} key @param {'thread' | 'side'} which */
@@ -586,13 +626,14 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     {
       screen: (question) => (sideOpen ? beside(thread(focus === 'thread' ? question : undefined), side(focus === 'side' ? question : undefined)) : thread(question)).join('\n'),
       press(key, question) {
+        // what stands in the place of a box keeps the keys there
         if (question !== undefined) question.press(key);
-        else if (key === switchKey) focus = sideOpen && focus === 'thread' ? 'side' : 'thread';
         else if (archiving !== 'none') {
           if (key === 'enter' && archiving === 'archive') [sideOpen, focus] = [false, 'thread'];
           archiving = key === 'right' ? 'archive' : 'none';
-        } else if (focus === 'side') pressInBox(key, 'side');
-        else if (asks && own.isOpen()) own.press(key);
+        } else if (asks && own.isOpen() && focus === 'thread') own.press(key);
+        else if (key === switchKey) focus = sideOpen && focus === 'thread' ? 'side' : 'thread';
+        else if (focus === 'side') pressInBox(key, 'side');
         else pressInThread(key);
       },
       type(text, question) {

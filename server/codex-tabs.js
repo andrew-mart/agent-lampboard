@@ -2,7 +2,8 @@
 // Codex in herdr's tabs: which thread each pane runs (codex-live.js), whether it is at work or done though herdr has it at
 // rest, and how a thread is started, gone on with and ended there.
 import { setTimeout as delay } from 'node:timers/promises';
-import { codexPanes, threadInFront } from './codex-live.js';
+import { isSessionId } from '../public/model/ids.js';
+import { codexPanes, threadsFitting } from './codex-live.js';
 import { showsWorking } from './codex-screen.js';
 import { foregroundArguments, paneTitle, succeeded, terminalOf } from './herdr.js';
 import { paneShell, shellLooks, shellStepMs } from './pane-shell.js';
@@ -10,6 +11,7 @@ import { paneShell, shellLooks, shellStepMs } from './pane-shell.js';
 /**
  * @typedef {import('./herdr.js').Pane} Pane
  * @typedef {import('./codex-live.js').LiveThread} LiveThread
+ * @typedef {import('./codex-live.js').StartedWith} StartedWith
  */
 
 const program = 'codex';
@@ -53,26 +55,25 @@ export function codexInTabs({ command, threads }, { herdr, state, sessions: { co
     return found;
   }
 
-  /** The panes at the last look, and what was known of the Codex in each. @type {{ panes: readonly Pane[], started: ReadonlyMap<string, number>, resumed: ReadonlyMap<string, string> }} */
-  let last = { panes: [], started: new Map(), resumed: new Map() };
+  /** The panes at the last look, and what was known of the Codex in each. @type {{ panes: readonly Pane[], started: ReadonlyMap<string, number>, startedWith: ReadonlyMap<string, StartedWith> }} */
+  let last = { panes: [], started: new Map(), startedWith: new Map() };
 
   /**
-   * Which thread each pane runs. Where its title names several that may be in front there, its terminal is asked.
+   * Which thread each pane runs. Where its title names several, its terminal is asked which it shows.
    * @param {readonly Pane[]} panes
    */
   async function threadsIn(panes) {
     const open = await threads();
-    const known = { started: last.started, resumed: last.resumed, history: await state.history.all() };
+    const known = { started: last.started, startedWith: last.startedWith, history: await state.history.all() };
     const { sessions, doubtful } = codexPanes(panes, open, known);
     if (doubtful.length === 0) return { open, sessions };
-    /** @type {Map<string, string>} */
-    const inFront = new Map();
-    await Promise.all(doubtful.map(async ({ pane, threads: possible }) => {
+    /** @type {Map<string, readonly string[]>} */
+    const mayShow = new Map();
+    await Promise.all(doubtful.map(async ({ pane, threads: named }) => {
       const lately = await herdr(['pane', 'read', pane.paneId, '--source', 'recent', '--lines', String(mostLines), '--format', 'text']);
-      const shown = lately.ok ? await threadInFront(lately.text, possible, codexPrompts) : undefined;
-      if (shown !== undefined) inFront.set(pane.paneId, shown);
+      mayShow.set(pane.paneId, await threadsFitting(lately.ok ? lately.text : '', named, codexPrompts));
     }));
-    return { open, sessions: codexPanes(panes, open, { ...known, inFront }).sessions };
+    return { open, sessions: codexPanes(panes, open, { ...known, mayShow }).sessions };
   }
 
   /**
@@ -96,13 +97,13 @@ export function codexInTabs({ command, threads }, { herdr, state, sessions: { co
     async look(panes, fronts) {
       const started = startsIn(panes);
       const codexOnes = panes.filter((pane) => pane.agent === 'codex');
-      /** @type {Map<string, string>} */
-      const resumed = new Map();
+      /** @type {Map<string, StartedWith>} */
+      const startedWith = new Map();
       for (const pane of codexOnes) {
-        const thread = resumedBy(foregroundArguments((await fronts.of(pane))?.info));
-        if (thread !== undefined) resumed.set(pane.paneId, thread);
+        const how = startedBy(foregroundArguments((await fronts.of(pane))?.info));
+        if (how !== undefined) startedWith.set(pane.paneId, how);
       }
-      last = { panes, started, resumed };
+      last = { panes, started, startedWith };
       // Codex's threads are looked at only while a pane runs Codex
       const { open, sessions } = codexOnes.length > 0 ? await threadsIn(panes) : { open: [], sessions: new Map() };
       const atRest = codexOnes.filter((pane) => pane.status !== 'working' && pane.status !== 'blocked').map((pane) => pane.paneId);
@@ -146,13 +147,15 @@ export function codexInTabs({ command, threads }, { herdr, state, sessions: { co
 }
 
 /**
- * The thread a Codex was started to resume — `codex resume <id>` — by the arguments of what runs in front of its pane.
+ * What a Codex was started with — `codex resume <id>`, `codex fork <id>` — by the arguments of what runs in front of its pane.
  * @param {readonly string[]} args
- * @returns {string | undefined}
+ * @returns {StartedWith | undefined} — none: with neither, or with no thread told, to pick one from a list
  */
-function resumedBy(args) {
-  const at = args.indexOf('resume');
-  return at === -1 ? undefined : args[at + 1];
+function startedBy(args) {
+  const at = args.findIndex((arg) => arg === 'resume' || arg === 'fork');
+  const thread = args[at + 1];
+  if (at === -1 || thread === undefined || !isSessionId(thread)) return undefined;
+  return args[at] === 'resume' ? { resumed: thread } : { forked: thread };
 }
 
 /**

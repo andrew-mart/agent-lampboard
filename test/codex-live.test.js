@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
-import { codexPanes, createCodexThreads, threadInFront } from '../server/codex-live.js';
+import { codexPanes, createCodexThreads, threadsFitting } from '../server/codex-live.js';
 
 /**
  * @param {string} paneId
@@ -168,46 +168,54 @@ test('codexPanes_Should_GivePaneTheThread_When_ItsTitleHasTheMarkOfAQuestion', (
   assert.deepEqual(titles.map((title) => [...codexPanes([paneOf(title)], [beans], { history }).sessions]), titles.map(() => [['w1:p1', 'thread-beans']]));
 });
 
-// One Codex holds a thread and its fork open, both of one name. Where each was seen last, or what a Codex was started to resume,
-// tells two tabs apart; of two threads that may be in the same tab it tells nothing. What the terminals show is asked then
-test('codexPanes_Should_LeaveOpen_WhichOfTwoThreadsOfOneNameIsInFront', () => {
+// A thread and its fork have one name. Which of them a tab runs is told by the conversation in its terminal; where that is no answer,
+// by what Codex was started with there; and one that is told in another tab is not in this one. Where they were seen before is no
+// answer: they may have been opened again the other way round
+test('codexPanes_Should_TellThreadsOfOneNameApart_ByTheConversationInTheirTerminals_ThenByWhatTheyWereStartedWith', () => {
   const named = { cwd: '/home/ann/garden', name: 'Water the beans', activeAt: 1 };
   const [first, copy, fork] = [{ ...named, id: 'first' }, { ...named, id: 'copy' }, { ...named, id: 'fork' }];
   const paneOf = (/** @type {string} */ paneId, /** @type {string} */ terminal) => ({ ...codexPane(paneId, '/home/ann/garden', 'Water the beans | garden'), terminal });
   const [one, other] = [paneOf('w1:p1', 'term_1'), paneOf('w1:p2', 'term_2')];
   const seenIn = (/** @type {string} */ terminal) => ({ workspace: 'Garden', tab: '1', earlierTabs: [], terminal, folder: '/home/ann/garden', firstSeen: 1, lastSeen: 2, open: true, note: undefined });
   const history = { first: seenIn('term_1'), copy: seenIn('term_2') };
+  /** @param {Record<string, readonly string[]>} panes */
+  const showing = (panes) => ({ history, mayShow: new Map(Object.entries(panes)) });
   /** @param {Parameters<typeof codexPanes>} asked */
   const told = (...asked) => {
     const { sessions, doubtful } = codexPanes(...asked);
-    return { sessions: Object.fromEntries(sessions), doubtful: Object.fromEntries(doubtful.map(({ pane, threads }) => [pane.paneId, threads.map(({ id }) => id)])) };
+    return { sessions: Object.fromEntries(sessions), toAsk: Object.fromEntries(doubtful.map(({ pane, threads }) => [pane.paneId, threads.map(({ id }) => id)])) };
   };
+  const both = ['first', 'copy'];
 
   assert.deepEqual(
     {
-      twoTabs: told([one, other], [first, copy], { history }),
-      startedAgain: told([paneOf('w1:p1', 'term_3'), paneOf('w1:p2', 'term_4')], [first, copy], { history, resumed: new Map([['w1:p1', 'copy'], ['w1:p2', 'first']]) }),
-      forked: told([one], [first, fork], { history }),
-      theForkInFront: told([one], [first, fork], { history, inFront: new Map([['w1:p1', 'fork']]) }),
-      forkedInOneOfTwoTabs: told([one, other], [first, copy, fork], { history }),
-      itsForkInFront: told([one, other], [first, copy, fork], { history, inFront: new Map([['w1:p1', 'fork'], ['w1:p2', 'copy']]) }),
-      nothingTells: told([one], [first, fork]),
+      notAsked: told([one, other], [first, copy], { history }),
+      resumedAndNotAsked: told([one], [first, fork], { history, startedWith: new Map([['w1:p1', { resumed: 'first' }]]) }),
+      theOtherWayRound: told([one, other], [first, copy], showing({ 'w1:p1': ['copy'], 'w1:p2': ['first'] })),
+      oneTold: told([one, other], [first, copy], showing({ 'w1:p1': both, 'w1:p2': ['first'] })),
+      noneTold: told([one, other], [first, copy], showing({ 'w1:p1': both, 'w1:p2': both })),
+      resumed: told([one, other], [first, copy], { ...showing({ 'w1:p1': both, 'w1:p2': both }), startedWith: new Map([['w1:p1', { resumed: 'copy' }]]) }),
+      startedAsAFork: told([one, other], [first, copy], { ...showing({ 'w1:p1': both, 'w1:p2': both }), startedWith: new Map([['w1:p2', { forked: 'first' }]]) }),
+      goneOverSinceItWasResumed: told([one], [first, fork], { ...showing({ 'w1:p1': ['fork'] }), startedWith: new Map([['w1:p1', { resumed: 'first' }]]) }),
+      anotherConversation: told([one, other], [first, copy], showing({ 'w1:p1': [], 'w1:p2': ['copy'] })),
     },
     {
-      twoTabs: { sessions: { 'w1:p1': 'first', 'w1:p2': 'copy' }, doubtful: {} },
-      startedAgain: { sessions: { 'w1:p1': 'copy', 'w1:p2': 'first' }, doubtful: {} },
-      forked: { sessions: {}, doubtful: { 'w1:p1': ['first', 'fork'] } },
-      theForkInFront: { sessions: { 'w1:p1': 'fork' }, doubtful: {} },
-      forkedInOneOfTwoTabs: { sessions: {}, doubtful: { 'w1:p1': ['first', 'fork'], 'w1:p2': ['copy', 'fork'] } },
-      itsForkInFront: { sessions: { 'w1:p1': 'fork', 'w1:p2': 'copy' }, doubtful: {} },
-      nothingTells: { sessions: {}, doubtful: { 'w1:p1': ['first', 'fork'] } },
+      notAsked: { sessions: {}, toAsk: { 'w1:p1': both, 'w1:p2': both } },
+      resumedAndNotAsked: { sessions: {}, toAsk: { 'w1:p1': ['first', 'fork'] } },
+      theOtherWayRound: { sessions: { 'w1:p1': 'copy', 'w1:p2': 'first' }, toAsk: {} },
+      oneTold: { sessions: { 'w1:p1': 'copy', 'w1:p2': 'first' }, toAsk: {} },
+      noneTold: { sessions: {}, toAsk: {} },
+      resumed: { sessions: { 'w1:p1': 'copy', 'w1:p2': 'first' }, toAsk: {} },
+      startedAsAFork: { sessions: { 'w1:p1': 'first', 'w1:p2': 'copy' }, toAsk: {} },
+      goneOverSinceItWasResumed: { sessions: { 'w1:p1': 'fork' }, toAsk: {} },
+      anotherConversation: { sessions: { 'w1:p2': 'copy' }, toAsk: {} },
     },
   );
 });
 
 // Codex empties its terminal as it goes over to another thread, and shows that one's conversation there: its last prompt is the last
 // one of the thread in front. A rewind is not written down until the next prompt: the one shown is an earlier one then
-test('threadInFront_Should_TellTheThreadWhoseConversationTheTerminalShows', async () => {
+test('threadsFitting_Should_TellTheThreadWhoseConversationTheTerminalShows', async () => {
   const named = { cwd: '/home/ann/garden', name: 'Water the beans', activeAt: 1 };
   // made one after the other, as their ids tell
   const [first, fork] = [{ ...named, id: '01a2b4b1-1f27-71d2-9b76-82d0833b7fb1' }, { ...named, id: '01a2b4b1-3145-70d0-bd3d-a23442e67f19' }];
@@ -218,38 +226,38 @@ test('threadInFront_Should_TellTheThreadWhoseConversationTheTerminalShows', asyn
   const [forked, rewound] = ['• Fork created. You can continue here.', '• Conversation reverted to this point. File changes are unchanged.'];
   const [roses, bed] = [['', '› Prune the roses', '', '• Done.'], ['', '› Dig the bed', '', '• Done.']];
   /** @param {string} text @param {readonly string[]} inFirst @param {readonly string[]} inFork — the prompts, as their files have them */
-  const inFront = async (text, inFirst, inFork) => {
+  const shown = async (text, inFirst, inFork) => {
     const said = new Map([[first.id, inFirst], [fork.id, inFork]]);
-    const id = await threadInFront(text, [first, fork], { last: async (thread) => said.get(thread)?.at(-1), has: async (thread, isIt) => said.get(thread)?.some(isIt) === true });
-    return id === undefined ? 'not told' : id === first.id ? 'the first' : 'the fork';
+    const ids = await threadsFitting(text, [first, fork], { last: async (thread) => said.get(thread)?.at(-1), has: async (thread, isIt) => said.get(thread)?.some(isIt) === true });
+    return ids.map((id) => (id === first.id ? 'the first' : 'the fork')).join(' or ');
   };
 
   assert.deepEqual(
     {
-      forkGoneOnWith: await inFront(terminal(...beans, forked, ...roses), [beansSaid], [beansSaid, 'Prune the roses']),
-      backInTheFirst: await inFront(terminal(...beans), [beansSaid], [beansSaid, 'Prune the roses']),
-      forkNobodyWroteIn: await inFront(terminal(...beans, forked), [beansSaid], [beansSaid]),
-      firstOrFork: await inFront(terminal(...beans), [beansSaid], [beansSaid]),
-      forkRewound: await inFront(terminal(...beans, forked, ...roses, rewound), [beansSaid], [beansSaid, 'Prune the roses', 'Dig the bed']),
-      forkRewoundToWhereItBegan: await inFront(terminal(...beans, forked, rewound), [beansSaid], [beansSaid, 'Prune the roses']),
-      rewoundAndOn: await inFront(terminal(...beans, forked, rewound, ...bed), [beansSaid], [beansSaid, 'Dig the bed']),
-      anotherPrompt: await inFront(terminal(...beans, ...bed), [beansSaid], [beansSaid, 'Prune the roses']),
-      noPrompt: await inFront(terminal('• A long answer'), [beansSaid], [beansSaid, 'Prune the roses']),
-      forkNotKnown: await inFront(terminal(...beans), [beansSaid], []),
-      commandForTheShellInTheBox: await inFront(terminal(...beans, forked, ...roses).replace('› Ask Codex to do anything', '! ls beds'), [beansSaid], [beansSaid, 'Prune the roses']),
-      asksSomething: await inFront(['› Prune the roses', '', '• Working', '', '  Would you like to run it?', '', '› 1. Yes', '  2. No'].join('\n'), [beansSaid], [beansSaid, 'Prune the roses']),
+      forkGoneOnWith: await shown(terminal(...beans, forked, ...roses), [beansSaid], [beansSaid, 'Prune the roses']),
+      backInTheFirst: await shown(terminal(...beans), [beansSaid], [beansSaid, 'Prune the roses']),
+      forkNobodyWroteIn: await shown(terminal(...beans, forked), [beansSaid], [beansSaid]),
+      firstOrFork: await shown(terminal(...beans), [beansSaid], [beansSaid]),
+      forkRewound: await shown(terminal(...beans, forked, ...roses, rewound), [beansSaid], [beansSaid, 'Prune the roses', 'Dig the bed']),
+      forkRewoundToWhereItBegan: await shown(terminal(...beans, forked, rewound), [beansSaid], [beansSaid, 'Prune the roses']),
+      rewoundAndOn: await shown(terminal(...beans, forked, rewound, ...bed), [beansSaid], [beansSaid, 'Dig the bed']),
+      anotherPrompt: await shown(terminal(...beans, ...bed), [beansSaid], [beansSaid, 'Prune the roses']),
+      noPrompt: await shown(terminal('• A long answer'), [beansSaid], [beansSaid, 'Prune the roses']),
+      forkNotKnown: await shown(terminal(...beans), [beansSaid], []),
+      commandForTheShellInTheBox: await shown(terminal(...beans, forked, ...roses).replace('› Ask Codex to do anything', '! ls beds'), [beansSaid], [beansSaid, 'Prune the roses']),
+      asksSomething: await shown(['› Prune the roses', '', '• Working', '', '  Would you like to run it?', '', '› 1. Yes', '  2. No'].join('\n'), [beansSaid], [beansSaid, 'Prune the roses']),
     },
     {
       forkGoneOnWith: 'the fork',
       backInTheFirst: 'the first',
       forkNobodyWroteIn: 'the fork',
-      firstOrFork: 'not told',
+      firstOrFork: 'the first or the fork',
       forkRewound: 'the fork',
       forkRewoundToWhereItBegan: 'the fork',
       rewoundAndOn: 'the fork',
-      anotherPrompt: 'not told',
-      noPrompt: 'not told',
-      forkNotKnown: 'not told',
+      anotherPrompt: '',
+      noPrompt: 'the first or the fork',
+      forkNotKnown: 'the first or the fork',
       commandForTheShellInTheBox: 'the fork',
       asksSomething: 'the fork',
     },

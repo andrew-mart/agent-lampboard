@@ -189,17 +189,19 @@ export function createAgyProcesses({ home, agyOnes }) {
     return { runs: alive.map(({ run }) => run), rewinds: logged.flatMap((one) => one.rewinds), statuses };
   };
 
-  const found = () => {
-    const now = Date.now();
-    if (last === undefined || now - last.at >= freshMs) last = { at: now, found: look() };
+  const lookNow = () => {
+    last = { at: Date.now(), found: look() };
     return last.found;
   };
+  const found = () => (last === undefined || Date.now() - last.at >= freshMs ? lookNow() : last.found);
 
   /** @returns {Promise<AgyRun[]>} */
   const open = async () => (await found()).runs;
 
   return {
     open,
+    /** The same as they are now, not up to freshMs ago. @returns {Promise<AgyRun[]>} */
+    openNow: async () => (await lookNow()).runs,
     /**
      * Whether agy holds a conversation open now: a run streams it — in a terminal, or a program's writing it — or it is
      * a run's in a terminal before its first message.
@@ -352,15 +354,16 @@ export function agyPidsListed(csv) {
 }
 
 /**
- * What the agy panes run: the agy run whose process herdr tells in the pane; then, in a pane's folder, the one agy run
- * left there in a terminal — a program's run is in none — when the pane is the one agy pane left there. A pane runs
+ * What the agy panes run: the agy run whose process herdr tells in the pane. In one it tells nothing of, the one agy run left
+ * in the pane's folder in a terminal — a program's run is in none — when the pane is the one such left there. A pane runs
  * its run's conversation or, before its first message, the run itself by its own id (agyStartedId). Panes of a folder
- * with more runs left than one cannot be told apart and are left out — a terminal, not a feed.
+ * with more runs left than one cannot be told apart and are left out — a terminal, not a feed; and so is a pane with the process
+ * of no run in it: agy has yet to write its log, and the run in its folder is another's.
  * @param {readonly import('./herdr.js').Pane[]} panes
  * @param {readonly AgyRun[]} runs
  * @param {ReadonlyMap<string, readonly number[]>} told — the processes herdr told in each pane asked about, by pane id
- * @returns {{ conversations: Map<string, string>, started: Map<string, string> }} — by pane id: conversations' ids;
- *   the ids of runs before their first message
+ * @returns {{ conversations: Map<string, string>, started: Map<string, string>, runs: ReadonlyMap<string, AgyRun> }} — by pane id:
+ *   conversations' ids; the ids of runs before their first message; the runs themselves
  */
 export function agyPanes(panes, runs, told) {
   const inTerminals = runs.filter((one) => !one.print && one.folder !== undefined);
@@ -372,10 +375,11 @@ export function agyPanes(panes, runs, told) {
     if (run !== undefined) runByPane.set(pane.paneId, run);
   }
   const taken = new Set(runByPane.values());
-  for (const pane of agyPanesThere) {
-    if (pane.cwd === undefined || runByPane.has(pane.paneId)) continue;
+  const untold = agyPanesThere.filter((pane) => (told.get(pane.paneId) ?? []).length === 0);
+  for (const pane of untold) {
+    if (pane.cwd === undefined) continue;
     const folder = folderKey(pane.cwd);
-    const there = agyPanesThere.filter((one) => !runByPane.has(one.paneId) && one.cwd !== undefined && folderKey(one.cwd) === folder);
+    const there = untold.filter((one) => one.cwd !== undefined && folderKey(one.cwd) === folder);
     const running = inTerminals.filter((one) => !taken.has(one) && one.folder !== undefined && folderKey(one.folder) === folder);
     const [run] = running;
     if (there.length === 1 && running.length === 1 && run !== undefined) runByPane.set(pane.paneId, run);
@@ -388,7 +392,7 @@ export function agyPanes(panes, runs, told) {
     if (run.conversation === undefined) started.set(pane, agyStartedId(run));
     else conversations.set(pane, run.conversation);
   }
-  return { conversations, started };
+  return { conversations, started, runs: runByPane };
 }
 
 /**

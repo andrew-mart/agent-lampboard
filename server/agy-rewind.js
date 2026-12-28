@@ -4,7 +4,7 @@
 // 1.5.4). Enter on a message rewinds at once — the conversation, and the files changed since — and puts the message
 // back into the box: there is no confirmation to check, so the row the arrows lead to is checked against the message
 // before Enter, once the cursor is on it. On any surprise the panel is closed and nothing is rewound.
-import { settleOn, squash, stepMs } from './agent-terminal.js';
+import { isSameDrawn, lettersDrawn, settleOn, startsDrawn, stepMs } from './agent-terminal.js';
 import { agyInputBox, rewindRows } from './agy-screen.js';
 import { emptyBox, enterCommand, erase } from './prompt-box.js';
 
@@ -43,7 +43,7 @@ export async function driveAgyRewind(terminal, { stepsUp, prompt }) {
   if ((await settleOn(terminal, (next) => rewindRows(next) === undefined)) === undefined) return refuse('not-finished');
 
   // the message comes back into agy's box: the page takes it over, and the box is emptied
-  const back = await settleOn(terminal, (next) => squash(agyInputBox(next) ?? '').startsWith(squash(prompt).slice(0, 40)));
+  const back = await settleOn(terminal, (next) => startsDrawn(agyInputBox(next) ?? '', prompt.slice(0, 40)));
   const shown = back === undefined ? '' : (agyInputBox(back) ?? '');
   // a long message may show a part of itself alone
   return { ok: true, restoredPrompt: shown !== '' && (await emptyBox(terminal, shown.length < prompt.length ? prompt : shown)) };
@@ -97,14 +97,15 @@ async function rowLedTo(terminal, up, looks) {
 }
 
 /**
- * Whether a row of the panel names the message: agy cuts it short with "..." — a letter cut in two shown as � — and
- * spaces it its own way.
+ * Whether a row of the panel names the message: agy cuts a long one short with "..." — a letter cut in two shown as � — and
+ * spaces it its own way. One it shows whole is the message only if that has no more words.
  * @param {string} row
  * @param {string} prompt
  */
 function names(row, prompt) {
-  const shown = squash(row.replace(/\.\.\.$/, '').replaceAll('\uFFFD', ''));
-  return shown !== '' && squash(prompt).startsWith(shown);
+  const isCut = row.endsWith('...');
+  const shown = row.replace(/\.\.\.$/, '').replaceAll('\uFFFD', '');
+  return lettersDrawn(shown) > 0 && (isCut ? startsDrawn(prompt, shown) : isSameDrawn(prompt, shown));
 }
 
 /**

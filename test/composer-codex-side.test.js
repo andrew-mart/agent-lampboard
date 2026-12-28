@@ -59,7 +59,6 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
   const run = async (args) => {
     const [, command, , argument] = args;
     const keys = args.slice(3);
-    if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'codex', pane_id: 'w4:p1' }] } }, text: '' };
     if (command === 'read') return { ok: true, json: undefined, text: screen() };
     // herdr knows no key by Codex's short name
     if (keys.some((key) => key.startsWith('^'))) return { ok: false, error: 'unsupported key', missing: false };

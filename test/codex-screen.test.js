@@ -121,6 +121,35 @@ test('codexDialog_Should_ReadCommandWhole_FromWhereCodexBeginsToAsk', () => {
   ]);
 });
 
+// Of a long command Codex shows the beginning, and how many lines there are in all: the key told for the rest is none of the page's
+for (const key of ['^a', 'ctrl+a']) {
+  test(`A command that Codex shows a part of is told so, with ${key} for the rest`, () => {
+    const asked = [
+      '  Would you like to run the following command?',
+      '',
+      "  $ python3 - <<'EOF'",
+      "  open('beds.txt', 'w').write('x')",
+      '',
+      `  [… 61 lines] ${key} view all`,
+      '› 1. Yes, proceed (y)',
+      '  2. No, and tell Codex what to do differently (esc)',
+      '',
+      '  Press enter to confirm or esc to cancel',
+    ];
+
+    const dialog = codexDialog(asked.join('\n'));
+    assert.deepEqual([dialog?.isPart, dialog?.lines], [
+      true,
+      [
+        'Would you like to run the following command?',
+        "$ python3 - <<'EOF'",
+        "open('beds.txt', 'w').write('x')",
+        'Only a part of it is shown here: it has 61 lines. Ctrl+A shows them all in the terminal.',
+      ],
+    ]);
+  });
+}
+
 // Codex lists the follow-up inputs it queued — Tab while it works — above its box, each a line or more: none without
 test('codexQueued_Should_ReadFollowUpInputsCodexQueued', () => {
   const queued = [
@@ -218,6 +247,83 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
   );
 });
 
+// What Codex asks over the conversation is told as it is there, without what is left of the conversation beside it, nor its box under it
+test('codexDialog_Should_ReadWhatIsAskedOverTheConversation', () => {
+  const asked = [
+    '›   Enable full access?',
+    '    When Codex runs with full access, it can edit any',
+    '•   file on your computer.',
+    '',
+    '',
+    '  › 1. Yes, continue anyway  Apply full access for this',
+    '                             session',
+    '    2. Cancel                Go back',
+    '',
+    '    enter select · esc back',
+    '──────',
+    '› Ask Codex to do anything',
+    '──────',
+    '  GPT-6.3-Astra default · ~/garden · Water the beds',
+  ].join('\n');
+
+  assert.deepEqual({ box: codexInputBox(asked), dialog: factsOf(codexDialog(asked)) }, {
+    box: undefined,
+    dialog: {
+      lines: ['Enable full access?', 'When Codex runs with full access, it can edit any', 'file on your computer.'],
+      options: [
+        { number: '1', label: 'Yes, continue anyway', detail: 'Apply full access for this session', current: true },
+        { number: '2', label: 'Cancel', detail: 'Go back', current: false },
+      ],
+      ways: ['Cancel (Esc)'],
+    },
+  });
+});
+
+// Words typed in the terminal may have a blank line in them. Under an answer the last of them are no answer to a question without choices
+test('Paragraphs of own words among the answers are not taken for all there is to answer', () => {
+  const asked = codexDialog(['  Which bed?', '', '    1. The sunny one', '  › 2. by the wall', '', '       and by the fence', '', '  enter submit   ^] skip   shift+→ main prompt'].join('\n'));
+
+  assert.deepEqual([asked?.lines, asked?.options.map(({ label, current }) => [label, current])], [['Which bed?'], [['The sunny one', false], ['by the wall', true]]]);
+});
+
+// Enter would give whichever has the cursor
+test('Answers of a question asked while Codex works are not told of with the cursor on none', () => {
+  assert.equal(codexDialog(['  Which bed?', '', '    1. The sunny one', '    2. Other', '', '  enter submit   ^] skip   shift+→ main prompt'].join('\n')), undefined);
+});
+
+// Its keys may be cut by the end of a low terminal: with those to leave it by out of view nothing is told, for Esc would stop the turn
+test('What is asked while Codex works is told only with all of its keys in view', () => {
+  const asked = (/** @type {readonly string[]} */ keys) => ['• Queued follow-up inputs', '', '  Which bed?', '', '  › 1. Tomatoes', '    2. Beans', '', ...keys].join('\n');
+
+  assert.deepEqual(
+    [asked(['  enter submit   ^] skip   option 1/11', '  shift+→ main prompt']), asked(['  enter submit   ^] skip   option 1/11'])].map((screen) => codexDialog(screen)?.ways.map(({ label }) => label)),
+    [['↓ 9 more', 'Skip'], undefined],
+  );
+});
+
+// Such a list may stand in the conversation, or in a draft, as well: the box has the keys then, and says what they do in it
+test('A list quoted in the conversation, or typed into the box, is nothing that Codex asks', () => {
+  const quoted = (/** @type {string} */ keys) => ['• It asks this:', '', '  › 1. Yes, continue anyway', '    2. Cancel', '', `    ${keys}`, ''];
+  const under = (/** @type {readonly string[]} */ box, /** @type {readonly string[]} */ hints) => ['──────', ...box, '──────', '  GPT-6.3-Astra default · ~/garden · Water the beds', ...hints];
+  const screens = [
+    [...quoted('enter select · esc back'), ...under(['› Ask Codex to do anything'], ['  ← for agents · ? for shortcuts'])],
+    // a narrow terminal has no room for all it tells there
+    [...quoted('enter select · esc back'), ...under(['› Ask Codex to do anything'], ['  ← for agents          ⚠ 2 · f2'])],
+    [...quoted('enter select · esc back'), ...under(['› Ask Codex to do anything'], ['  esc to interrupt'])],
+    [...quoted('enter to submit answer | esc to interrupt'), ...under(['› Ask Codex to do anything'], ['  ← for agents · ? for shortcuts'])],
+    [...quoted('enter select · esc back'), ...under(['› Why this one?'], ['  tab to queue message'])],
+    // an earlier Codex, and the column that the keys do not go to, have no rules about the box
+    [...quoted('enter to submit answer | esc to interrupt'), '› Why this one?', '', '  tab to queue message'],
+    under(['› It asks this:', '  › 1. Yes, continue anyway', '    2. Cancel', '', '  enter to submit answer | esc to interrupt'], []),
+    ['› It asks this:', '  › 1. Yes, continue anyway', '    2. Cancel', '', '  enter to submit answer | esc to interrupt', ...footer],
+  ].map((lines) => lines.join('\n'));
+
+  assert.deepEqual(
+    screens.map((screen) => [codexInputBox(screen)?.split('\n')[0], codexDialog(screen)]),
+    [...Array.from({ length: 4 }, () => ['Ask Codex to do anything', undefined]), ['Why this one?', undefined], ['Why this one?', undefined], ['It asks this:', undefined], ['It asks this:', undefined]],
+  );
+});
+
 // A line set in as far as what an option goes on with, but right over the first one, is the question's: there is no option over it
 test('What stands set in over the first option belongs to the question', () => {
   const asked = codexDialog(['  Which path should we use?', '     The fast one skips validation.', '› 1. Fast path', '  2. Safe path', '', '  enter to submit answer · esc to interrupt'].join('\n'));
@@ -227,6 +333,17 @@ test('What stands set in over the first option belongs to the question', () => {
     options: [{ number: '1', label: 'Fast path', current: true }, { number: '2', label: 'Safe path', current: false }],
     ways: ['Cancel (Esc)'],
   });
+});
+
+// In a low terminal an arrow over the options, or under them, tells that there are more. It is no part of what is asked
+test('An arrow at a list that goes on is no part of the question over it', () => {
+  const asked = (/** @type {readonly string[]} */ list) => codexDialog(['  Select Model and Effort', '', ...list, '  enter select · esc back'].join('\n'));
+  const [from, to] = [asked(['', '› 1. Sol    Fast', '  2. Terra  Balanced', '↓']), asked(['↑', '  2. Terra  Balanced', '› 3. Luna   Easy tasks', ''])];
+
+  assert.deepEqual([from, to].map((one) => [one?.lines, one?.question?.trim(), one?.ways.map(({ label }) => label)]), [
+    [['Select Model and Effort'], 'Select Model and Effort', ['↓ more', 'Cancel (Esc)']],
+    [['Select Model and Effort'], 'Select Model and Effort', ['↑ 1 more', 'Cancel (Esc)']],
+  ]);
 });
 
 // The explicit question shortcut can open the queue even with a draft. A queued message can own that key instead.
@@ -337,6 +454,17 @@ test('codexColumns_Should_ReadThreadAndSideConversationApart_AndWhichTakesTheKey
     { focus: 'main', main: 'Ask Codex to do anything', side: '', bar: '• Tomatoes │ they need sun' },
     { focus: 'main', main: 'Ask Codex to do anything', side: undefined, bar: '• Tomatoes │ they need sun' },
   ]);
+});
+
+// What Codex asks stands in the place of the box that has the keys, no rules anywhere then: the other box shows without them, and
+// shows nothing of a question of its own
+test('codexColumns tells which of the two takes the keys while that one asks something', () => {
+  const question = ['  Would you like to run the following command?', '  $ npm test', '› 1. Yes, proceed (y)', '  2. No, and tell Codex what to do differently (esc)', '', '  Press enter to confirm or esc to cancel'];
+  const box = ['', '', '› Water the beans', '', '  ~/garden · GPT-6-Luna low', ''];
+  const sideAsks = split([...thread, ...box], [...sideTalk, ...question]);
+  const threadAsks = split([...thread, ...question.map((line) => line.slice(0, 40))], [...sideTalk, ...box]);
+
+  assert.deepEqual([sideAsks, threadAsks].map((screen) => codexColumns(screen).focus), ['side', 'main']);
 });
 
 test('Codex reads only the draft between the rules, keeping a blank line inside it', () => {
