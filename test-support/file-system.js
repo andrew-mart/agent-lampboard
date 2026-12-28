@@ -5,6 +5,7 @@ import fsAtOnce, { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join } from 'node:path';
+import timers from 'node:timers/promises';
 
 /**
  * @typedef {'chmod' | 'link' | 'mkdir' | 'open' | 'readdir' | 'readFile' | 'readlink' | 'realpath' | 'rename' | 'rm' | 'stat' | 'writeFile'} FileCall
@@ -14,6 +15,7 @@ import { basename, dirname, join } from 'node:path';
  * @property {(call: FileCall) => Promise<void>} [stepIn] - does something in the middle of a call, at its worst moment: just
  *   before something is changed, or once something was read, before the answer is told. It cannot where the answer comes at
  *   once, as that of readFileSync: nothing else is done meanwhile
+ * @property {boolean} [isForGood] - what it refuses is waited for in vain: a pause ends at once, for no test to last as long
  */
 
 /** @type {readonly FileCall[]} */
@@ -24,6 +26,7 @@ const changing = new Set(['chmod', 'link', 'mkdir', 'rename', 'rm', 'writeFile']
 const own = new Map(fileCalls.map((call) => [call, fs[call]]));
 /** Its answers at once. */
 const ownAtOnce = new Map(/** @type {const} */ (['readFile', 'rename', 'rm', 'writeFile']).map((call) => [call, fsAtOnce[`${call}Sync`]]));
+const ownPause = timers.setTimeout;
 /** Those that stand in now, in the order they came. @type {Set<StandIn>} */
 const standing = new Set();
 /** How many calls have no answer yet, while something stands in. */
@@ -63,17 +66,22 @@ export function lockForReading(t, path, { reads = Infinity } = {}) {
  * file mode would lock it on other systems than Windows alone, and not for root.
  * @param {import('node:test').TestContext} t
  * @param {string} path a file, or a folder for every file in it
- * @param {{ times?: number }} [options] times: how often it is refused before the file is let go by itself
+ * @param {{ times?: number, atLast?: () => void }} [options] times: how often it is refused before the file is let go by itself;
+ *   atLast: what is done with the file right then
  * @returns {() => void} lets it go
  */
-export function lockForReplacing(t, path, { times = Infinity } = {}) {
+export function lockForReplacing(t, path, { times = Infinity, atLast } = {}) {
   const isLocked = isAt(path);
   let left = times;
   return standIn(t, {
+    isForGood: times === Infinity,
     refuse(call, [from, to]) {
       // the new content, written beside a file, may still be removed
       const isRefused = ((call === 'rm' || call === 'writeFile') && from === path) || ((call === 'rename' || call === 'link') && (isLocked(from) || isLocked(to)));
-      if (isRefused && left-- > 0) throw locked(`${call} '${from}'`);
+      if (!isRefused || left <= 0) return;
+      left -= 1;
+      if (left === 0) atLast?.();
+      throw locked(`${call} '${from}'`);
     },
   });
 }
@@ -190,15 +198,24 @@ function standIn(t, one) {
       return Reflect.apply(answer, fsAtOnce, asked);
     });
   }
+  hastenPauses();
   // the modules under test import the functions by their names
   syncBuiltinESMExports();
   const giveBack = () => {
     standing.delete(one);
-    if (standing.size > 0) return;
-    for (const [call, answer] of own) Reflect.set(fs, call, answer);
-    for (const [call, answer] of ownAtOnce) Reflect.set(fsAtOnce, `${call}Sync`, answer);
+    hastenPauses();
+    if (standing.size === 0) {
+      for (const [call, answer] of own) Reflect.set(fs, call, answer);
+      for (const [call, answer] of ownAtOnce) Reflect.set(fsAtOnce, `${call}Sync`, answer);
+    }
     syncBuiltinESMExports();
   };
   t.after(giveBack);
   return giveBack;
+}
+
+/** Ends each pause at once as long as something is refused for good. */
+function hastenPauses() {
+  const isInVain = [...standing].some(({ isForGood }) => isForGood);
+  timers.setTimeout = isInVain ? async (_ms, value) => ownPause(0, value) : ownPause;
 }

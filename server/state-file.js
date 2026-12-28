@@ -15,12 +15,21 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync } from 'node:fs';
 import { chmod, mkdir, readdir, readFile, readlink, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord } from '../public/model/narrow.js';
 import { renameUnlessTaken } from './rename-unless-taken.js';
 import { createTurns } from './turns.js';
 
 /** A killed viewer may leave a new file beside the old one. After an hour nobody is writing it any more. */
 const abandonedMs = 60 * 60_000;
+
+/**
+ * Windows lets nobody take the place of a file that another program has open, as a virus scanner has each new one for a moment, or
+ * whoever reads it. It is tried again so often, after such a pause.
+ */
+const whileOpen = { tries: 10, pauseMs: 50 };
+/** @param {unknown} error */
+const isOpenElsewhere = (error) => isRecord(error) && ['EPERM', 'EACCES', 'EBUSY'].includes(String(error.code));
 
 /** The file cannot be read or written, or it is broken. The log has been told of it. */
 class Trouble extends Error {}
@@ -150,6 +159,26 @@ export function createStateFile(file, { what, empty, parse, startsOver, staysInM
       throw trouble('writing', `Cannot write the ${what} to ${file}`, cause);
     }
   };
+  /**
+   * Takes the place of the file, as soon as no other program has it open: one that could not be written before is not waited for.
+   * @param {string} text — what the file is to hold still
+   * @param {() => void} take
+   * @returns {Promise<boolean>} — whether it did; false: the file holds something else by now
+   */
+  const takePlace = async (text, take) => {
+    for (let triesLeft = told.writing === '' ? whileOpen.tries : 1; ; triesLeft--) {
+      // From this look to the rename nothing else is done: the viewer waits for the disk, as the files are small.
+      // A file that looked broken may only have been cut short for a moment: viewers of older versions write into it
+      if (!isStillThere(text)) return false;
+      try {
+        take();
+        return true;
+      } catch (error) {
+        if (triesLeft === 1 || !isOpenElsewhere(error)) throw error;
+      }
+      await delay(whileOpen.pauseMs);
+    }
+  };
 
   /**
    * What a change is made on: the value, and the text that it was read from.
@@ -188,14 +217,13 @@ export function createStateFile(file, { what, empty, parse, startsOver, staysInM
       if (before.text === undefined) {
         if (!(await written(() => renameUnlessTaken(beside, target)))) return false;
       } else {
-        // From this look to the rename nothing else is done: the viewer waits for the disk, as the files are small.
-        // A file that looked broken may only have been cut short for a moment: viewers of older versions write into it
-        if (!isStillThere(before.text)) return false;
-        await written(() => {
-          if (before.isBroken) putAside(target);
+        const { text, isBroken } = before;
+        const take = () => {
+          if (isBroken) putAside(target);
           if (content === undefined) rmSync(file, { force: true });
           else renameSync(beside, target);
-        });
+        };
+        if (!(await written(() => takePlace(text, take)))) return false;
       }
     } finally {
       await rm(beside, { force: true }).catch(() => undefined); // a later change clears it
