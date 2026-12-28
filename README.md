@@ -159,7 +159,7 @@ A language server starts with the first name you look up in a project, and stops
 <details>
 <summary><strong>More: file previews, project search and transfers</strong></summary>
 
-Browse source code, CSV and images, zoom into Mermaid diagrams, preview HTML and select text in PDF and Word documents. Edit text in place or open the file in your local editor. Use `--vscode` for browser VS Code.
+Browse source code, CSV and images, zoom into Mermaid diagrams, preview HTML and select text in PDF and Word documents. A link to a file in an HTML page opens in the panel too, at its line; in Safari, turn the page's scripts on for that. Edit text in place or open the file in your local editor. Use `--vscode` for browser VS Code.
 
 Search the project with regular expressions. On upload conflicts, choose **Replace**, **Rename** or **Skip**. Resume individual downloads or stream a folder as a ZIP archive (up to 2 GiB and 20,000 entries, excluding `.git`).
 

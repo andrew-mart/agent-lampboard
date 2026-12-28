@@ -918,6 +918,151 @@ test('filePanel_Should_DrawPageInSandboxedFrame_And_RunScriptsOnlyWhenAsked', as
   );
 });
 
+/**
+ * The page in the panel's frame, as a browser has loaded it: jsdom asks for no frame's address.
+ * @param {HTMLElement} panel
+ * @param {string} html
+ */
+async function loadedPage(panel, html) {
+  const frame = panel.querySelector('.panel-body iframe');
+  assert.ok(frame instanceof window.HTMLIFrameElement && frame.contentDocument !== null, 'a page in the panel');
+  frame.contentDocument.write(html);
+  frame.contentDocument.close();
+  frame.dispatchEvent(new window.Event('load'));
+  await settled();
+  return frame.contentDocument;
+}
+/** Presses a link of the page's; whether the browser is left to go there. @param {Document} page @param {string} label */
+async function pressLink(page, label) {
+  const link = [...page.querySelectorAll('a')].find((one) => one.textContent === label);
+  assert.ok(link !== undefined, `no link "${label}"`);
+  const inside = link.firstElementChild ?? link;
+  const left = inside.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await settled();
+  return left;
+}
+
+// A browser opens no file:/// address from a page of the web, and says nothing of it: a report's links to the code it
+// tells of were dead. The code opens as from any other document, with all the panel does with code, and Back leads to
+// the page
+test('A link to a file in a page opens the file in the panel, at its line, and Back leads to the page', async () => {
+  serveTexts({ 'D:/dev/shop/src/limits.ts': 'export const rate = 10;\nexport const burst = 20;\n', 'D:/dev/shop/src/Мой файл.ts': 'export {};\n' });
+  const { panel, open } = filePanel();
+  const state = () => ({
+    path: panel.querySelector('.panel-path')?.textContent,
+    line: panel.querySelector('.panel-line')?.textContent,
+    code: panel.querySelector('.panel-body .fv-code') !== null,
+    back: panel.querySelector('.panel-back:not([hidden])')?.textContent,
+  });
+  const opens = async (/** @type {string} */ address) => {
+    open('D:/dev/shop/docs/report.html');
+    await settled();
+    const page = await loadedPage(panel, `<a href="${address}"><code>limits</code></a>`);
+    const left = await pressLink(page, 'limits');
+    return { left, ...state() };
+  };
+  const limits = { left: false, path: 'D:/dev/shop/src/limits.ts', code: true, back: '← report.html' };
+
+  assert.deepEqual(await opens('file:///D:/dev/shop/src/limits.ts#L2'), { ...limits, line: 'line 2' });
+  assert.deepEqual(await opens('file:///D:/dev/shop/src/%D0%9C%D0%BE%D0%B9%20%D1%84%D0%B0%D0%B9%D0%BB.ts'), { ...limits, path: 'D:/dev/shop/src/Мой файл.ts', line: '' });
+  assert.deepEqual(await opens('../src/limits.ts#L2'), { ...limits, line: 'line 2' });
+  assert.deepEqual(await opens('D:\\dev\\shop\\src\\limits.ts'), { ...limits, line: '' });
+
+  await press(panel, '.panel-back');
+  assert.deepEqual([state().path, panel.querySelector('.panel-body iframe') !== null], ['D:/dev/shop/docs/report.html', true]);
+});
+
+test('A link to a place in another page opens that page at the place', async () => {
+  serveTexts({});
+  const { panel, open } = filePanel();
+  for (const address of ['prices/next.html#%D1%86%D0%B5%D0%BD%D1%8B', 'file:///D:/dev/shop/docs/prices/next.html#%D1%86%D0%B5%D0%BD%D1%8B']) {
+    open('D:/dev/shop/docs/report.html');
+    await settled();
+    await pressLink(await loadedPage(panel, `<a href="${address}">prices</a>`), 'prices');
+
+    const frame = panel.querySelector('.panel-body iframe')?.getAttribute('src');
+    assert.equal(frame, `/api/folder/${Buffer.from('D:/dev/shop/docs/prices').toString('base64url')}/next.html#%D1%86%D0%B5%D0%BD%D1%8B`, address);
+  }
+});
+
+/** A page with its scripts on tells of a link pressed in it. @param {HTMLElement} panel @param {string} address @param {MessageEventSource | null} [source] */
+async function tellOfLink(panel, address, source = panel.querySelector('iframe')?.contentWindow ?? null) {
+  window.dispatchEvent(new window.MessageEvent('message', { data: { agentLampboard: 'file-link', address }, source }));
+  await settled();
+}
+
+// The browser lets nobody read a page with scripts: a script that the viewer adds to it tells of the press
+test('A link to a file in a page with its scripts on opens the file, and Back leads to the page with them on', async () => {
+  serveTexts({ 'D:/dev/shop/src/limits.ts': 'export const rate = 10;\nexport const burst = 20;\n' });
+  const { panel, open } = filePanel();
+  const shown = () => ({
+    path: panel.querySelector('.panel-path')?.textContent,
+    line: panel.querySelector('.panel-line')?.textContent,
+    scripts: panel.querySelector('iframe')?.getAttribute('src')?.endsWith('?scripts=1'),
+  });
+  open('D:/dev/shop/docs/report.html');
+  await settled();
+  await press(panel, '.panel-scripts');
+
+  await tellOfLink(panel, '../src/limits.ts#L2', window.document.body.appendChild(window.document.createElement('iframe')).contentWindow);
+  const toldByAnother = shown();
+  await tellOfLink(panel, '../src/limits.ts#L2');
+  const opened = shown();
+  await press(panel, '.panel-back');
+
+  const page = { path: 'D:/dev/shop/docs/report.html', line: '', scripts: true };
+  assert.deepEqual({ toldByAnother, opened, back: shown() }, {
+    toldByAnother: page,
+    opened: { path: 'D:/dev/shop/src/limits.ts', line: 'line 2', scripts: undefined },
+    back: page,
+  });
+});
+
+// A page that runs its scripts could otherwise take its reader from file to file
+test("A page's script leads to no file unless its reader has pressed something", async (t) => {
+  serveTexts({});
+  const { panel, open } = filePanel();
+  Object.defineProperty(window.navigator, 'userActivation', { configurable: true, value: { isActive: false } });
+  t.after(() => Reflect.deleteProperty(window.navigator, 'userActivation'));
+  open('D:/dev/shop/docs/report.html');
+  await settled();
+  await press(panel, '.panel-scripts');
+
+  await tellOfLink(panel, '../src/limits.ts');
+
+  assert.equal(panel.querySelector('.panel-path')?.textContent, 'D:/dev/shop/docs/report.html');
+});
+
+// Taken for a file, an address of a site that the page was saved from would open as one that is not there
+test('What a page links on the web, or within itself, is left to the browser', async () => {
+  serveTexts({});
+  const { panel, open } = filePanel();
+  const opened = async (/** @type {string} */ html) => {
+    open('D:/dev/shop/docs/report.html');
+    await settled();
+    const left = await pressLink(await loadedPage(panel, html), 'there');
+    return left && panel.querySelector('.panel-path')?.textContent === 'D:/dev/shop/docs/report.html';
+  };
+
+  for (const address of ['#method', '', '?tab=2', 'https://example.com/limits.ts', '//example.com/limits.ts', 'http://localhost/guide', 'mailto:ann@example.com']) {
+    assert.equal(await opened(`<a href="${address}">there</a>`), true, address);
+  }
+  assert.equal(await opened('<base href="https://example.com/docs/"><a href="limits.ts">there</a>'), true, 'a page whose addresses start from a site');
+});
+
+// Windows signs in to whatever computer such a path names, with the user's name and the hash of their password: a page
+// from anywhere is not to have it done
+test("A page's link to another computer's share opens nothing", async () => {
+  serveTexts({});
+  const { panel, open } = filePanel();
+  for (const address of ['file:////evil.example/share/a.txt', 'file:///%5C%5Cevil.example/share/a.txt', '%5C%5Cevil.example%5Cshare%5Ca.txt']) {
+    open('/shop/docs/report.html');
+    await settled();
+    await pressLink(await loadedPage(panel, `<a href="${address}">there</a>`), 'there');
+    assert.equal(panel.querySelector('.panel-path')?.textContent, '/shop/docs/report.html', address);
+  }
+});
+
 test('A page linked at a line of it opens as its source, there', async () => {
   serveTexts({ 'D:/dev/x/site/page.html': '<p>\nhi\n</p>\n' });
   const { panel, files } = filePanel();

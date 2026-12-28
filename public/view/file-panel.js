@@ -242,6 +242,7 @@ export function createFilePanel(parts, overlays) {
     body,
     say,
     onFolder: (path) => go(trail.instead, filesOf(path)),
+    onLink: (target) => api.follow(target),
     onName: (intent, place) => void findName(intent, place),
     onDress({ isText, isEdited }) {
       linksButton.hidden = !isText;
@@ -300,7 +301,7 @@ export function createFilePanel(parts, overlays) {
     reader() {
       const { shown } = trail.now();
       if (shown?.kind === 'file') return file.reader();
-      return { place: { view: 'document', scrollTop: body.scrollTop }, isEdited: false };
+      return { place: { view: 'document', scrollTop: body.scrollTop }, isEdited: false, runsScripts: false };
     },
     changed: () => draw(),
     gone: (list) => list.note?.dispose(),

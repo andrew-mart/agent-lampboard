@@ -30,8 +30,8 @@ const named = (step) => (step.kind === 'file' ? step.target.path : step.list.nam
 /** A trail with nothing drawn: where the reader is in what it shows is told by the test. @param {unknown} [kept] */
 function trailOf(kept) {
   const store = { docs: kept, writes: 0 };
-  /** @type {{ place: ReadingPlace | undefined, isEdited: boolean }} */
-  const reader = { place: undefined, isEdited: false };
+  /** @type {{ place: ReadingPlace | undefined, isEdited: boolean, runsScripts: boolean }} */
+  const reader = { place: undefined, isEdited: false, runsScripts: false };
   const drawn = { times: 0 };
   /** The lists and notes let go of, by their names. @type {string[]} */
   const gone = [];
@@ -288,7 +288,7 @@ test('Another document forgotten as a note is let go of, each of the two is let 
   /** @type {Trail} */
   const trail = createPanelTrail({
     kept: { read: () => undefined, write: () => undefined },
-    reader: () => ({ place: undefined, isEdited: false }),
+    reader: () => ({ place: undefined, isEdited: false, runsScripts: false }),
     changed: () => undefined,
     gone(one) {
       gone.push(one.name());

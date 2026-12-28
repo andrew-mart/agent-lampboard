@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { JSDOM } from 'jsdom';
 import { WebSocket, WebSocketServer } from 'ws';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -23,6 +24,7 @@ import { createAgyConversations } from '../server/agy-conversations.js';
 import { folderAddress } from '../public/model/folder-address.js';
 import { readReply } from '../public/model/herdr-commands.js';
 import { isRecord } from '../public/model/narrow.js';
+import { pressedAddressTold } from '../public/model/page-link.js';
 import { palettes } from '../public/model/palettes.js';
 import { answerMs } from '../public/view/ask-viewer.js';
 import { startServer } from '../server/app.js';
@@ -3550,6 +3552,34 @@ test('folderFile_Should_SendPageWithScriptsOn_WithWhatTellsThePanelItsHeight', a
     { page: scripted.slice(0, 13), tellsHeight: /<script>[^]*fileViews: 'height'[^]*<\/script>\s*$/.test(scripted), plain: await sent('page.html'), beside: await sent('style.css?scripts=1') },
     { page: '<p>Привет</p>', tellsHeight: true, plain: '<p>Привет</p>', beside: 'p { color: red }' },
   );
+});
+
+// Out of the panel's reach, it tells the panel of a press on a link to a file, and the browser is kept from going there;
+// a link that the page's own script has followed is the page's
+test('A page sent with its scripts on tells the panel of its links to files as they are pressed', async (t) => {
+  const { root, base } = await withServer(t);
+  await writeFile(join(root, 'page.html'), `<a id="code" href="file:///D:/dev/shop/limits.ts#L2"><b>limits</b></a><a id="site" href="https://example.com/">site</a>
+    <a id="own" href="own.html">own</a><script>document.getElementById('own').addEventListener('click', (event) => event.preventDefault())</script>`);
+  const sent = await (await fetch(`${base}/api/folder/${Buffer.from(root).toString('base64url')}/page.html?scripts=1`)).text();
+  const { window } = new JSDOM('<iframe></iframe>', { url: base, runScripts: 'dangerously' });
+  t.after(() => window.close());
+  const page = window.document.querySelector('iframe')?.contentWindow;
+  assert.ok(page);
+  // jsdom has no layout: nothing is ever resized
+  Reflect.set(page, 'ResizeObserver', class { observe() {} });
+  /** @type {unknown[]} */
+  const told = [];
+  window.addEventListener('message', ({ data }) => told.push(data));
+  page.document.write(sent);
+  page.document.close();
+  const press = (/** @type {string} */ selector) => page.document.querySelector(selector)?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+
+  const left = { code: press('#code b'), site: press('#site'), own: press('#own') };
+  await new Promise((done) => setTimeout(done, 50));
+
+  assert.equal(left.code, false);
+  assert.equal(left.site, true);
+  assert.deepEqual(told.map(pressedAddressTold).filter((address) => address !== undefined), ['file:///D:/dev/shop/limits.ts#L2']);
 });
 
 // A page drawn in the panel comes from its folder by the folder's name in the address, so what it loads beside it —

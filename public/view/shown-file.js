@@ -4,13 +4,14 @@
 // wrapped, who last changed each line — and the one that copies its text. One file at a time: what comes late — file-views
 // itself, a text, a blame — is for the file asked for last, or for none.
 import { folderAddress } from '../model/folder-address.js';
+import { pressedAddressTold } from '../model/page-link.js';
 import { whyPartIsMissing } from './ask-viewer.js';
 import { createCodeNames } from './code-names.js';
 import { copyTicked } from './copy-ticked.js';
 import { h, isByTouch, isDark } from './dom.js';
 import { createFileBlame } from './file-blame.js';
 import { createFileEditor } from './file-editor.js';
-import { linkFileRefs, linkRelativeRefs, markFileLink } from './file-links.js';
+import { linkFileRefs, linkRelativeRefs, markFileLink, pageLinkTarget, pressedFileAddress } from './file-links.js';
 import { wrapFileLines } from './file-wrap.js';
 import { icon } from './icons.js';
 import { panelButton } from './panel-button.js';
@@ -35,8 +36,8 @@ import { recall, remember } from './remembered.js';
  * @property {(step: FileStep) => void} show — as it was left; with no place to show it from, from its line or its beginning
  * @property {() => void} reload — read and drawn again
  * @property {() => void} leave — let go of, before the panel shows something else
- * @property {() => { place: ReadingPlace | undefined, isEdited: boolean }} reader — how it is read now: there is no place
- *   while it is not drawn, and while its text is edited
+ * @property {() => { place: ReadingPlace | undefined, isEdited: boolean, runsScripts: boolean }} reader — how it is read now:
+ *   there is no place while it is not drawn, and while its text is edited
  * @property {() => void} remakeEditor — a markdown file being edited made anew in the notes' editor chosen now, its text
  *   kept
  */
@@ -77,6 +78,7 @@ const coloursKeys = { pdf: 'viewer.pdfColours', docx: 'viewer.docxColours' };
  * @param {HTMLElement} parts.body — the panel's, which scrolls the file
  * @param {(message: string) => void} parts.say — a word to the reader, over the file
  * @param {(path: string) => void} parts.onFolder — the file turned out to be a folder
+ * @param {(target: FileTarget) => void} parts.onLink — a link to a file pressed in an HTML page
  * @param {import('./file-editor.js').OnName} parts.onName — a name in the code, or in the text edited, gone from
  * @param {(as: { isText: boolean, isEdited: boolean }) => void} parts.onDress — known what the file is, and as what it
  *   shows: isText: not a picture, a PDF, a Word document
@@ -85,7 +87,7 @@ const coloursKeys = { pdf: 'viewer.pdfColours', docx: 'viewer.docxColours' };
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {ShownFile}
  */
-export function createShownFile({ body, say, onFolder, onName, onDress, markdownEditor, notesEngine }, overlays) {
+export function createShownFile({ body, say, onFolder, onLink, onName, onDress, markdownEditor, notesEngine }, overlays) {
   // a document drawn, or its text: one button, showing and named for the view it switches to
   const viewButton = panelButton('file-code', 'Show the source', 'panel-view-toggle');
   // a page's scripts: off until asked
@@ -225,14 +227,13 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     return loaded;
   };
 
-  /** @type {import('file-views').Host} */
+  /** @type {Omit<import('file-views').Host, 'documentUrl'>} */
   const host = {
     text: async (path) => {
       const read = await readFile(path);
       if (!read.ok && read.isFolder && file?.path === path) onFolder(path);
       return read;
     },
-    documentUrl: folderAddress,
     imageUrl: (path) => `/api/file/image?path=${encodeURIComponent(path)}&load=${drawings}`,
     assets: new URL('../vendor/file-views/', import.meta.url).href,
     fileLink: markFileLink,
@@ -242,6 +243,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
   /** @param {FileTarget} target @param {() => void} ready @returns {import('file-views').Host} */
   const hostFor = (target, ready) => ({
     ...host,
+    documentUrl: (path, scripts) => folderAddress(path, scripts) + (target.anchor === undefined ? '' : `#${target.anchor}`),
     // paths in the document's text open in the panel too: whole ones, and those from a folder it does not tell
     decorate(page) {
       linkFileRefs(page);
@@ -254,6 +256,28 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
       });
       return pending;
     },
+  });
+
+  /**
+   * A link to a file pressed in the page shown.
+   * @param {string | undefined} address — as the link has it; none, something else was pressed
+   */
+  const followAddress = (address) => {
+    const page = file;
+    if (address === undefined || page === undefined) return;
+    void fileViews().then(
+      ({ docLinkTarget }) => {
+        const linked = pageLinkTarget(address, page.path, docLinkTarget);
+        if (linked !== undefined && file === page) onLink(linked);
+      },
+      () => undefined, // the page was drawn by it: it is there
+    );
+  };
+  // a page with its scripts on tells of the press itself. The browser knows whether there was one: a press in a frame counts
+  // for the page around it, and an older browser does not say
+  window.addEventListener('message', ({ source, data }) => {
+    const isPageShown = source !== null && source === body.querySelector('iframe')?.contentWindow;
+    if (isPageShown && window.navigator.userActivation?.isActive !== false) followAddress(pressedAddressTold(data));
   });
 
   /** What was drawn let go of: what still comes for it is for no one. */
@@ -336,6 +360,8 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
         if (kind === 'image') body.querySelector('img')?.addEventListener('load', () => ready(), { once: true });
         void mine.fileView.document.then((page) => {
           if (page) ready(page.scroll);
+          const inPage = page?.keys?.document.defaultView ?? undefined;
+          inPage?.document.addEventListener('click', (event) => followAddress(pressedFileAddress(event, inPage)));
         });
       },
       () => {
@@ -390,10 +416,10 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     looks,
     copy,
     under: [names.bar, blameBeside.card],
-    show({ target, place, isEdited: wasEdited = false }) {
+    show({ target, place, isEdited: wasEdited = false, runsScripts: ranScripts = false }) {
       file = target;
       mode = place?.view;
-      runsScripts = false;
+      runsScripts = ranScripts;
       if (wasEdited) startEditing(target);
       else draw(target, place?.scrollTop);
     },
@@ -404,7 +430,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
       stopEditing();
       undress();
     },
-    reader: () => ({ place: drawing.place?.(), isEdited }),
+    reader: () => ({ place: drawing.place?.(), isEdited, runsScripts }),
     remakeEditor: () => void editor.remake(),
   };
 }

@@ -14,8 +14,9 @@ import { count, isRecord, text } from '../model/narrow.js';
  */
 
 /**
- * isEdited: the file's text was being edited when it was left, and Back opens it in the editor again.
- * @typedef {{ kind: 'file', target: FileTarget, place?: ReadingPlace | undefined, isEdited?: boolean }} FileStep
+ * isEdited: the file's text was being edited when it was left, and Back opens it in the editor again. runsScripts: the
+ * HTML page ran its scripts when it was left, and Back runs them again.
+ * @typedef {{ kind: 'file', target: FileTarget, place?: ReadingPlace | undefined, isEdited?: boolean, runsScripts?: boolean }} FileStep
  */
 
 /**
@@ -101,8 +102,8 @@ const mostBehind = 50;
  * @template {{ name: () => string, beside: boolean }} List — beside: whether it stays beside a file picked in it
  * @param {object} panel
  * @param {KeptDocs} panel.kept
- * @param {() => { place: ReadingPlace | undefined, isEdited: boolean }} panel.reader — how what is shown is read now. There
- *   is no place while it is not drawn, and while its text is edited.
+ * @param {() => { place: ReadingPlace | undefined, isEdited: boolean, runsScripts: boolean }} panel.reader — how what
+ *   is shown is read now. There is no place while it is not drawn, and while its text is edited.
  * @param {() => void} panel.changed — called when something else is to be shown, or the way back or the documents changed
  * @param {(list: List) => void} panel.gone — called with a list or a note once its reader can come to it no more
  * @returns {PanelTrail<List>}
@@ -144,8 +145,8 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
   const leave = () => {
     const shown = steps.at(-1);
     if (shown === undefined) return;
-    const { place = shown.place, isEdited } = reader();
-    steps = [...steps.slice(0, -1), shown.kind === 'file' ? { ...shown, place, isEdited } : { ...shown, place }];
+    const { place = shown.place, isEdited, runsScripts } = reader();
+    steps = [...steps.slice(0, -1), shown.kind === 'file' ? { ...shown, place, isEdited, runsScripts } : { ...shown, place }];
     const key = keyShown();
     if (key !== undefined && place !== shown.place) docs = docs.map((doc) => (keyOf(doc) === key ? { ...doc, place } : doc));
   };
@@ -226,7 +227,8 @@ export function docName(doc) {
 }
 
 /**
- * The document a step makes. Its card opens a file as it was last read, even if its text was being edited when it was left.
+ * The document a step makes. Its card opens a file as it was last read, even if its text was being edited when it was left,
+ * and a page with its scripts off.
  * @template List
  * @param {FileStep | NoteStep<List>} step
  * @returns {FileStep | NoteStep<List>}

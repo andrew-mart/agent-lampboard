@@ -2,11 +2,13 @@
 // File paths in rendered text → links that open the file in the right-hand panel.
 import { fileRefFromHref, findFileRefs, findRelativeRefs, maxDocumentPaths, parseFilesNamed, wholeFileRef } from '../model/file-ref.js';
 import { isRecord } from '../model/narrow.js';
+import { leadsToFile } from '../model/page-link.js';
 import { tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 
 /**
- * @typedef {{ path: string, line: number | undefined, endLine: number | undefined }} FileTarget
+ * @typedef {{ path: string, line: number | undefined, endLine: number | undefined, anchor?: string | undefined }} FileTarget
+ *   — anchor: the place in an HTML page that a link in another one names, escaped as in the link
  * @typedef {{ link: HTMLAnchorElement, longer: import('../model/file-ref.js').LongerRef }} Offered — a link to a path
  *   cut at a space, and the whole path through a folder with spaces it may be
  */
@@ -147,6 +149,44 @@ function linkText(node, refs) {
   parts.push(source.slice(position));
   node.replaceWith(...parts.filter((part) => part !== ''));
   return offered;
+}
+
+/**
+ * The address of the file that a press in an HTML page leads to, as its link has it; the browser is kept from going there. None
+ * for a press on anything else. A page with scripts does the same itself (server/page-link-script.js).
+ * @param {MouseEvent} press
+ * @param {Window & typeof globalThis} page — the window of the page
+ * @returns {string | undefined}
+ */
+export function pressedFileAddress(press, page) {
+  const link = press.target instanceof page.Element ? press.target.closest('a[href]') : null;
+  if (!(link instanceof page.HTMLAnchorElement)) return undefined;
+  const address = (link.getAttribute('href') ?? '').trim();
+  if (!leadsToFile({ address, host: link.host }, page.location.host)) return undefined;
+  press.preventDefault();
+  return address;
+}
+
+/**
+ * The file that a link in an HTML page leads to. None for one on another computer's share, \\host\…: Windows signs in there with
+ * the user's name and the hash of their password, and a page may come from anywhere.
+ * @param {string} address — as the link has it
+ * @param {string} pagePath
+ * @param {typeof import('file-views').docLinkTarget} docLinkTarget
+ * @returns {FileTarget | undefined}
+ */
+export function pageLinkTarget(address, pagePath, docLinkTarget) {
+  const target = /^file:/i.test(address) ? fileRefFromHref(address) : fileFrom(docLinkTarget(pagePath, address));
+  if (target === undefined || /^[\\/]{2}/.test(target.path)) return undefined;
+  return { ...target, anchor: /#(?!L\d)(.+)$/.exec(address)?.[1] };
+}
+
+/**
+ * @param {ReturnType<typeof import('file-views').docLinkTarget>} link
+ * @returns {FileTarget | undefined}
+ */
+function fileFrom(link) {
+  return link.kind === 'file' ? { path: link.path, line: link.line, endLine: undefined } : undefined;
 }
 
 /**
