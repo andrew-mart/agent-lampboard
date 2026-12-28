@@ -25,7 +25,7 @@ test('composer_Should_OfferCommandsWhileOneIsTyped_AndPutThePickedOneInTheBox', 
     matchMedia: () => ({ matches: false }),
     fetch: async (/** @type {string} */ path, /** @type {RequestInit | undefined} */ init) => {
       if (init?.method === 'POST') posted.push(path);
-      const body = path.startsWith('/api/commands') ? offered : path.startsWith('/api/live') ? { state: 'live', status: 'busy', pane: 'w1:p1' } : { ok: true };
+      const body = path === `/api/commands?session=${sessionId}` ? offered : path.startsWith('/api/live') ? { state: 'live', status: 'busy', pane: 'w1:p1' } : { ok: true };
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });

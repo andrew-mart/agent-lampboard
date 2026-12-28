@@ -4,10 +4,13 @@
 // it keeps ready. Each feed is asked for by a name of the page's; the stream's events come marked with it and go to that
 // feed alone. The stream reconnected, every feed opens again and is asked for anew from the token of its copy as it is
 // then: it goes on where it stopped. A feed the viewer refuses — it no longer knows the page's stream, restarted — and
-// the stream is opened anew. So is a stream that heard nothing, not even the viewer's pings, for a while before the page
-// came back into sight: a phone's browser may not notice a stream gone while its app was away, the feeds standing still.
+// the stream is opened anew. So is a stream refused itself, the page of a proxy's error coming in its place while the viewer
+// is off: the browser tries it no more, and it is tried again until it opens (retry.js). So is a stream that heard nothing,
+// not even the viewer's pings, for a while before the page came back into sight: a phone's browser may not notice a stream
+// gone while its app was away, the feeds standing still.
 // Over it too the viewer tells what changed of what the page shows (server/changes.js), where the page asked every few
 // seconds whether anything had.
+import { createRetry } from './retry.js';
 
 /**
  * @typedef {{ addEventListener: (type: string, listener: (message: { data: string }) => void) => void, close: () => void, readonly readyState: number }} SourceLike
@@ -15,9 +18,9 @@
  * @typedef {{ session: string, agent?: string, tail?: number, from: () => string | undefined }} Wanted — the session and
  *   its subagent, how many of its latest entries it opens with, and the token of the copy it goes on from as the copy is
  *   when the feed is asked for — none: from its start
- * @typedef {{ on: (event: string, listener: (data: unknown) => void) => void, close: () => void, closed: () => boolean }} FeedSource
+ * @typedef {{ on: (event: string, listener: (data: unknown) => void) => void, close: () => void }} FeedSource
  *   — a feed as an EventSource is to the page: "open" with { resumed } — whether it goes on from a copy — "error",
- *   and the viewer's events, their data read; closed: the stream given up on, opened again by the next feed asked for
+ *   and the viewer's events, their data read
  */
 
 /** The events a feed is sent (server/stream.js). */
@@ -28,21 +31,34 @@ const open = 1;
 const closed = 2;
 
 /**
- * @param {{ page: string, connect: (url: string) => SourceLike, post: (path: string, body: Record<string, unknown>) => Promise<boolean>, retryMs: number, onBackInSight: (resume: () => void, hide: () => void) => void, now: () => number, silentMs: number, foreground?: { session: () => string | undefined, timeoutMs: number } }} parts
- *   — page: the page's name for itself; connect: opens an EventSource; post: asks the viewer, whether it agreed;
- *   retryMs: how long after a refused feed the stream is opened anew; onBackInSight: tells when the page comes back
- *   into sight; now: the page's clock; silentMs: how long a stream that hears nothing is taken for gone — longer than
- *   the viewer's pings come apart. A home-screen app also checks delivery to its foreground conversation.
+ * @typedef {object} HubParts
+ * @property {string} page — the page's name for itself
+ * @property {(url: string) => SourceLike} connect — opens an EventSource
+ * @property {(path: string, body: Record<string, unknown>) => Promise<boolean>} post — asks the viewer; whether it agreed
+ * @property {(resume: () => void, hide: () => void) => void} onBackInSight — calls the one as the page comes back into
+ *   sight, the other as it goes out of it
+ * @property {() => number} now — the page's clock
+ * @property {number} silentMs — how long a stream that hears nothing is taken for gone: longer than the viewer's pings come
+ *   apart
+ * @property {Foreground} [foreground] - in a home-screen app: come back to, it checks that its stream delivers
  */
-export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now, silentMs, foreground }) {
+
+/**
+ * @typedef {object} Foreground — the conversation a home-screen app shows
+ * @property {() => string | undefined} session — its session, none while it shows no conversation
+ * @property {number} timeoutMs — how long the check may take
+ */
+
+/** @param {HubParts} parts */
+export function createFeedHub({ page, connect, post, onBackInSight, now, silentMs, foreground }) {
   /** The feeds followed, by their names. */
   /** @type {Map<string, { wanted: Wanted, listeners: Map<string, ((data: unknown) => void)[]> }>} */
   const feeds = new Map();
   let named = 0;
   /** @type {SourceLike | undefined} */
   let source;
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let reopening;
+  /** The stream opened anew, it or a feed over it refused. */
+  const retry = createRetry(replaceStream);
   let checks = 0;
   /** @type {{ feed: string, check: string, timer: ReturnType<typeof setTimeout> } | undefined} */
   let pending;
@@ -56,8 +72,13 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
   /** Those told what changed of what the page shows (server/changes.js). */
   /** @type {((topics: readonly string[] | 'all', observed?: string) => void)[]} */
   const changeListeners = [];
-  /** Whether the page's stream has opened before: opened again, what changed meanwhile went unheard. */
-  let openedBefore = false;
+  /**
+   * Whether it is news to the page that its stream opens: it was open before, and what changed meanwhile went unheard, or it
+   * failed to open, the viewer out of reach. At the first try it is none: the page has just asked for everything itself.
+   */
+  let isNews = false;
+  /** Whether the viewer answered what the page asked it last beside the stream (viewerAnswers). */
+  let isAnswering = true;
   // A watch reply can arrive after a replacement or a native reconnect of the same EventSource.
   let generation = 0;
   let interrupted = false;
@@ -94,22 +115,14 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     const requestedOn = generation;
     tell(name, 'open', { resumed: token !== undefined });
     void post('/api/feeds/watch', { page, feed: name, ...wanted, ...(token === undefined ? {} : { from: token }) }).then((agreed) => {
-      if (!agreed && requestedOn === generation && feeds.has(name)) reopenSoon();
+      if (!agreed && requestedOn === generation && feeds.has(name)) retry.later();
     });
   };
-  const reopenSoon = () => {
-    if (reopening !== undefined) return;
-    reopening = setTimeout(replaceStream, retryMs);
-  };
-  const cancelRecovery = () => {
-    cancelCheck();
-    clearTimeout(reopening);
-    reopening = undefined;
-  };
-  /** The page's stream, opened if it is not. */
+  /** The page's stream, opened if it is not: one refused is opened anew at once, now that it is wanted for something more. */
   const stream = () => {
     if (source !== undefined && source.readyState !== closed) return source;
-    cancelRecovery();
+    if (source !== undefined) retry.stop();
+    cancelCheck();
     const opened = connect(`/api/feeds?${new URLSearchParams({ page })}`);
     generation++;
     source = opened;
@@ -121,13 +134,14 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     });
     listen('open', () => {
       generation++;
-      cancelRecovery();
+      cancelCheck();
+      retry.stop();
       interrupted = false;
       heardAt = now();
       const active = activeFeed();
       if (active !== undefined) ask(active);
-      if (openedBefore) for (const listener of changeListeners) listener('all');
-      openedBefore = true;
+      if (isNews) for (const listener of changeListeners) listener('all');
+      isNews = true;
       for (const name of feeds.keys()) if (name !== active) ask(name);
     });
     listen('changed', (message) => {
@@ -144,7 +158,9 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     });
     listen('error', () => {
       interrupted = true;
+      isNews = true;
       for (const name of feeds.keys()) tell(name, 'error', null);
+      if (opened.readyState === closed) retry.later();
     });
     for (const event of feedEvents) {
       listen(event, (message) => {
@@ -157,12 +173,13 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     return opened;
   };
   function replaceStream() {
-    cancelRecovery();
+    cancelCheck();
     source?.close();
     source = undefined;
     if (needed()) stream();
   }
   const reconnect = () => {
+    retry.stop();
     replaceStream();
     for (const name of feeds.keys()) tell(name, 'error', null);
   };
@@ -205,7 +222,8 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     },
     /**
      * What changed of what the page shows — herdr's tabs, the answers seen, the sessions — as the viewer tells it over
-     * the page's stream, opened for it with no feed followed: their names; or, the stream opened again, that all may have.
+     * the page's stream, opened for it with no feed followed: their names; or, the stream opened again or after it failed
+     * to, that all may have.
      * @param {(topics: readonly string[] | 'all', observed?: string) => void} listener
      * @returns {() => void} — stops it hearing: its session put away
      */
@@ -216,6 +234,15 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
         const at = changeListeners.indexOf(listener);
         if (at >= 0) changeListeners.splice(at, 1);
       };
+    },
+    /**
+     * Whether the viewer answers something else that the page asks all the while: once it does again, a stream refused is
+     * opened anew at once.
+     * @param {boolean} does
+     */
+    viewerAnswers(does) {
+      if (does && !isAnswering) retry.now();
+      isAnswering = does;
     },
     /**
      * A session's feed, followed over the page's stream.
@@ -237,7 +264,6 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
           if (pending?.feed === name) cancelCheck();
           void post('/api/feeds/unwatch', { page, feed: name });
         },
-        closed: () => source === undefined || source.readyState === closed,
       };
     },
   };

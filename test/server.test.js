@@ -1135,6 +1135,19 @@ test('feeds_Should_TellEveryPageWhatChanged_AnAnswerSeenElsewhere', async (t) =>
   assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: ['seen'] } });
 });
 
+// Firefox tells its page that a stream is open once the first byte of it is there: a feed waited for the first ping
+test('A page has the first byte of its stream at once, with nothing to tell yet', async (t) => {
+  const { base } = await withServer(t);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const { body } = await fetch(`${base}/api/feeds?page=p1`, { signal: controller.signal });
+  assert.ok(body);
+
+  const first = await Promise.race([body.getReader().read(), new Promise((resolve) => setTimeout(() => resolve('nothing'), 1000))]);
+
+  assert.notEqual(first, 'nothing');
+});
+
 // A page's stream tells it is alive now and then, with nothing else to say — as an event the page hears, where a comment
 // it would not: a page brought back into sight tells a stream gone from one that has been quiet (view/feed-hub.js)
 test('feeds_Should_TellThePageTheStreamIsAlive_NowAndThen', async (t) => {
@@ -2538,7 +2551,7 @@ test('pane_Should_StreamScreenOfPaneUntilItIsGone', async (t) => {
   const reply = await rawGet(port, '/api/pane/stream?pane=w1:p2', {});
 
   assert.equal(reply.status, 200);
-  assert.equal(reply.body.toString('utf8'), `event: screen\ndata: ${JSON.stringify({ text: '\u001b[32mw1:p2\u001b[0m $' })}\n\nevent: gone\ndata: {"missing":false}\n\n`);
+  assert.equal(reply.body.toString('utf8'), `:\n\nevent: screen\ndata: ${JSON.stringify({ text: '\u001b[32mw1:p2\u001b[0m $' })}\n\nevent: gone\ndata: {"missing":false}\n\n`);
 });
 
 // Keys go into a terminal — with the power of whoever sits at it — only from the viewer's own page

@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
 const { createDeskView } = await import('../public/view/desk-view.js');
-const { parseDeskChanged, parseDeskState } = await import('../public/model/desks.js');
+const { deskRefusalOf, parseDeskState } = await import('../public/model/desks.js');
 
 /** @typedef {import('../public/model/desks.js').DeskState} DeskState */
 
@@ -15,7 +15,8 @@ const next = { path: 'D:\\dev\\acme\\.desks\\Next task.json', name: 'Next task',
 /**
  * The desk's control over the notes, its changes answered in turn by these replies, what it asked recorded; the folders
  * on the disk are D:\\dev\\acme\\ with billing-fix in it.
- * @param {readonly import('../public/model/desks.js').DeskChanged[]} replies
+ * @param {readonly (DeskState | import('../public/model/desks.js').DeskRefusal)[]} replies — the desk after a change, or why
+ *   it was not made
  */
 function deskShown(replies) {
   /** @type {unknown[]} */
@@ -24,7 +25,10 @@ function deskShown(replies) {
   const view = createDeskView({
     change: async (what) => {
       asked.push(what);
-      return left.shift() ?? { ok: false, error: 'failed' };
+      const reply = left.shift() ?? 'failed';
+      if (typeof reply === 'string') return reply;
+      view.show(reply);
+      return undefined;
     },
     foldersOnDisk: async (typed) => (typed === 'D:\\dev\\acme\\' ? [{ path: 'D:\\dev\\acme\\billing-fix\\', name: 'billing-fix', kind: 'folder' }] : []),
   });
@@ -51,7 +55,7 @@ function deskShown(replies) {
 // The session's desk is named over its notes — none yet: the first note or file pinned makes one; pressed, its name
 // lists the desks around, the session's marked, and one picked is taken up — the name the new desk's, the list put away
 test('deskView_Should_NameSessionsDesk_AndTakeUpDeskPickedAmongThoseAround', async () => {
-  const { view, asked, settled, element, rows } = deskShown([{ ok: true, desk: { current: next, offered: [next, orders] } }]);
+  const { view, asked, settled, element, rows } = deskShown([{ current: next, offered: [next, orders] }]);
   view.show({ current: undefined, offered: [] });
   const none = { name: view.label.textContent, title: view.label.title };
   view.show({ current: orders, offered: [orders, next] });
@@ -76,10 +80,7 @@ test('deskView_Should_NameSessionsDesk_AndTakeUpDeskPickedAmongThoseAround', asy
 // A desk is made anew by its name; the session's desk is moved to a folder typed — the folders on the disk offered as
 // it is typed, one picked going into the field — and a folder refused says why, the field left as it was
 test('deskView_Should_MakeDeskByName_AndMoveDeskToFolderTyped_TellingWhyNot', async () => {
-  const { view, asked, settled, element, type } = deskShown([
-    { ok: true, desk: { current: next, offered: [next, orders] } },
-    { ok: false, error: 'exists' },
-  ]);
+  const { view, asked, settled, element, type } = deskShown([{ current: next, offered: [next, orders] }, 'exists']);
   view.show({ current: orders, offered: [orders] });
   view.label.click();
 
@@ -117,9 +118,9 @@ test('parseDesk_Should_ReadViewersReplies_LeavingOutWhatItCannotRead', () => {
   assert.deepEqual(
     {
       state: parseDeskState({ current: null, offered: [orders, { name: 'no path' }] }),
-      refused: parseDeskChanged(false, { ok: false, error: 'exists' }),
-      odd: parseDeskChanged(false, { error: 'on fire' }),
+      refused: deskRefusalOf('exists'),
+      odd: deskRefusalOf('on fire'),
     },
-    { state: { current: undefined, offered: [orders] }, refused: { ok: false, error: 'exists' }, odd: { ok: false, error: 'failed' } },
+    { state: { current: undefined, offered: [orders] }, refused: 'exists', odd: 'failed' },
   );
 });

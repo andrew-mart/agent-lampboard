@@ -22,6 +22,8 @@ async function boxWhileClaudeWorks(t, kept = []) {
   let setAside = [...kept];
   /** @type {string[]} */
   const sent = [];
+  /** How often the page asked for the prompts set aside. */
+  let reads = 0;
   Object.assign(globalThis, {
     matchMedia: () => ({ matches: false }),
     fetch: async (/** @type {string} */ path, /** @type {RequestInit | undefined} */ init) => {
@@ -35,6 +37,7 @@ async function boxWhileClaudeWorks(t, kept = []) {
         const change = body?.change;
         if (change?.action === 'add') setAside = [...setAside, change.prompt];
         if (change?.action === 'remove') setAside = setAside.filter((prompt) => prompt.id !== change.id);
+        if (body === undefined) reads += 1;
         reply = setAside;
       }
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -62,7 +65,7 @@ async function boxWhileClaudeWorks(t, kept = []) {
     await settle();
   };
   const listed = () => [...composer.element.querySelectorAll('.later-text')].map((item) => item.textContent);
-  return { box, type, press, listed, sent, kept: () => setAside.map((prompt) => prompt.text) };
+  return { box, type, press, listed, sent, kept: () => setAside.map((prompt) => prompt.text), reads: () => reads, letGo: () => composer.dispose() };
 }
 
 // What comes to mind while Claude works is set aside, not sent: it would break into the turn. The box is free again,
@@ -123,4 +126,30 @@ test('composer_Should_SetPromptAside_OnAltEnter', async (t) => {
   await settle();
 
   assert.deepEqual({ kept: page.kept(), sent: page.sent, box: page.box.value }, { kept: ['And update the README'], sent: [], box: '' });
+});
+
+test('Of two prompts set aside one is let go alone', async (t) => {
+  const page = await boxWhileClaudeWorks(t);
+  for (const text of ['Then add tests for the parser', 'And update the README']) {
+    page.type(text);
+    await page.press('Set aside for later');
+  }
+
+  await page.press('Remove it');
+
+  assert.deepEqual([page.listed(), page.kept()], [['And update the README'], ['And update the README']]);
+});
+
+test('A box let go of asks for the prompts set aside no more as the window is come back to', async (t) => {
+  const page = await boxWhileClaudeWorks(t);
+  const comeBack = async () => {
+    window.dispatchEvent(new window.Event('focus'));
+    await settle();
+    return page.reads();
+  };
+
+  const shown = await comeBack();
+  page.letGo();
+
+  assert.deepEqual([shown, await comeBack()], [2, 2]);
 });

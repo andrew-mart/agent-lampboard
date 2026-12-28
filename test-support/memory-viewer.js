@@ -3,6 +3,7 @@
 // over its stream, as the server tells it, and asks for what changed.
 import { changeBookmarks, parseBookmarkChange } from '../public/model/bookmarks.js';
 import { checkedEntries, tailCheck } from '../public/model/feed-check.js';
+import { changeLaterPrompts, parseLaterChange } from '../public/model/later.js';
 import { opensAt } from './clock.js';
 import { createMemoryDesks } from './memory-desks.js';
 import { createMemoryHerdr } from './memory-herdr.js';
@@ -105,11 +106,6 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     return [...[...folders].map((name) => ({ name, kind: 'folder' })), ...own.map((name) => ({ name, kind: 'file' }))];
   };
 
-  /** What is flagged in each session, by its id. @type {Map<string, readonly import('../public/model/bookmarks.js').Bookmark[]>} */
-  const flagged = new Map();
-  /** @param {unknown} session */
-  const bookmarksOf = (session) => flagged.get(String(session)) ?? [];
-
   /** What the page is told of as it changes, by the server's names. */
   const topics = {
     sessions: () => [...listed.values()],
@@ -196,12 +192,8 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       const live = herdr.liveState(String(body.session));
       return live.state === 'live' ? { ok: true, pane: live.pane } : { ok: false, error: live.state };
     },
-    'GET /api/bookmarks': ({ query }) => bookmarksOf(query.session),
-    'POST /api/bookmarks': ({ body: { session, change } }) => {
-      const parsed = parseBookmarkChange(change);
-      if (parsed !== undefined) flagged.set(String(session), changeBookmarks(bookmarksOf(session), parsed));
-      return bookmarksOf(session);
-    },
+    ...listOfEachSession('/api/bookmarks', parseBookmarkChange, changeBookmarks),
+    ...listOfEachSession('/api/later', parseLaterChange, changeLaterPrompts),
     'GET /api/file': ({ query: { path = '' } }) => {
       const content = files[path];
       return content === undefined ? undefined : { ok: true, path, content, version: '1', size: content.length, modifiedAt: opensAt };
@@ -280,6 +272,29 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
         mark('kept', { pane: herdr.paneOf(tab).pane });
         await changed();
       },
+    },
+  };
+}
+
+/**
+ * A list kept of each session, told and changed at one address, as the server keeps them (server/session-lists.js).
+ * @template Item, Change
+ * @param {string} address
+ * @param {(change: unknown) => Change | undefined} parse
+ * @param {(list: readonly Item[], change: Change) => readonly Item[]} apply
+ * @returns {Record<string, (asked: Asked) => unknown>}
+ */
+function listOfEachSession(address, parse, apply) {
+  /** @type {Map<unknown, readonly Item[]>} */
+  const lists = new Map();
+  /** @param {unknown} session */
+  const listOf = (session) => lists.get(session) ?? [];
+  return {
+    [`GET ${address}`]: ({ query }) => listOf(query.session),
+    [`POST ${address}`]: ({ body: { session, change } }) => {
+      const parsed = parse(change);
+      if (parsed !== undefined) lists.set(session, apply(listOf(session), parsed));
+      return listOf(session);
     },
   };
 }

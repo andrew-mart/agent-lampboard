@@ -19,6 +19,20 @@ test('The usage of the account stands over the lists, whose it is told once anot
   assert.deepEqual([page.texts('.usage-meter:not(.usage-absent)'), page.texts('.usage-agent').length], [['5h 40%', '7d 12%', '7d 70%'], 2]);
 });
 
+test('The page of a login in place of the answers of the viewer takes nothing from what shows', async (t) => {
+  const page = await openPage(t, {});
+  const sevenDay = { percent: 12, resetsAt: opensAt + 48 * hour };
+  page.viewer.answers('GET /api/usage', { sevenDay, readAt: opensAt });
+  await page.passes(60_000);
+  const shows = () => page.texts('.usage-meter:not(.usage-absent)');
+  const before = shows();
+
+  page.viewer.signsOut();
+  await page.passes(60_000);
+
+  assert.deepEqual([before, shows()], [['7d 12%'], ['7d 12%']]);
+});
+
 test('The page offers to load anew once the viewer has been updated', async (t) => {
   const page = await openPage(t, {});
   const before = page.texts('.update-notice');

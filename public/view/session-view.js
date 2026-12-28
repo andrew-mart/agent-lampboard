@@ -5,6 +5,7 @@ import { anchorLabel, parseBookmarks, promptAnchor } from '../model/bookmarks.js
 import { interpretEntry } from '../model/entry.js';
 import { formatDuration, formatMoment, formatTokens } from '../model/format.js';
 import { isRecord, text } from '../model/narrow.js';
+import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { inlineImage } from './picture.js';
 import { icon } from './icons.js';
@@ -46,8 +47,13 @@ import { createToolRow } from './tool-view.js';
  * Where the reader is in the feed: at the bottom, following new messages, or at a message — the one at the top of the
  * view, offset px below the view's top edge (negative: partly scrolled past).
  * @typedef {{ kind: 'bottom' } | { kind: 'message', id: string, offset: number }} ReadingPlace
- * The session's copy kept to read offline (view/offline-store.js) and whether the viewer answers now.
- * @typedef {{ load: () => Promise<import('./offline-store.js').SavedFeed | undefined>, save: (feed: import('./offline-store.js').SavedFeed) => void, online: () => boolean, onOnline: (listener: () => void) => () => void }} Keeping
+ */
+
+/**
+ * @typedef {object} Keeping — the session's copy kept to read offline (view/offline-store.js)
+ * @property {() => Promise<import('./offline-store.js').SavedFeed | undefined>} load
+ * @property {(feed: import('./offline-store.js').SavedFeed) => void} save
+ * @property {() => boolean} online — whether the viewer answers now
  */
 
 /** Gap between a jumped-to message and the top of the scroll area, px. */
@@ -74,8 +80,6 @@ const quickTails = { wide: 50, narrow: 20 };
  * tablet stood still for over a second at it, every fifteen seconds while an agent wrote.
  */
 const keepDelayMs = 120_000;
-/** Out of reach, the viewer is tried again this often even without news that it answers. */
-const retryMs = 20_000;
 
 /**
  * @param {{ scroller: HTMLElement, sessionId: string, agentId: string | undefined, bookmarks: import('./bookmark-store.js').BookmarkStore | undefined, checks: import('./check-store.js').CheckStore | undefined, onRewind: ((prompt: Anchor) => void) | undefined, listener: SessionListener, startAt: ReadingPlace | undefined, keeping: Keeping | undefined, queue: FeedQueue | undefined, openFeed: OpenFeed, skills?: Promise<ReadonlySet<string>> }} options
@@ -122,11 +126,9 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
    * @returns {Promise<unknown>}
    */
   const loadEntry = async (full) => {
-    const query = new URLSearchParams({ session: sessionId, at: String(full) });
-    if (agentId !== undefined) query.set('agent', agentId);
-    const response = await fetch(`/api/entry?${query}`);
-    if (!response.ok) throw new Error(`The viewer server gave no entry at ${full} of session ${sessionId}: ${response.status}`);
-    return response.json();
+    const entry = await askViewer('/api/entry', { session: sessionId, at: full, agent: agentId });
+    if (entry === undefined) throw new Error(`The viewer server gave no entry at ${full} of session ${sessionId}`);
+    return entry;
   };
   const feed = createFeed({ thread, waitingBox }, sessionId, {
     loadEntry,
@@ -273,9 +275,6 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       refreshStatus();
     };
     next.on('open', (data) => {
-      // The page can recover the shared stream before this feed's fallback retry fires.
-      stopWaiting?.();
-      stopWaiting = undefined;
       // a reconnect with no copy to go on from: the viewer sends the session from its start
       if (opened && !(isRecord(data) && data.resumed === true)) startOver('updating');
       else if (opened) fallBehind('Updating…');
@@ -283,11 +282,9 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       if (!keptThread.hidden) updatingText.textContent = 'Updating…';
     });
     next.on('error', () => {
-      // The viewer is out of reach: the kept copy meanwhile. A stream refused outright (a proxy's error page) is not
-      // retried by the browser — it is opened again when the viewer answers.
+      // the viewer is out of reach: the kept copy meanwhile, until the page's stream is open again (feed-hub.js)
       if (!shown) void showKept('out of reach');
       else fallBehind('Reconnecting…');
-      if (next.closed()) waitForViewer();
     });
     next.on('earlier', (data) => {
       copy.take('earlier', data);
@@ -459,24 +456,6 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     updatingText.textContent = 'Updating…';
     updating.hidden = false;
   };
-  /** @type {(() => void) | undefined} */
-  let stopWaiting;
-  /** The stream is opened again once the viewer answers — or, failing that news, after a while anyway. */
-  const waitForViewer = () => {
-    if (keeping === undefined || stopWaiting !== undefined) return;
-    const retry = () => {
-      stopWaiting?.();
-      stopWaiting = undefined;
-      source?.close();
-      source = connect(tail);
-    };
-    const unsubscribeOnline = keeping.onOnline(retry);
-    const retryTimer = setTimeout(retry, retryMs);
-    stopWaiting = () => {
-      unsubscribeOnline();
-      clearTimeout(retryTimer);
-    };
-  };
   /** A phone's, or a tablet's: slow to lay out, swiped through tab to tab. */
   const narrow = matchMedia('(max-width: 820px), (pointer: coarse)').matches;
   /** The tail a session is shown with: its latest entries come first (quickTail), then the rest of it. */
@@ -581,7 +560,6 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     dispose() {
       disposed = true;
       keepNow();
-      stopWaiting?.();
       document.removeEventListener('visibilitychange', onHidden);
       source?.close();
       feed.dispose();
@@ -1345,9 +1323,8 @@ export async function openSubagentTranscript({ sessionId, toolUseId, holder, ope
  * @returns {Promise<readonly Record<string, unknown>[] | undefined>} — none when the viewer did not answer
  */
 async function fetchSubagents(sessionId) {
-  const response = await fetch(`/api/subagents?session=${encodeURIComponent(sessionId)}`).catch(() => undefined);
-  const json = await response?.json().catch(() => undefined);
-  return Array.isArray(json) ? json.filter(isRecord) : undefined;
+  const agents = await askViewer('/api/subagents', { session: sessionId });
+  return Array.isArray(agents) ? agents.filter(isRecord) : undefined;
 }
 
 /**
@@ -1357,8 +1334,6 @@ async function fetchSubagents(sessionId) {
  * @returns {Promise<readonly Anchor[] | undefined>} — none when the viewer did not answer
  */
 async function fetchEarlierPrompts(sessionId, first) {
-  const response = await fetch(`/api/prompts?${new URLSearchParams({ session: sessionId, first: String(first) })}`).catch(() => undefined);
-  if (response?.ok !== true) return undefined;
-  const json = await response.json().catch(() => undefined);
-  return isRecord(json) ? parseBookmarks(json.prompts) : undefined;
+  const answer = await askViewer('/api/prompts', { session: sessionId, first });
+  return isRecord(answer) ? parseBookmarks(answer.prompts) : undefined;
 }

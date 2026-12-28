@@ -56,7 +56,6 @@ test('What waits for a session goes with another one open, the page opened anew 
   await page.reload();
 
   await page.viewer.comesBack();
-  await page.passes(60_000);
 
   assert.deepEqual([page.title(), sent(page)], [icons.title, [[checkout.id, 'Run the tests']]]);
 });
@@ -74,6 +73,34 @@ test('A message waiting in the queue of the agent is sent at once or put back in
 
   assert.deepEqual(sentNow, [[checkout.id, true]]);
   assert.equal(page.box().text, 'Then commit');
+});
+
+test('A prompt set aside while those of its session are on their way stays set aside as they come', async (t) => {
+  const page = await openPage(t, knows);
+  const setAside = () => page.texts('.later-text');
+  page.viewer.hold('GET /api/later');
+  await page.open(checkout);
+
+  await page.type('Then commit');
+  await page.press('Set aside for later');
+  const pressed = setAside();
+  await page.viewer.release('GET /api/later');
+
+  assert.deepEqual([pressed, setAside()], [['Then commit'], ['Then commit']]);
+});
+
+// A phone loses requests under way as its browser is put away: such a one neither ends nor fails
+test('A prompt set aside whose request is lost under way does not keep those of another device from showing', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.hold('POST /api/later');
+  await page.type('Lost under way');
+  await page.press('Set aside for later');
+  page.viewer.answers('GET /api/later', [{ id: 'p1', text: 'Set aside on the phone', at: '2026-11-10T11:00:00.000Z' }]);
+
+  await page.passes(20_000);
+  await page.isComeBackTo();
+
+  assert.deepEqual(page.texts('.later-text'), ['Set aside on the phone']);
 });
 
 test('Words typed and not sent are in the box again as their session is come back to', async (t) => {

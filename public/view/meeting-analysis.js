@@ -1,4 +1,5 @@
 // @ts-check
+import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { isRecord } from '../model/narrow.js';
 
@@ -50,9 +51,9 @@ export function analysisSettings(session) {
   let generation = 0;
   /** @param {string} path @returns {Promise<unknown>} */
   async function get(path) {
-    const res = await fetch(path + '?' + new URLSearchParams({ session }), { cache: 'no-store' });
-    if (!res.ok) throw new Error('Meeting options unavailable');
-    return res.json();
+    const answer = await askViewer(path, { session });
+    if (answer === undefined) throw new Error('Meeting options unavailable');
+    return answer;
   }
   projectButton.onclick = () => {
     const version = generation;

@@ -1,10 +1,8 @@
 // @ts-check
-// The files pinned beside a session, kept by the viewer's server (~/.agent-lampboard/pins.json): its project
-// folder's — every session in it shows them, on every device — and its own. A change shows at once; the server's reply
-// then replaces them. Coming back to the window reloads them, so a file pinned elsewhere appears. A reply asked for
-// before the latest change — the pins reloaded, an earlier change's — comes without it and is dropped.
+// The files pinned beside a session, kept by the viewer: its desk's — every session at the desk shows them (server/desks.js)
+// — and its own (~/.agent-lampboard/pins.json).
 import { changePins, parseSessionPins, pinMoves, scopesOf } from '../model/pins.js';
-import { isRecord } from '../model/narrow.js';
+import { createViewerStore } from './viewer-store.js';
 
 /**
  * @typedef {import('../model/pins.js').SessionPins} SessionPins
@@ -23,46 +21,32 @@ export const pinRefusals = {
 };
 
 /**
- * @param {string} sessionId — the server knows its folder
+ * @param {string} sessionId
  * @param {(pins: SessionPins) => void} onChange — the pins as they stand, each time they change
- * @param {() => void} [onDeskWrite]
+ * @param {() => void} onDeskWrite — a change was written to the desk: the first one makes it
  */
-export function createPinsStore(sessionId, onChange, onDeskWrite = () => undefined) {
-  /** @type {SessionPins} */
-  let pins = { folder: [], session: [] };
-  /** @param {SessionPins} next */
-  const show = (next) => {
-    pins = next;
-    onChange(next);
-  };
-  /** The changes made: a reply asked for before the latest one would take it away. */
-  let changes = 0;
-  const load = async () => {
-    const asked = changes;
-    const response = await fetch(`/api/pins?session=${sessionId}`).catch(() => undefined);
-    if (response?.ok && asked === changes) show(parseSessionPins(await response.json()));
-  };
+export function createPinsStore(sessionId, onChange, onDeskWrite) {
+  const pins = createViewerStore({
+    address: '/api/pins',
+    session: sessionId,
+    parse: parseSessionPins,
+    /** @param {SessionPins} now @param {{ scope: PinScope, change: PinChange }} made @returns {SessionPins} */
+    apply: (now, { scope, change }) => ({ ...now, [scope]: changePins(now[scope], change) }),
+    body: (made) => made,
+  });
+  pins.onChange(onChange);
   /** @param {PinScope} scope @param {PinChange} change @returns {Promise<PinOutcome>} */
   const change = async (scope, change) => {
-    const made = ++changes;
-    show({ ...pins, [scope]: changePins(pins[scope], change) });
-    const saved = await sendChange(sessionId, scope, change);
-    if (made === changes) {
-      if (saved.ok) {
-        show(saved.pins);
-        if (scope === 'folder') onDeskWrite();
-      } else void load();
-    }
-    return saved.ok ? 'pinned' : saved.error;
+    const outcome = await pins.change({ scope, change });
+    if (!outcome.ok) return outcome.error === 'not-found' || outcome.error === 'not-absolute' ? outcome.error : 'failed';
+    if (scope === 'folder') onDeskWrite();
+    return 'pinned';
   };
-  const reload = () => void load();
-  window.addEventListener('focus', reload);
-  reload();
   return {
     /** The pins as they stand now. */
-    now: () => pins,
+    now: pins.now,
     /** The pins read anew: another desk taken up. */
-    reload,
+    reload: pins.reload,
     /**
      * A file pinned to the session's project folder, or to the session alone: shown at once, gone again if the viewer
      * finds no file at the path — a path typed by hand.
@@ -74,41 +58,19 @@ export function createPinsStore(sessionId, onChange, onDeskWrite = () => undefin
     },
     /** A file unpinned from everywhere it is pinned. @param {string} path */
     unpin(path) {
-      for (const scope of scopesOf(pins, path)) void change(scope, { action: 'remove', path });
+      for (const scope of scopesOf(pins.now(), path)) void change(scope, { action: 'remove', path });
     },
     /** A pinned file named in the list — a blank name giving back the file's — wherever it is pinned. @param {string} path @param {string} name */
     rename(path, name) {
-      for (const scope of scopesOf(pins, path)) void change(scope, { action: 'name', path, name });
+      for (const scope of scopesOf(pins.now(), path)) void change(scope, { action: 'name', path, name });
     },
     /**
      * A pin let go at another place in the list, as model/pins.js lists them: moved in each list it is in (pinMoves).
      * @param {string} path @param {number} place — between the pins as listed, 0 before the first
      */
     move(path, place) {
-      for (const { scope, change: made } of pinMoves(pins, path, place)) void change(scope, made);
+      for (const { scope, change: made } of pinMoves(pins.now(), path, place)) void change(scope, made);
     },
-    dispose() {
-      window.removeEventListener('focus', reload);
-    },
+    dispose: pins.dispose,
   };
-}
-
-/**
- * @param {string} sessionId
- * @param {PinScope} scope
- * @param {PinChange} change
- * @returns {Promise<{ ok: true, pins: SessionPins } | { ok: false, error: Exclude<PinOutcome, 'pinned'> }>} — the session's
- *   pins as the server keeps them now, or why the change was not made
- */
-async function sendChange(sessionId, scope, change) {
-  const response = await fetch('/api/pins', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-    body: JSON.stringify({ session: sessionId, scope, change }),
-  }).catch(() => undefined);
-  /** @type {unknown} */
-  const json = await response?.json().catch(() => undefined);
-  if (response?.ok === true) return { ok: true, pins: parseSessionPins(json) };
-  const error = isRecord(json) ? json.error : undefined;
-  return { ok: false, error: error === 'not-found' || error === 'not-absolute' ? error : 'failed' };
 }

@@ -9,9 +9,12 @@ import { parseDialogReply } from '../model/dialog.js';
 import { parseNewTab } from '../model/herdr.js';
 import { defaultStallTimeoutMs, parseUploadReply, uploadImages, uploadProgressText } from '../model/image-upload.js';
 import { isRecord, text as textOf } from '../model/narrow.js';
+import { newId } from '../model/new-id.js';
 import { createPhraseCount } from '../model/phrases.js';
 import { answerBlocks, sideAnswerMarkdown } from '../model/side-answer.js';
 import { completeCommand, parseCommands } from '../model/command-suggest.js';
+import { changeLaterPrompts, parseLaterPrompts } from '../model/later.js';
+import { askViewer, tellViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createAttachmentStore } from './attachment-store.js';
 import { createSendingStore } from './sending-store.js';
@@ -21,10 +24,10 @@ import { createDialogCard } from './dialog-card.js';
 import { h } from './dom.js';
 import { createVoiceDock } from './voice.js';
 import { icon } from './icons.js';
-import { createLaterStore } from './later-store.js';
 import { createLaterList } from './later-view.js';
 import { renderMarkdown } from './markdown.js';
 import { browserLocks, browserStorage, createOutbox } from './outbox.js';
+import { createViewerStore } from './viewer-store.js';
 
 /** How often to check whether the session is running and busy — and at once whenever told something changed (pokeLive). */
 const liveRefreshMs = 15_000;
@@ -94,7 +97,7 @@ function tellClipboardRefused(error, pressed) {
   const refused = isRecord(error) ? textOf(error.name) : undefined;
   const message = isRecord(error) ? textOf(error.message) : undefined;
   const clipboard = { refused: refused ?? String(error), message, reading: typeof navigator.clipboard.read === 'function' ? 'read' : 'readText', afterMs: Math.round(performance.now() - at), ...page };
-  void fetch('/api/diagnostics', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ clipboard }), keepalive: true }).catch(() => undefined);
+  void tellViewer('/api/diagnostics', { clipboard }, { keepalive: true });
 }
 
 /** No phrases at hand: the row stays off. */
@@ -206,10 +209,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   let folded = false;
   // the session's commands and skills, asked of the viewer each time the list opens
   const commandMenu = createCommandMenu({
-    load: () =>
-      fetch(`/api/commands?session=${encodeURIComponent(sessionId)}`)
-        .then((response) => (response.ok ? response.json() : undefined))
-        .then(parseCommands, () => []),
+    load: async () => parseCommands(await askViewer('/api/commands', { session: sessionId })),
     onPick: (name) => {
       const done = completeCommand(input.value, input.selectionStart ?? input.value.length, name);
       input.value = done.text;
@@ -332,7 +332,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     refreshButtons();
     say('', 'ok');
     showSending('sending');
-    void post('/api/send', { text: '', images: [], id: newPromptId(), now: true }).then((json) => {
+    void post('/api/send', { text: '', images: [], id: newId(), now: true }).then((json) => {
       sending = false;
       tellSent(parseOutcome(json));
       refreshButtons();
@@ -389,9 +389,13 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     refreshButtons();
     if (keyboard === 'physical') input.focus();
   };
+  /** The prompts set aside for later, kept by the viewer (~/.agent-lampboard/later.json). */
+  const later = createViewerStore({ address: '/api/later', session: sessionId, parse: parseLaterPrompts, apply: changeLaterPrompts });
+  /** @param {import('../model/later.js').LaterPrompt} prompt */
+  const letGoOf = (prompt) => void later.change({ action: 'remove', id: prompt.id });
   const laterList = createLaterList({
     intoBox: (prompt) => {
-      later.remove(prompt.id);
+      letGoOf(prompt);
       putIntoBox(prompt.text);
     },
     // sent as the box sends it, from the box — an empty one: words written meanwhile are neither sent with it nor lost.
@@ -400,14 +404,14 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
       if (input.value.trim() !== '' || attachments.images().length > 0) return;
       input.value = prompt.text;
       writeDraft(draftKey, input.value);
-      later.remove(prompt.id);
+      letGoOf(prompt);
       fit();
       refreshButtons();
       submitPrompt('queued', 'typed');
     },
-    remove: (prompt) => later.remove(prompt.id),
+    remove: letGoOf,
   });
-  const later = createLaterStore(sessionId, (prompts) => laterList.show(prompts));
+  later.onChange(laterList.show);
   // the prompts sent out of the viewer's reach — or whose reply did not come — waiting to go, over the box: each to send
   // again once refused, or to take back into the box
   const waitingList = h('ul', { className: 'composer-waiting-items' });
@@ -562,11 +566,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   let liveSeq = 0;
   const refreshLive = async () => {
     const request = ++liveSeq;
-    const givingUp = new AbortController();
-    const giveUp = setTimeout(() => givingUp.abort(), liveAnswerMs);
-    const response = await fetch(`/api/live?session=${encodeURIComponent(sessionId)}`, { signal: givingUp.signal }).catch(() => undefined);
-    const json = response?.ok ? await response.json().catch(() => undefined) : undefined;
-    clearTimeout(giveUp);
+    const json = await askViewer('/api/live', { session: sessionId }, { withinMs: liveAnswerMs });
     if (disposed || request !== liveSeq) return;
     const live = parseLiveState(json);
     takeCut(parseHeldCut(json));
@@ -630,19 +630,13 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
    *   Claude Code's queue; id: a prompt's, typed once however often it is sent; shown: the options of the dialog answered; resume: a side question's answer asked
    *   for again, the question not asked anew
    * @param {string} [session] - whose: the box's session unless another
-   * @returns {Promise<unknown>} — the reply's JSON; undefined if the server did not answer
+   * @returns {Promise<unknown>} — what the viewer answered, as tellViewer gives it
    */
-  const post = async (path, payload, session = sessionId) => {
-    const response = await fetch(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-      body: JSON.stringify({ session, ...payload }),
-    }).catch(() => undefined);
-    return response?.ok ? response.json().catch(() => undefined) : undefined;
-  };
+  const post = (path, payload, session = sessionId) => tellViewer(path, { session, ...payload });
   /**
    * Posts a prompt to /api/send, distinguishing terminal outcomes, missing pre-uploaded files (409), server refusals
-   * (4xx), and unreachable/5xx errors.
+   * (4xx), and unreachable/5xx errors. By its own fetch: a refusal in plain words is told apart from no answer by its
+   * status — taken for none, the prompt would wait and be sent again and again.
    * @param {{ text: string, uploads?: readonly string[], images?: readonly never[], id: string, now?: true, throughFile?: true }} payload
    * @returns {Promise<SendReply>}
    */
@@ -856,7 +850,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     const images = [...attachments.images()];
     if (!reachable) {
       if (images.length > 0) return say('Images go only while the viewer answers — the text and the images stay in the box.', 'error');
-      return waitToSend(newPromptId(), input.value, 'The viewer is out of reach: the prompt waits here and goes once the viewer is back.');
+      return waitToSend(newId(), input.value, 'The viewer is out of reach: the prompt waits here and goes once the viewer is back.');
     }
     sending = true;
     attachments.setLocked(true);
@@ -872,7 +866,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
       attached.set(sessionId, disposed ? images : attachments.images());
     };
     // the id it goes by: should its reply not come, it waits under it and, sent again, is typed once
-    const id = newPromptId();
+    const id = newId();
     const flags = { ...(now ? { now: /** @type {const} */ (true) } : {}), ...(how === 'through a file' ? { throughFile: /** @type {const} */ (true) } : {}) };
     /** @type {(end: import('./sending-store.js').SendEnd) => void} */
     let finish = () => undefined;
@@ -959,7 +953,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   const setAside = () => {
     const text = input.value.trim();
     if (!enabled || text === '') return;
-    later.add(text);
+    void later.change({ action: 'add', prompt: { id: newId(), text, at: new Date().toISOString() } });
     input.value = '';
     writeDraft(draftKey, '');
     fit();
@@ -1120,7 +1114,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
       if (agent !== 'claude' || disposed || sending || asking || !reachable) return false;
       sending = true;
       refreshButtons();
-      const result = parseOutcome(await post('/api/send', { text: '/model', phrase: false, id: newPromptId() }));
+      const result = parseOutcome(await post('/api/send', { text: '/model', phrase: false, id: newId() }));
       sending = false;
       if (disposed) return false;
       refreshButtons();
@@ -1183,11 +1177,6 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
       phraseBar.dispose();
     },
   };
-}
-
-/** A prompt's id, the time and a random tail: crypto.randomUUID is only there on https and on the viewer's own computer. */
-function newPromptId() {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 /** @param {string} key */

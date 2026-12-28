@@ -4,7 +4,6 @@
 // wrapped, who last changed each line — and the one that copies its text. One file at a time: what comes late — file-views
 // itself, a text, a blame — is for the file asked for last, or for none.
 import { folderAddress } from '../model/folder-address.js';
-import { isRecord, text } from '../model/narrow.js';
 import { createCodeNames } from './code-names.js';
 import { copyTicked } from './copy-ticked.js';
 import { h } from './dom.js';
@@ -14,6 +13,7 @@ import { linkFileRefs, linkRelativeRefs, markFileLink } from './file-links.js';
 import { wrapFileLines } from './file-wrap.js';
 import { icon } from './icons.js';
 import { panelButton } from './panel-button.js';
+import { readFile } from './read-file.js';
 import { recall, remember } from './remembered.js';
 
 /**
@@ -48,15 +48,6 @@ import { recall, remember } from './remembered.js';
  * @property {(() => ReadingPlace) | undefined} place — where the reader is in the file, once it is drawn
  * @property {(() => void) | undefined} unwrap
  */
-
-/** @type {Readonly<Record<string, string>>} */
-const refusals = {
-  'not-found': 'File not found: it was deleted, renamed, or the path is not exact.',
-  'too-large': 'The file is larger than 20 MB and is not shown.',
-  binary: 'This is not a text file.',
-  'not-a-file': 'This is a folder, not a file.',
-  'not-absolute': 'The path is not absolute — it is unclear which folder it is relative to.',
-};
 
 /** Why there is no blame beside the code. */
 /** @type {Readonly<Record<Exclude<import('./file-blame.js').BlameOutcome, 'shown' | 'left'>, string>>} */
@@ -209,7 +200,6 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
 
   /** The file's text edited in the panel, in place of the file drawn. */
   const editor = createFileEditor({
-    fetchFile: (url, init) => fetch(url, init),
     // a markdown file as a note is edited, any other as code
     makeEditor: async (host, options) => {
       if (/\.(?:md|markdown)$/i.test(options.path)) return markdownEditor(host, options);
@@ -237,9 +227,9 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
   /** @type {import('file-views').Host} */
   const host = {
     text: async (path) => {
-      const reply = await readText(path);
-      if (!reply.ok && reply.folder && file?.path === path) onFolder(path);
-      return reply;
+      const read = await readFile(path);
+      if (!read.ok && read.isFolder && file?.path === path) onFolder(path);
+      return read;
     },
     documentUrl: folderAddress,
     imageUrl: (path) => `/api/file/image?path=${encodeURIComponent(path)}&load=${drawings}`,
@@ -393,7 +383,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     // the text edited, saved or not, else the file's as the viewer reads it
     const edited = editor.text();
     if (edited !== undefined) return copyTicked(copy, edited);
-    const read = await readText(file.path);
+    const read = await readFile(file.path);
     if (read.ok) return copyTicked(copy, read.text);
     say(read.message);
   });
@@ -436,19 +426,4 @@ function nothingDrawn() {
  */
 function firstMode(kind, target) {
   return target.line !== undefined && kind !== 'markdown' ? 'source' : 'document';
-}
-
-/**
- * A file's text from the viewer, or why it is not there — and whether it is a folder.
- * @param {string} path
- * @returns {Promise<{ ok: true, text: string } | { ok: false, message: string, folder: boolean }>}
- */
-async function readText(path) {
-  const response = await fetch(`/api/file?path=${encodeURIComponent(path)}`).catch(() => undefined);
-  /** @type {unknown} */
-  const json = await response?.json().catch(() => undefined);
-  const content = isRecord(json) && json.ok === true ? text(json.content) : undefined;
-  if (content !== undefined) return { ok: true, text: content };
-  const reason = (isRecord(json) ? text(json.error) : undefined) ?? '';
-  return { ok: false, message: refusals[reason] ?? 'Could not get the file from the server.', folder: reason === 'not-a-file' };
 }

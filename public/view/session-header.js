@@ -6,8 +6,8 @@
 // menu, behind ⋯, even on a wide screen.
 import { pollWhileShown } from './polling.js';
 import { formatTokens } from '../model/format.js';
-import { isRecord } from '../model/narrow.js';
 import { contextGauge, modelName } from '../model/session-facts.js';
+import { refusalIn, tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -488,18 +488,6 @@ export function powerButtons(machine) {
 }
 
 /**
- * Whether the viewer itself said no. A computer falling asleep takes the connection with it, so no answer, or a page of
- * the gateway in front of the viewer, is what success looks like from another device.
- * @param {Response} response
- * @returns {Promise<boolean>}
- */
-async function viewerRefused(response) {
-  /** @type {unknown} */
-  const answer = await response.json().catch(() => undefined);
-  return isRecord(answer) && answer.ok === false;
-}
-
-/**
  * @param {string} instance — the run of the viewer the page is of
  * @param {'sleep' | 'hibernate'} action
  * @param {string} phrase
@@ -511,13 +499,10 @@ function powerButton(instance, action, phrase) {
   button.addEventListener('click', () => {
     if (!window.confirm(`${sentence}?\n\nAll work on this PC will pause. The viewer will disconnect until the PC wakes up.`)) return;
     button.disabled = true;
-    void fetch(`/api/${action}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-      body: JSON.stringify({ instance, confirm: true }),
-    }).then(viewerRefused, () => false).then((refused) => {
+    void tellViewer(`/api/${action}`, { instance, confirm: true }).then((answer) => {
       button.disabled = false;
-      if (refused) window.alert(`Could not ${phrase}. The viewer's log may tell why.`);
+      // a computer falling asleep takes the connection with it: no answer is what success looks like from another device
+      if (answer !== undefined && refusalIn(answer) !== undefined) window.alert(`Could not ${phrase}. The viewer's log may tell why.`);
     });
   });
   return button;

@@ -3,6 +3,7 @@
 // at a time with brief pauses between chunks so interactive requests never starve on slow links, automatic per-chunk
 // retry and server-offset resync on transient drops, and resume from the exact chunk already persisted on the server.
 import { isRecord, text } from './narrow.js';
+import { newId } from './new-id.js';
 
 /**
  * @typedef {{ readonly id: string, readonly offset: number }} PartialUpload
@@ -186,7 +187,7 @@ export async function uploadImages(
       return outcome;
     }
 
-    const id = item.partial?.id ?? newUploadId();
+    const id = item.partial?.id ?? newId();
     let offset = item.partial !== undefined && item.partial.offset >= 0 && item.partial.offset < imageTotal ? item.partial.offset : 0;
     let resyncs = 0;
 
@@ -332,12 +333,6 @@ export function uploadProgressText(progress) {
   const suffix = speed === undefined ? '' : ` · ${speed}`;
   if (progress.total <= 1) return progress.percent > 0 ? `${progress.percent}%${suffix}` : 'Uploading…';
   return `${progress.done} of ${progress.total} · ${progress.percent}%${suffix}`;
-}
-
-/** @returns {string} */
-function newUploadId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 /**
