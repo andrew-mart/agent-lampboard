@@ -28,10 +28,9 @@ import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, suc
  * @property {'side'} [column] - its column of the terminal, for a side conversation Codex draws beside the thread it forks
  * @property {string} [side] - the side conversation open beside it
  *
- * @typedef {{ kind: 'herdr-missing' | 'offline' } | { kind: 'no-herdr' | 'outside-herdr' | 'parked', status: string }} NoPlace —
- *   why nothing can be typed into a session: herdr is not installed; no agent has the session open; herdr does not answer, or
- *   does not tell what a pane runs where the session may be; it is in front of no pane of herdr's, or of one not told apart from
- *   others; its agent moved it to the background
+ * @typedef {import('../public/model/refusals.js').NoPaneAlone} NoPaneAlone
+ * @typedef {import('../public/model/refusals.js').NoPaneWithStatus} NoPaneWithStatus
+ * @typedef {{ kind: NoPaneAlone } | { kind: NoPaneWithStatus, status: string }} NoPlace — why nothing can be typed into a session
  */
 
 /**

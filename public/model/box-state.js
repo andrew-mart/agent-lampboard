@@ -5,7 +5,14 @@ import { messagePlaceholder } from './composer.js';
 /**
  * @typedef {import('./image-upload.js').UploadItem} AttachedImage — another object each time more of it is uploaded, its bytes
  *   the same
- * @typedef {{ question: string, answer: string | undefined }} Aside — a side question; answer: none while the agent answers
+ */
+
+/**
+ * A side question.
+ * @typedef {object} Aside
+ * @property {string} question
+ * @property {string | undefined} answer — none while the agent answers
+ * @property {string} [refused] - why it has none
  */
 
 /**
@@ -48,15 +55,13 @@ import { messagePlaceholder } from './composer.js';
  * @property {readonly AttachedImage[]} images
  * @property {{ done: number, total: number } | undefined} reading — the pictures picked and not read yet
  * @property {Sending | undefined} sending
- * @property {readonly { id: string, text: string }[]} leaving — what left the box for the viewer and is not known to be there
- *   yet, a prompt with pictures or one set aside: the browser keeps the words with those in the box
  * @property {'arrow' | 'sending' | 'sent'} sign — on the send button; sent: for a moment, once the terminal took a prompt
  * @property {boolean} isDriving — something else is being done in the terminal: one thing at a time
  * @property {boolean} isStopping
  * @property {boolean} isReopening — the session is being opened again in herdr
  * @property {Notice | undefined} notice
- * @property {boolean} wasCut — the agent got the prompt cut short: it may go again through a file
- * @property {Aside | undefined} aside
+ * @property {boolean} wasCut — the agent got the prompt in the box cut short: it may go again through a file
+ * @property {Aside | undefined} sideQuestion
  * @property {readonly Aside[]} answered — the side questions answered, the earliest first
  * @property {readonly Waiting[]} waiting — the prompts that go once the viewer answers
  * @property {readonly import('./later.js').LaterPrompt[]} later — those set aside
@@ -69,6 +74,7 @@ import { messagePlaceholder } from './composer.js';
  * @typedef {object} Can
  * @property {boolean} type
  * @property {boolean} send
+ * @property {boolean} sendAfter — words sent while a prompt is on its way: to go after it
  * @property {boolean} sendQueue — with nothing in the box: what waits in the agent's queue goes into its turn under way
  * @property {boolean} attach
  * @property {boolean} paste
@@ -88,14 +94,13 @@ export function boxWith(text) {
     images: [],
     reading: undefined,
     sending: undefined,
-    leaving: [],
     sign: 'arrow',
     isDriving: false,
     isStopping: false,
     isReopening: false,
     notice: undefined,
     wasCut: false,
-    aside: undefined,
+    sideQuestion: undefined,
     answered: [],
     waiting: [],
     later: [],
@@ -135,25 +140,27 @@ export const outOfReach = {
 /** Whether something of the box's is on its way to the terminal. @param {Held} held */
 export const isBusy = (held) => held.sending !== undefined || held.isDriving;
 /** Whether a side question is being answered: the terminal's side panel would take the keys of the next prompt. @param {Held} held */
-export const isAsking = (held) => held.aside !== undefined && held.aside.answer === undefined;
+export const isAskedAside = ({ sideQuestion: asked }) => asked !== undefined && asked.answer === undefined && asked.refused === undefined;
 
 /** @param {Held} held @returns {Can} */
 export function whatCan(held) {
   const { isReachable, view } = held.terminal;
   // closed once the viewer tells that the session takes no prompt now — asking something, ended — not before it tells
   const isClosed = isReachable && !view.enabled;
-  const isFree = view.enabled && !isBusy(held) && !isAsking(held) && held.reading === undefined;
+  const isReady = view.enabled && !isAskedAside(held) && held.reading === undefined;
+  const isFree = isReady && !isBusy(held);
   const hasWords = held.text.trim() !== '';
   const isEmpty = !hasWords && held.images.length === 0;
   return {
     type: !isClosed,
     send: isFree && !isEmpty,
+    sendAfter: isReady && held.sending !== undefined && hasWords && held.images.length === 0,
     sendQueue: isFree,
     // out of the viewer's reach the box only sends, to wait
     attach: view.enabled && isReachable && !isBusy(held),
     paste: !isClosed && !isBusy(held),
     setAside: view.enabled && isReachable && hasWords,
     sendLater: isFree && isReachable && isEmpty,
-    drive: view.enabled && isReachable && !isBusy(held) && !isAsking(held),
+    drive: view.enabled && isReachable && !isBusy(held) && !isAskedAside(held),
   };
 }

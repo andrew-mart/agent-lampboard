@@ -68,7 +68,7 @@ import { showPicturesPressed } from './view/picture.js';
 import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
 import { createNotesView } from './view/notes-view.js';
 import { createDeskView } from './view/desk-view.js';
-import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
+import { askerNames, parseArchiveReply } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
 import { deskRefusalOf, parseDeskState } from './model/desks.js';
 import { createTabBar } from './view/tab-bar.js';
@@ -325,11 +325,9 @@ const page = createPage();
 state.watch(['build'], ({ build }) => updateNotice.check(build));
 state.watch(['isInReach'], ({ isInReach }) => {
   offlineNotice.hidden = isInReach;
-  // prompts waiting for the viewer go once it answers: those left by a page closed out of its reach as this one opens
-  if (isInReach) page.sendWaiting();
 });
-// an agent that asked something may have been answered: what waits for it goes
-state.watch(['layout'], () => page.sendWaiting());
+// an agent that asked something may have been answered, whether herdr shows anything of it or not: what waits for it goes
+state.watch(['layout', 'minute'], () => page.sendWaiting());
 const layout = byId('layout', HTMLElement);
 // a file's project: the open session's folder when the file is in it, else the file's own folder
 // files' icons, Material Icon Theme's: its light theme's own on the light page
@@ -561,7 +559,7 @@ function createPage() {
     // like the terminal, the message rewound to comes back into the box of its session, to be edited and sent again
     onDone: (session, reply) => {
       const box = boxes.of(session);
-      box.say(rewindMessage(reply), 'ok');
+      box.say(rewindMessage(reply, agentOf(session)), 'ok');
       if (reply.prompt !== undefined) box.giveBack(reply.prompt);
       box.poke();
     },
@@ -724,10 +722,10 @@ function createPage() {
   const tabBar = createTabBar({ carryOut, open: address.go, folders, lucideTags, toggleKept, corner: systemMeters.element }, overlays);
   /** What the prompt boxes of the sessions hold, whichever of them is shown. */
   const boxes = createPromptBoxes({
-    onTaken: (session, text) => {
+    onTaken: (session, text, sentAt) => {
       // it shows in the feed at once, as sent, until the agent writes it down
-      if (session === current?.id) current.expectPrompt(text);
-      else warm.get(session)?.view.expectPrompt(text);
+      if (session === current?.id) current.expectPrompt(text, sentAt);
+      else warm.get(session)?.view.expectPrompt(text, sentAt);
       // and may be among the phrases sent most now
       if (settings.get('phrases') === 'on') void phraseCount.reread();
     },
@@ -1085,6 +1083,7 @@ function createPage() {
       scroller,
       sessionId: id,
       agentId: undefined,
+      program: askerNames[agent],
       bookmarks,
       // the check beside each bookmark flag hidden, as its user asked: the checks kept stay on the viewer (/api/checks),
       // shown again once the feed is given their store (check-store.js)
@@ -1133,7 +1132,7 @@ function createPage() {
    * @property {() => import('./view/session-view.js').ReadingPlace} place
    * @property {(change: () => void) => void} keepPlace
    * @property {() => boolean} stop
-   * @property {(text: string) => void} expectPrompt — one the terminal took shows in the feed until the agent writes it down
+   * @property {(text: string, sentAt: number) => void} expectPrompt — one the terminal took shows in the feed until the agent writes it down
    * @property {() => void} forgetSent
    */
 
@@ -1163,7 +1162,7 @@ function createPage() {
     const modelPicker = createSessionModelPicker(id, {
       agent, loadAgy: fetchAgyModels,
       loadCodex: () => askViewer('/api/codex/models'),
-      send: (command) => agent === 'claude' ? box.openModels() : typeIntoSession(id, command),
+      send: box.typeCommand,
       onActiveChange: () => headerRef?.refresh(),
       onOpen: () => headerRef?.closeDetails(),
     }, overlays);
@@ -1412,7 +1411,7 @@ function createPage() {
       // the same list again comes back with nothing in it
       askForTasks: revalidatedPoll(`/api/tasks?session=${id}`, (tasks) => tasks),
       askForOutput: (task, from) => askViewer('/api/tasks/output', { session: id, task, from }),
-      openSubagent: (toolUseId, holder, signal) => void openSubagentTranscript({ sessionId: id, toolUseId, holder, openFeed: feedHub.open, signal }),
+      openSubagent: (toolUseId, holder, signal) => void openSubagentTranscript({ sessionId: id, program: askerNames[agent], toolUseId, holder, openFeed: feedHub.open, signal }),
     });
     followedTo = undefined;
     const outlineResizer = createResizer({
@@ -1516,7 +1515,7 @@ function createPage() {
         if (target !== undefined) void view.scrollToAnchor(target);
       },
       stop: box.stop,
-      expectPrompt: (text) => view.expectPrompt(text),
+      expectPrompt: view.expectPrompt,
       answerPoint: (point) => composer.answerPoint(point),
       putCommand: (command) => composer.putCommand(command),
       forgetSent: () => view.forgetSent(),
@@ -1938,18 +1937,6 @@ function drawerButton(name, iconName, label) {
   button.setAttribute('aria-label', label);
   button.addEventListener('click', () => drawers.toggle(name));
   return button;
-}
-
-/**
- * A line typed into a session's terminal from the page, as the box sends a prompt — a slash command the page offers.
- * Not counted as a phrase for the quick-phrases bar.
- * @param {string} sessionId
- * @param {string} text
- * @returns {Promise<boolean>} — whether the terminal took it
- */
-async function typeIntoSession(sessionId, text) {
-  const outcome = parseOutcome(await tellViewer('/api/send', { session: sessionId, text, images: [], phrase: false }));
-  return outcome?.ok === true;
 }
 
 /**

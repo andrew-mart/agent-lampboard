@@ -134,7 +134,7 @@ function fakeComposer(takenBack, refused) {
         calls.push(['resumeBtw', id, question]);
         return { ok: true, answer: 'In src/config.ts.' };
       },
-      /** @param {string} id @param {import('../server/composer.js').RewindRequest} request @returns {Promise<import('../server/composer.js').RewindReply>} */
+      /** @param {string} id @param {import('../server/composer.js').RewindRequest} request @returns {Promise<import('../server/rewind.js').RewindOutcome>} */
       rewind: async (id, request) => {
         calls.push(['rewind', id, JSON.stringify(request)]);
         return { ok: true, restoredPrompt: true };

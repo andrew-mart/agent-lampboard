@@ -46,7 +46,7 @@ const resultNames = {
   edits: { folded: 'Fold edits into the brief summary', shown: 'Show edits even when brief' },
   outline: { shown: 'Show outline', hidden: 'Hide outline' },
   theme: { auto: 'System theme', light: 'Light theme', dark: 'Dark theme' },
-  service: { hidden: 'Hide Claude Code service messages', shown: 'Show Claude Code service messages' },
+  service: { hidden: 'Hide service messages', shown: 'Show service messages' },
   follow: { off: 'Stop following the active session', on: 'Follow the active session' },
   sdk: { hidden: 'Hide SDK sessions', shown: 'Show SDK sessions' },
   tables: { fit: 'Fit tables to the width everywhere', wide: 'Widen tables everywhere' },

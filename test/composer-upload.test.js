@@ -315,6 +315,8 @@ test('composer_Should_ShowUploadProgressInItsRowOfButtons', async (t) => {
   sendBtn.click();
   await settle(20);
   const shown = composer.element.querySelector('.composer-upload:not([hidden])');
+  // it goes on without its view, and would keep the file from ending
+  composer.box.cancelUpload();
 
   assert.deepEqual({ shown: shown !== null, inRow: shown?.closest('.composer-box .composer-bar') instanceof window.HTMLElement }, { shown: true, inRow: true });
 });

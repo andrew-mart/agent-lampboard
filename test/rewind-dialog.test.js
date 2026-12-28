@@ -48,6 +48,20 @@ test('rewindDialog_Should_OfferAgyItsConversationWithItsFiles', () => {
   );
 });
 
+test('Why there was no rewind is told in the dialog, in the name of the agent whose session it is', async () => {
+  const viewer = createViewerByHand();
+  const dialog = createRewindDialog({ onDone: () => undefined });
+  const own = [...window.document.querySelectorAll('.rewind-dialog')].at(-1);
+  dialog.open('s1', prompt, 'codex');
+  const choice = own?.querySelector('[data-action="conversation"]');
+  assert.ok(choice instanceof window.HTMLButtonElement);
+
+  choice.click();
+  await viewer.next('POST /api/rewind').answer({ ok: false, error: 'busy' });
+
+  assert.deepEqual([own?.hasAttribute('open'), own?.querySelector('.rewind-status')?.textContent], [true, 'Codex is working — press Stop or wait, then rewind.']);
+});
+
 test('The rewind chosen is told to the viewer with its session and message; the dialog stays, saying so, when it does not answer', async () => {
   const viewer = createViewerByHand();
   /** @type {unknown[]} */

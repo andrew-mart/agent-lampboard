@@ -48,7 +48,7 @@ export function createRewindDialog({ onDone }) {
     h('div', { className: 'rewind-foot' }, [note, cancel]),
   ]);
   document.body.append(dialog);
-  /** @type {{ sessionId: string, prompt: Anchor } | undefined} */
+  /** @type {{ sessionId: string, prompt: Anchor, agent: import('../model/composer.js').Agent } | undefined} */
   let target;
   let busy = false;
 
@@ -61,7 +61,7 @@ export function createRewindDialog({ onDone }) {
     button.addEventListener('click', () => {
       const action = button.dataset.action;
       if (target === undefined || action === undefined || busy) return;
-      const { sessionId, prompt } = target;
+      const { sessionId, prompt, agent } = target;
       setBusy(true);
       status.textContent = 'Rewinding in the terminal…';
       status.dataset.tone = 'ok';
@@ -72,7 +72,7 @@ export function createRewindDialog({ onDone }) {
           onDone(sessionId, reply);
           return;
         }
-        status.textContent = reply === undefined ? 'The viewer server did not answer.' : rewindMessage(reply);
+        status.textContent = reply === undefined ? 'The viewer server did not answer.' : rewindMessage(reply, agent);
         status.dataset.tone = 'error';
       });
     });
@@ -86,7 +86,7 @@ export function createRewindDialog({ onDone }) {
      *   conversation with the files changed since
      */
     open(sessionId, prompt, agent) {
-      target = { sessionId, prompt };
+      target = { sessionId, prompt, agent };
       quote.textContent = prompt.label;
       note.textContent = notes[agent];
       for (const button of choices) button.hidden = agent !== 'claude' && button.dataset.action !== onlyChoice[agent];

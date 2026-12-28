@@ -9,8 +9,8 @@ import { isSameAside } from './side-question.js';
 
 /** @typedef {import('../model/box-state.js').Aside} Aside */
 
-/** @param {{ close: () => void }} actions */
-export function createSideAnswerCard({ close }) {
+/** @param {{ askAgain: () => void, close: () => void }} actions — askAgain: one that was refused */
+export function createSideAnswerCard({ askAgain, close }) {
   const element = h('section', { className: 'side-answer', attrs: { hidden: '', 'aria-label': 'Side question', 'aria-live': 'polite' } });
   /** @param {string} name @param {string} title @param {string} glyph @param {() => void} act */
   const button = (name, title, glyph, act) => {
@@ -21,6 +21,15 @@ export function createSideAnswerCard({ close }) {
   const closing = button('close', 'Close', 'cross', close);
   const earlier = button('earlier', 'Earlier side answer', 'chevron', () => leaf(at - 1));
   const later = button('later', 'Later side answer', 'chevron', () => leaf(at + 1));
+  const again = h('button', { className: 'side-answer-again', text: 'Ask again', attrs: { type: 'button' } });
+  again.addEventListener('click', askAgain);
+  /** @param {string} text */
+  const paragraph = (text) => h('p', { className: 'side-answer-paragraph', text });
+  /** @param {Aside} aside @returns {HTMLElement[]} */
+  const contentOf = ({ answer, refused }) => {
+    if (answer !== undefined) return answerBlocks(answer).map(answerBlock);
+    return refused === undefined ? [paragraph('Answering…')] : [paragraph(refused), again];
+  };
 
   /** Those to leaf through: the ones answered, and the one being answered after them. @type {readonly Aside[]} */
   let leaves = [];
@@ -30,17 +39,13 @@ export function createSideAnswerCard({ close }) {
     const shown = leaves[to];
     if (shown === undefined) return;
     at = to;
-    const { question, answer } = shown;
+    const { question, answer, refused } = shown;
     earlier.disabled = at === 0;
     later.disabled = at === leaves.length - 1;
     const arrows = leaves.length > 1 ? [earlier, h('span', { className: 'side-answer-place', text: `${at + 1}/${leaves.length}` }), later] : [];
     const head = [h('span', { className: 'side-answer-label', text: 'By the way' }), h('span', { className: 'side-answer-question', text: question }), ...arrows, closing];
-    const answering = h('p', { className: 'side-answer-paragraph', text: 'Answering…' });
-    element.replaceChildren(
-      h('header', { className: 'side-answer-head' }, head),
-      h('div', { className: 'side-answer-text' }, answer === undefined ? [answering] : answerBlocks(answer).map(answerBlock)),
-    );
-    element.classList.toggle('answering', answer === undefined);
+    element.replaceChildren(h('header', { className: 'side-answer-head' }, head), h('div', { className: 'side-answer-text' }, contentOf(shown)));
+    element.classList.toggle('answering', answer === undefined && refused === undefined);
   };
   return {
     element,
@@ -53,6 +58,10 @@ export function createSideAnswerCard({ close }) {
       if (aside === undefined) return;
       leaves = isSameAside(answered.at(-1), aside) ? answered : [...answered, aside];
       leaf(leaves.length - 1);
+    },
+    /** @param {boolean} isAllowed */
+    allowAgain(isAllowed) {
+      again.disabled = !isAllowed;
     },
   };
 }

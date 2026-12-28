@@ -12,8 +12,8 @@ import { boxHolds, enterCommand } from './prompt-box.js';
  * @typedef {'both' | 'conversation' | 'code' | 'summarize-from' | 'summarize-up-to'} RewindAction
  * @typedef {import('./agent-terminal.js').Terminal} Terminal
  * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
- * @typedef {'screen-unreadable' | 'box-not-cleared' | 'menu-not-shown' | 'message-not-found' | 'no-code-changes' | 'option-not-found' | 'not-finished'} RewindRefusal
- * @typedef {{ ok: true, restoredPrompt: boolean } | { ok: false, error: RewindRefusal }} RewindOutcome
+ * @typedef {import('../public/model/refusals.js').Refusal<'rewind'>} RewindRefusal
+ * @typedef {{ ok: true, restoredPrompt: boolean } | import('../public/model/refusals.js').Refused<'rewind'>} RewindOutcome
  *
  * A message that the rewind menu lists.
  * @typedef {object} MenuMessage

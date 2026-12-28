@@ -22,11 +22,9 @@ import { toTerminalInput } from './herdr.js';
  * @typedef {import('../public/model/composer.js').BtwReply} BtwReply
  * @typedef {import('../public/model/dialog.js').DialogReply & { rewind?: import('./branch.js').Rewind }} AnswerOutcome The
  *   reply to the page. If the answer rewound the session, `rewind` is what the viewer has to note of it.
- * @typedef {import('./session-panes.js').NoPlace['kind']} NoPane — why a session has no pane to type into
  * @typedef {(session: string) => Promise<import('./session-panes.js').SessionPlace | import('./session-panes.js').NoPlace>} Find
  * @typedef {{ stepsUp: number, prompt: string, sentAt: number | undefined, action: import('./rewind.js').RewindAction }} RewindRequest
  *   sentAt — when the message was sent, ms: told apart from others of the same words by its age
- * @typedef {import('./rewind.js').RewindOutcome | { ok: false, error: NoPane | 'busy' | 'subagent' }} RewindReply
  */
 
 /**
@@ -55,7 +53,7 @@ import { toTerminalInput } from './herdr.js';
  * @property {() => Promise<ArchiveReply>} [archiveSide]
  * @property {(sent: readonly string[], unanswered: Unanswered) => Promise<import('./stop.js').StopOutcome>} interrupt — sent: the
  *   prompts the page sent the session, the latest last
- * @property {(request: RewindRequest) => Promise<RewindReply>} rewind
+ * @property {(request: RewindRequest) => Promise<import('./rewind.js').RewindOutcome>} rewind
  */
 
 /**
@@ -112,7 +110,7 @@ export function createComposer({ herdr, panes, agents }) {
    * @template T
    * @param {string} sessionId
    * @param {(session: PaneSession) => Promise<T>} command
-   * @returns {Promise<T | { ok: false, error: NoPane }>}
+   * @returns {Promise<T | { ok: false, error: import('./session-panes.js').NoPlace['kind'] }>}
    */
   const drive = (sessionId, command) => panes.take(sessionId, (held) => command(sessionIn(held)));
 
@@ -275,7 +273,7 @@ export function createComposer({ herdr, panes, agents }) {
      * input: they would interrupt a turn in progress.
      * @param {string} sessionId
      * @param {RewindRequest} request
-     * @returns {Promise<RewindReply>}
+     * @returns {Promise<import('./rewind.js').RewindOutcome>}
      */
     rewind: (sessionId, request) => drive(sessionId, (session) => session.rewind(request)),
   };

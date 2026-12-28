@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { isRecord } from '../public/model/narrow.js';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, File: window.File });
@@ -79,10 +80,12 @@ test('composer_Should_OfferToResumeHereOrInNewTab_When_ItsTabWentOnWithAnotherCo
   const codex = await shownFor('codex');
   const codexNow = await shownFor('claude', 'codex');
 
+  const [resumed] = posted;
+  assert.ok(isRecord(resumed?.body) && typeof resumed.body.id === 'string');
   assert.deepEqual({ claude, codex, codexNow: codexNow.buttons, posted }, {
     claude: { where: 'Its tab went on with Coupon codes', goTo: `#/${runningNow}`, buttons: ['Resume here', 'New tab'] },
     codex: { where: 'Its tab went on with Coupon codes', goTo: `#/${runningNow}`, buttons: ['New tab'] },
     codexNow: ['New tab'],
-    posted: [{ path: '/api/send', body: { session: runningNow, text: `/resume ${sessionId}` } }],
+    posted: [{ path: '/api/send', body: { session: runningNow, id: resumed.body.id, text: `/resume ${sessionId}` } }],
   });
 });
