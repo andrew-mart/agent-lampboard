@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { tempDir } from '../test-support/temp-dir.js';
 import {execFileSync} from 'node:child_process';
-import { agyHome } from '../test-support/agy-home.js';
+import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { gitRepo } from '../test-support/git-repo.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { isRecord } from '../public/model/narrow.js';
@@ -108,8 +108,12 @@ function fakeComposer(takenBack, refused) {
         calls.push(['interrupt', id]);
         return { ok: true, pane: 'w3D:p1', prompt: takenBack };
       },
-      /** @param {string} id @param {readonly import('../public/model/dialog.js').DialogStep[]} steps @param {string} shown @returns {Promise<import('../public/model/dialog.js').DialogReply>} */
-      answer: async (id, steps, shown) => {
+      /**
+       * @param {string} id @param {readonly import('../public/model/dialog.js').DialogStep[]} steps @param {string} shown
+       * @param {() => Promise<readonly import('../server/rewind.js').MenuMessage[]>} _menu
+       * @returns {Promise<import('../server/composer.js').AnswerOutcome>}
+       */
+      answer: async (id, steps, shown, _menu) => {
         calls.push(['answer', id, JSON.stringify(steps), shown]);
         return { ok: true };
       },
@@ -161,16 +165,84 @@ const webWorkspace = {
 };
 
 /**
- * @param {import('node:test').TestContext} t
- * @param {{ takenBack?: string, refused?: string | ((text: string) => boolean), palette?: import('../public/model/palettes.js').Palette, publicAddresses?: readonly import('../server/app.js').PublicAddress[], sessionRunning?: boolean, editor?: 'set' | 'none', vscode?: import('../server/vscode.js').VsCode | undefined, languageServers?: import('../server/language-servers.js').LanguageServers | undefined, codexRoot?: string | undefined, codexInUse?: boolean, chatgptUsage?: import('../public/model/usage.js').Usage | undefined, agyUsage?: import('../public/model/usage.js').Usage | undefined, codexModels?: readonly import('../public/model/codex-models.js').CodexChoice[], agyModels?: readonly import('../public/model/agy-models.js').AgyModel[] | undefined, agy?: string | undefined, agyRewound?: { conversation: string, step: number, at: number } | undefined, sessionStatus?: import('../public/model/session-status.js').SessionStatus | undefined, statusRead?: Promise<unknown>, power?: import('../server/app.js').Power, connectVoice?: (() => WebSocket) | undefined, paneFolder?: string | undefined, browse?: readonly string[] | undefined, computers?: readonly import('../server/other-viewer.js').Computer[] }} [options] - takenBack: see
- *   fakeComposer; refused: a prompt the terminal does not take; palette, publicAddresses: what the viewer is started with; sessionRunning: whether Claude Code has the
- *   session open; editor: whether the viewer opens files in an editor — the files it is asked to open are recorded;
- *   vscode: VS Code's web server behind /vscode/; languageServers: what looks names up in files; codexRoot: Codex's sessions folder; codexInUse: whether Codex has a
- *   thread open; agyRewound: agy's latest rewind of a conversation, as its run's log tells; statusRead: the session's
- *   status is read once it settles — a slow read; paneFolder: the folder of w1:p1's tab in herdr; browse: the folders whose
- *   files open by their path; computers: the other ones whose files open here
+ * Makes the workspace "web" with something else about its tab, or about the pane in it.
+ * @param {Partial<import('../public/model/herdr.js').HerdrTab>} tab
+ * @param {Partial<import('../public/model/herdr.js').HerdrPane>} pane
+ * @returns {import('../public/model/herdr.js').HerdrWorkspace}
  */
-async function withServer(t, { power, connectVoice, takenBack, refused, palette = 'clay', publicAddresses = [], sessionRunning = true, editor = 'set', vscode = undefined, languageServers = undefined, codexRoot = undefined, codexInUse = false, chatgptUsage = undefined, agyUsage = undefined, codexModels = [], agyModels = undefined, agy = undefined, agyRewound = undefined, sessionStatus = undefined, statusRead = Promise.resolve(), paneFolder = undefined, browse = undefined, computers = [] } = {}) {
+const withPane = (tab, pane) => ({ ...webWorkspace, tabs: webWorkspace.tabs.map((one) => ({ ...one, ...tab, panes: one.panes.map((shown) => ({ ...shown, ...pane })) })) });
+
+/**
+ * What a viewer under test is started with, and what goes on around it.
+ * @typedef {object} ServerOptions
+ * @property {string} [takenBack] See fakeComposer.
+ * @property {string | ((text: string) => boolean)} [refused] A prompt that the terminal does not take.
+ * @property {Partial<ReturnType<typeof fakeComposer>['composer']>} [terminal] What the terminal does in place of the
+ *   stand-in's acts.
+ * @property {import('../public/model/palettes.js').Palette} [palette]
+ * @property {readonly import('../server/app.js').PublicAddress[]} [publicAddresses]
+ * @property {boolean} [sessionRunning] Claude Code has the session open.
+ * @property {'set' | 'none'} [editor] Whether the viewer opens files in an editor. The files it is asked to open are
+ *   recorded.
+ * @property {import('../server/vscode.js').VsCode | undefined} [vscode] VS Code's web server behind /vscode/.
+ * @property {import('../server/language-servers.js').LanguageServers | undefined} [languageServers] It looks names up in
+ *   files.
+ * @property {readonly string[] | undefined} [browse] The folders whose files open by their path.
+ * @property {readonly import('../server/other-viewer.js').Computer[]} [computers] The other computers whose files open here.
+ * @property {string | undefined} [codexRoot] Codex's sessions folder.
+ * @property {boolean} [codexInUse] Codex has a thread open.
+ * @property {import('../public/model/usage.js').Usage | undefined} [chatgptUsage]
+ * @property {import('../public/model/usage.js').Usage | undefined} [agyUsage]
+ * @property {readonly import('../public/model/codex-models.js').CodexChoice[]} [codexModels]
+ * @property {readonly import('../public/model/agy-models.js').AgyModel[] | undefined} [agyModels]
+ * @property {string | undefined} [agy] agy's home.
+ * @property {{ conversation: string, step: number, at: number } | undefined} [agyRewound] agy's latest rewind, from its
+ *   run's log.
+ * @property {import('../public/model/session-status.js').SessionStatus | undefined} [sessionStatus]
+ * @property {Promise<unknown>} [statusRead] The session's status is read once this settles: a slow read.
+ * @property {import('../server/app.js').Power} [power]
+ * @property {(() => WebSocket) | undefined} [connectVoice]
+ * @property {string | undefined} [paneFolder] The folder of w1:p1's tab in herdr.
+ * @property {string | undefined} [resting] The session in w1:p1, whose agent is at rest there.
+ * @property {readonly import('../server/sessions.js').StartedSession[]} [started] The sessions that are open, whether their
+ *   transcripts are written yet or not.
+ */
+
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {ServerOptions} [options]
+ */
+async function withServer(
+  t,
+  {
+    power,
+    connectVoice,
+    takenBack,
+    refused,
+    terminal = {},
+    palette = 'clay',
+    publicAddresses = [],
+    sessionRunning = true,
+    editor = 'set',
+    vscode = undefined,
+    languageServers = undefined,
+    browse = undefined,
+    computers = [],
+    codexRoot = undefined,
+    codexInUse = false,
+    chatgptUsage = undefined,
+    agyUsage = undefined,
+    codexModels = [],
+    agyModels = undefined,
+    agy = undefined,
+    agyRewound = undefined,
+    sessionStatus = undefined,
+    statusRead = Promise.resolve(),
+    paneFolder = undefined,
+    resting = undefined,
+    started = [],
+  } = {},
+) {
   const root = tempDir('csv-');
   // the folders the sessions started in, for their desks: the session and one beside it in x, another in y
   const work = tempDir('server-desks-');
@@ -199,16 +271,15 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
   // tabs renamed and closed are recorded
   /** @type {string[][]} */
   const tabChanges = [];
+  const workspaceShown = () => {
+    if (paneFolder !== undefined) return withPane({ folder: paneFolder }, { agent: 'codex', session: emptyThread });
+    return resting === undefined ? webWorkspace : withPane({}, { status: 'done', session: resting });
+  };
   /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
   const herdrView = {
     forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
     workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
-    layout: async () => ({
-      herdr: true,
-      workspaces: [
-        paneFolder === undefined ? webWorkspace : { ...webWorkspace, tabs: webWorkspace.tabs.map((tab) => ({ ...tab, folder: paneFolder, panes: tab.panes.map((pane) => ({ ...pane, agent: 'codex', session: emptyThread })) })) },
-      ],
-    }),
+    layout: async () => ({ herdr: true, workspaces: [workspaceShown()] }),
     history: async () => ({ [sessionId]: closedPlace }),
     reopen: async (session, cwd, agent) => {
       tabChanges.push(['reopen', session, String(cwd), agent]);
@@ -333,11 +404,64 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
   // the file manager opens what is asked
   /** @type {import('../server/file-manager.js').FileManagerTarget[]} */
   const shownInFileManager = [];
+  const index = createSessionIndex(root, {
+    summaryBudgetMs: 1500,
+    missRetryMs: 0,
+    codexRoot,
+    started: async () => started,
+    agy: agy === undefined ? undefined : createAgyConversations(agy),
+  });
   const state = openViewerState(root);
-  const server = await startServer({ power, connectVoice, computers, ...(browse === undefined ? {} : { browse }), meetingFile: connectVoice ? join(root,'meetings.sqlite') : undefined, index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: state.bookmarks, checks: state.checks, later: state.later, desks, pins: state.pins, seen: state.seen, kept: state.kept, diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, tabMemory: async (tabs) => Object.fromEntries(tabs.map(({ id, panes }) => [id, panes.length * 1024])), terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, languageServers, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, codexModels: async () => codexModels, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: state.phrases, agyCompact: state.agyCompact, agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
+  const server = await startServer({
+    power,
+    connectVoice,
+    meetingFile: connectVoice ? join(root, 'meetings.sqlite') : undefined,
+    index,
+    host: '127.0.0.1',
+    port: 0,
+    pollMs: 30,
+    changesEveryMs: 40,
+    composer: { ...composer, ...terminal },
+    bookmarks: state.bookmarks,
+    checks: state.checks,
+    later: state.later,
+    desks,
+    pins: state.pins,
+    seen: state.seen,
+    kept: state.kept,
+    diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }),
+    uploads: createUploads(join(root, 'uploads')),
+    promptFiles: createPromptFiles(join(root, 'prompts')),
+    about: { name: 'claude-code-webview', version: '9.9.9' },
+    palette,
+    publicAddresses,
+    herdrView,
+    tabMemory: async (tabs) => Object.fromEntries(tabs.map(({ id, panes }) => [id, panes.length * 1024])),
+    terminals,
+    usage: async () => accountUsage,
+    system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) },
+    processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] },
+    isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId,
+    editor: editor === 'set' ? openEditor : undefined,
+    fileManager: async (target) => (shownInFileManager.push(target), true),
+    commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }],
+    vscode,
+    languageServers,
+    ...(browse === undefined ? {} : { browse }),
+    computers,
+    codexInUse: async () => codexInUse,
+    chatgptUsage: async () => chatgptUsage,
+    agyUsage: async () => agyUsage,
+    codexModels: async () => codexModels,
+    ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }),
+    phrases: state.phrases,
+    agyCompact: state.agyCompact,
+    agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined),
+    sessionStatus: async (id) => {
       await statusRead;
       return id === sessionId ? sessionStatus : undefined;
-    } });
+    },
+  });
   t.after(() => server.close());
   return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, tabChanges, opened, shownInFileManager, deskLookups };
 }
@@ -869,6 +993,36 @@ test('taskOutput_Should_ReadCommandOutputOnFromWherePageStopped', async (t) => {
   assert.deepEqual([first, next, other.status], [{ text: 'compiling\n', from: 0, size: 10 }, { text: 'ready on :3000\n', from: 10, size: 25 }, 404]);
 });
 
+// agy's subagent is a conversation of its own, and the session list leaves it out once agy tells whose it is. The parent rests
+// until the report comes. It is shown at work while the subagent writes, and its task tells when the subagent wrote last
+test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) => {
+  const [parent, subagent] = ['9342f993-b892-4839-845d-ce2d261b092e', '5f0c2b7e-1111-4222-8333-944455556666'];
+  const folder = 'file:///D:/dev/shop';
+  const home = await agyHome({
+    conversations: [
+      { id: parent, request: 'Ask for a review of the cart', summary: { title: 'Cart review', folder } },
+      { id: subagent, request: 'Review the cart', summary: { title: 'Reviewing the cart', folder, depth: 1, parent } },
+    ],
+    typedIn: [parent],
+  });
+  /** @param {readonly Record<string, unknown>[]} steps */
+  const write = (steps) => appendFile(agyTranscript(home, parent), steps.map((step) => `${JSON.stringify({ status: 'DONE', created_at: '2026-11-10T06:35:01Z', ...step })}\n`).join(''));
+  await write([
+    { step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'invoke_subagent', args: { Prompt: 'Review the cart', Role: 'Cart reviewer', TypeName: 'research' } }] },
+    { step_index: 2, type: 'GENERIC', content: `Created the following subagent:\n{\n  "conversationId": "${subagent}"\n}\n` },
+  ]);
+  const { base } = await withServer(t, { agy: home, resting: parent });
+  const read = async (/** @type {string} */ path) => (await fetch(base + path)).json();
+  const shown = async () => (await read('/api/herdr')).workspaces[0].tabs[0].panes[0].status;
+
+  const [task] = await read(`/api/tasks?session=${parent}`);
+  const waiting = await shown();
+  await write([{ step_index: 3, type: 'SYSTEM_MESSAGE', content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-10T06:36:00Z sender=${subagent} priority=normal content=The cart is right.\n</SYSTEM_MESSAGE>` }]);
+  const reported = await shown();
+
+  assert.deepEqual({ lastActiveAt: task.lastActiveAt, waiting, reported }, { lastActiveAt: (await stat(agyTranscript(home, subagent))).mtime.toISOString(), waiting: 'working', reported: 'done' });
+});
+
 // The page tells whether it is opened on the viewer's own computer: it asks the viewer at 127.0.0.1 which instance
 // answers there — from its public address as well — and learns whether the viewer has an editor to open files in, and
 // how its computer parts a path
@@ -1304,6 +1458,15 @@ test('bookmarks_Should_RejectChangeOfUnknownShape', async (t) => {
 /** A prompt's lines, together longer than Claude Code's read of its terminal — 1,024 bytes: only such a prompt can lose a read. */
 const longLines = ['1. Check the totals of last month.', '2. Round the taxes to cents.', '3. Send the report to the team.'].map((line) => `${line}${' Keep the notes short and clear.'.repeat(12)}`);
 
+/** Gives the prompt that the viewer holds for a session because it was cut short. @param {string} base @param {string} session */
+const cutHeld = async (base, session) => (await (await fetch(`${base}/api/live?session=${session}`)).json()).cut;
+
+/** Waits for such a prompt, for three seconds at most. @type {typeof cutHeld} */
+async function cutHeldSoon(base, session) {
+  for (let waited = 0; waited < 3000 && (await cutHeld(base, session)) === undefined; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+  return cutHeld(base, session);
+}
+
 // A prompt the page sent that Claude Code wrote down with a piece gone — it lost part of a long one reading it from its
 // terminal — has Claude stopped at once, as the page's Stop does, and is held whole in the session's live state till a
 // page takes it to put it back into its box
@@ -1311,16 +1474,47 @@ test('send_Should_StopClaudeAndHoldThePromptWhole_When_ClaudeCodeWritesItDownCut
   const { base, port, file, calls } = await withServer(t);
   const [first, second, third] = longLines;
   const sent = [first, second, third].join('\n');
-  const heldNow = async () => (await (await fetch(`${base}/api/live?session=${sessionId}`)).json()).cut;
 
   await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: sent }));
   await appendFile(file, promptLine('u2', [first, third].join('\n')));
-  for (let waited = 0; waited < 3000 && (await heldNow()) === undefined; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
-  const held = await heldNow();
+  const held = await cutHeldSoon(base, sessionId);
   const stopped = calls.filter(([call]) => call === 'interrupt').length;
   const taken = await post(port, '/api/cut-taken', pageHeaders(port), JSON.stringify({ session: sessionId }));
 
-  assert.deepEqual({ held, stopped, taken: taken.status, after: await heldNow() }, { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1, taken: 200, after: undefined });
+  assert.deepEqual({ held, stopped, taken: taken.status, after: await cutHeld(base, sessionId) }, { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1, taken: 200, after: undefined });
+});
+
+/** Makes the line of a prompt that Claude Code writes down now. @param {string} uuid @param {string} text */
+const promptWrittenNow = (uuid, text) => promptLine(uuid, text).replace(at, new Date().toISOString());
+
+// A session has no transcript until its first prompt. That prompt is watched too: it is found cut short once Claude Code has
+// made the transcript with it
+test('send_Should_StopClaudeAndHoldThePromptWhole_When_ItIsTheSessionsFirst', async (t) => {
+  const fresh = '9b1d2c30-5555-4666-8777-988899990000';
+  const { root, base, port, calls } = await withServer(t, { started: [{ id: fresh, cwd: 'D:\\dev\\x', startedAt: Date.now(), agent: 'claude' }] });
+  const [first, second, third] = longLines;
+  const sent = [first, second, third].join('\n');
+
+  await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: fresh, text: sent }));
+  await writeFile(join(root, 'D--dev-x', `${fresh}.jsonl`), promptWrittenNow('f1', [first, third].join('\n')));
+  const held = await cutHeldSoon(base, fresh);
+
+  assert.deepEqual({ held, stopped: calls.filter(([call, session]) => call === 'interrupt' && session === fresh).length }, { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 });
+});
+
+// A fork's transcript is made with its first prompt, and begins with its parent's conversation. An old prompt there may be a
+// part of the prompt sent now, but it is not that prompt cut short
+test('send_Should_LetClaudeBe_When_AForksFirstPromptIsWrittenDownWhole_AfterTheOnesItWasForkedWith', async (t) => {
+  const { root, base, port, calls } = await withServer(t, { started: [{ id: forkedSession, cwd: 'D:\\dev\\x', startedAt: Date.now(), agent: 'claude' }] });
+  const [first] = longLines;
+  const sent = longLines.join('\n');
+
+  await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: forkedSession, text: sent }));
+  await writeFile(join(root, 'D--dev-x', `${forkedSession}.jsonl`), promptLine('u1', String(first)) + answerLine('a1', 'u1') + promptWrittenNow('f2', sent));
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  const held = await cutHeld(base, forkedSession);
+
+  assert.deepEqual({ held, stopped: calls.filter(([call]) => call === 'interrupt').length }, { held: undefined, stopped: 0 });
 });
 
 // A prompt sent through a file — typed in whole, it came cut short — goes into a file of the viewer's, and the agent's
@@ -1347,15 +1541,14 @@ test('send_Should_StopAgyAndHoldThePromptWhole_When_AgyWritesItDownCutShort', as
   const { base, port, calls } = await withServer(t, { agy: home });
   const [first, second, third] = longLines;
   const sent = [first, second, third].join('\n');
-  const heldNow = async () => (await (await fetch(`${base}/api/live?session=${id}`)).json()).cut;
   const request = `<USER_REQUEST>\n${[first, third].join('\n')}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-10T11:36:00+05:00.\n</ADDITIONAL_METADATA>`;
 
   await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: id, text: sent }));
   await appendFile(join(home, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl'), `${JSON.stringify({ step_index: 1, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-11-10T06:36:00Z', content: request })}\n`);
-  for (let waited = 0; waited < 3000 && (await heldNow()) === undefined; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+  const held = await cutHeldSoon(base, id);
 
   assert.deepEqual(
-    { held: await heldNow(), stopped: calls.filter(([call, session]) => call === 'interrupt' && session === id).length },
+    { held, stopped: calls.filter(([call, session]) => call === 'interrupt' && session === id).length },
     { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 },
   );
 });
@@ -1369,7 +1562,7 @@ test('send_Should_LetClaudeBe_When_APromptWithPicturesIsWrittenDownWhole', async
   await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: sent }));
   await appendFile(file, promptLine('u2', sent));
   await new Promise((resolve) => setTimeout(resolve, 1200));
-  const held = (await (await fetch(`${base}/api/live?session=${sessionId}`)).json()).cut;
+  const held = await cutHeld(base, sessionId);
 
   assert.deepEqual({ held, stopped: calls.filter(([call]) => call === 'interrupt').length }, { held: undefined, stopped: 0 });
 });
@@ -1582,6 +1775,56 @@ test('stream_Should_SendImageAsLinkThatServerAnswersWithImageBytes', async (t) =
 
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), pngBytes);
+});
+
+// A page that opens asks for the lamps before the feed. For the lamps the transcript of a session at rest is read, as it may
+// be waiting for its subagents. Its pictures are linked all the same, in the feed and in the copy to read offline
+test('image_Should_BeLinked_When_TheLampsReadTheTranscriptBeforeTheFeed', async (t) => {
+  const { file, base } = await withServer(t, { resting: sessionId });
+  await appendFile(file, imageLine('u2', 'image/png'));
+
+  await fetch(`${base}/api/herdr`);
+  const link = await streamedImageLink(base, t, 'u2');
+  const snapshot = await (await fetch(`${base}/api/snapshot?session=${sessionId}`)).json();
+
+  const place = `/api/image?session=${sessionId}&at=${Buffer.byteLength(promptLine('u1', 'First question'))}&n=0`;
+  assert.deepEqual({ link, offline: snapshot.entries.at(-1).message.content[0].source.url }, { link: place, offline: place });
+});
+
+// A page opens a long output whole. A picture in it is linked as in the feed, whether the output is the session's or its
+// subagent's
+for (const whose of ['session', 'subagent']) {
+  test(`entry_Should_LinkThePicturesOfAnEntryOpenedWhole (${whose})`, async (t) => {
+    const { file, base } = await withServer(t);
+    const side = whose === 'subagent' ? { isSidechain: true } : {};
+    const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: pngBytes.toString('base64') } };
+    const call = { type: 'assistant', uuid: 'c1', parentUuid: 'u1', timestamp: at, ...side, message: { role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }] } };
+    const result = { type: 'user', uuid: 'r1', parentUuid: 'c1', timestamp: at, ...side, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'line of output\n'.repeat(400) }, picture] }] } };
+    const folder = join(file.replace(/[.]jsonl$/, ''), 'subagents');
+    await mkdir(folder, { recursive: true });
+    await appendFile(whose === 'subagent' ? join(folder, 'agent-a1.jsonl') : file, `${JSON.stringify(call)}\n${JSON.stringify(result)}\n`);
+    const agent = whose === 'subagent' ? '&agent=a1' : '';
+
+    const feed = (await (await openStream(base, t, agent))()).data;
+    const { full } = feed.find((/** @type {{ uuid: string }} */ entry) => entry.uuid === 'r1');
+    const whole = await (await fetch(`${base}/api/entry?session=${sessionId}${agent}&at=${full}`)).json();
+    const { source } = whole.message.content[0].content[1];
+
+    assert.deepEqual([source.url, Buffer.from(await (await fetch(base + source.url)).arrayBuffer())], [`/api/image?session=${sessionId}${agent}&at=${full}&n=0`, pngBytes]);
+  });
+}
+
+// A picture in a subagent's feed is in the subagent's transcript, and its link says so
+test('image_Should_BeLinkedToTheSubagentsTranscript_InItsFeed', async (t) => {
+  const { file, base } = await withServer(t);
+  const folder = join(file.replace(/[.]jsonl$/, ''), 'subagents');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'agent-a1.jsonl'), imageLine('s1', 'image/png'));
+
+  const feed = (await (await openStream(base, t, '&agent=a1'))()).data;
+  const image = await fetch(base + feed[0].message.content[0].source.url);
+
   assert.deepEqual(Buffer.from(await image.arrayBuffer()), pngBytes);
 });
 
@@ -1988,7 +2231,7 @@ test('uploadImage_Should_RejectInvalidChunkParameters_And_OversizedChunks', asyn
   );
 });
 
-/** @param {string} uuid @param {string} parentUuid @param {string} text */
+/** @param {string} uuid @param {string | null} parentUuid @param {string} text */
 const childPrompt = (uuid, parentUuid, text) =>
   `${JSON.stringify({ type: 'user', uuid, parentUuid, timestamp: at, promptSource: 'typed', message: { role: 'user', content: text } })}\n`;
 /** @param {string} uuid @param {string} parentUuid */
@@ -1999,11 +2242,12 @@ const answerLine = (uuid, parentUuid) =>
  * @param {string} base
  * @param {import('node:test').TestContext} t
  * @param {string} [query] - more of the query string, from "&"
+ * @param {string} [session]
  */
-async function openStream(base, t, query = '') {
+async function openStream(base, t, query = '', session = sessionId) {
   const controller = new AbortController();
   t.after(() => controller.abort());
-  const response = await fetch(`${base}/api/stream?session=${sessionId}${query}`, { signal: controller.signal });
+  const response = await fetch(`${base}/api/stream?session=${session}${query}`, { signal: controller.signal });
   assert.ok(response.body);
   return sseEvents(response.body);
 }
@@ -2084,6 +2328,73 @@ test('stream_Should_ShowConversationForkedFrom_UntilForksOwnTranscriptIsWritten'
   assert.deepEqual({ forkedFromFeed, startedOver, ownFeed }, { forkedFromFeed: ['u1'], startedOver: 'reset', ownFeed: ['u1', 'f2'] });
 });
 
+// The fork's feed shows its parent's conversation. A long output that was left out of the feed, and a picture, open there as
+// they do in the parent's own
+test('entryAndImage_Should_OpenFromAForksFeed_BeforeItsFirstMessage', async (t) => {
+  const { file, base } = await withServer(t);
+  const output = 'line of output\n'.repeat(400);
+  const call = { type: 'assistant', uuid: 'c1', parentUuid: 'u2', timestamp: at, message: { role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }] } };
+  const result = { type: 'user', uuid: 'r1', parentUuid: 'c1', timestamp: at, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: output }] }, toolUseResult: { stdout: output, stderr: '' } };
+  await appendFile(file, `${imageLine('u2', 'image/png')}${JSON.stringify(call)}\n${JSON.stringify(result)}\n`);
+  const feed = (await (await openStream(base, t, '', forkedSession))()).data;
+  const entryOf = (/** @type {string} */ uuid) => feed.find((/** @type {{ uuid: string }} */ entry) => entry.uuid === uuid);
+
+  const whole = await fetch(`${base}/api/entry?session=${forkedSession}&at=${entryOf('r1').full}`);
+  const picture = await fetch(`${base}${entryOf('u2').message.content[0].source.url}`);
+
+  assert.deepEqual([whole.status, picture.status], [200, 200]);
+  assert.equal((await whole.json()).message.content[0].content, output);
+  assert.deepEqual(Buffer.from(await picture.arrayBuffer()), pngBytes);
+});
+
+// A page keeps a copy to read offline, and asks for the prompts of the entries it opened without. For a fork both are of the
+// conversation that the fork's feed shows
+test('snapshotAndPrompts_Should_BeOfTheConversationForkedFrom_BeforeAForksFirstMessage', async (t) => {
+  const { file, base } = await withServer(t);
+  await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Second question') + answerLine('a2', 'p2'));
+  const read = async (/** @type {string} */ path) => (await fetch(`${base}${path}`)).json();
+
+  const snapshot = await read(`/api/snapshot?session=${forkedSession}&tail=2`);
+  const { prompts } = await read(`/api/prompts?session=${forkedSession}&first=2`);
+
+  assert.deepEqual(
+    { earlier: snapshot.earlier, entries: uuids({ data: snapshot.entries }), prompts: prompts.map((/** @type {{ label: string }} */ prompt) => prompt.label) },
+    { earlier: 2, entries: ['p2', 'a2'], prompts: ['First question'] },
+  );
+});
+
+// The fork's terminal has its parent's conversation, and /rewind there lists the messages of it. The fork can be rewound among
+// them, and only the fork's own feed loses the branch
+test('rewind_Should_RewindAFork_BeforeItsFirstMessage_LeavingTheConversationForkedFrom', async (t) => {
+  const { file, base, port, calls } = await withServer(t);
+  await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2'));
+
+  const response = await post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: forkedSession, prompt: 'p2', action: 'conversation' }));
+  const shown = await Promise.all([forkedSession, sessionId].map(async (session) => uuids(await (await openStream(base, t, '', session))())));
+
+  assert.deepEqual(
+    { reply: JSON.parse(response.body), rewound: calls.map(([call, session]) => [call, session]), shown },
+    { reply: { ok: true, prompt: 'Now test it' }, rewound: [['rewind', forkedSession]], shown: [['u1', 'a1'], ['u1', 'a1', 'p2', 'a2']] },
+  );
+});
+
+// A subagent's row in the fork's feed opens the subagent's transcript, which is kept beside the parent's. What the parent runs
+// in the background is not the fork's
+test('subagents_Should_OpenFromAForksFeed_BeforeItsFirstMessage_ItsTasksNone', async (t) => {
+  const { file, root, base } = await withServer(t);
+  const folder = join(file.replace(/[.]jsonl$/, ''), 'subagents');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'agent-aroutes.meta.json'), JSON.stringify({ toolUseId: 'toolu_routes', agentType: 'Explore', description: 'Find the routes' }));
+  await writeFile(join(folder, 'agent-aroutes.jsonl'), childPrompt('s1', 'none', 'Find them'));
+  await appendFile(file, backgroundCommand(join(root, 'bdev.output')));
+  const listed = async (/** @type {string} */ path) => (await fetch(`${base}${path}?session=${forkedSession}`)).json();
+
+  const [subagent] = await listed('/api/subagents');
+  const feed = uuids(await (await openStream(base, t, `&agent=${subagent?.agentId}`, forkedSession))());
+
+  assert.deepEqual({ subagent, feed, tasks: await listed('/api/tasks') }, { subagent: { agentId: 'aroutes', toolUseId: 'toolu_routes', agentType: 'Explore', description: 'Find the routes' }, feed: ['s1'], tasks: [] });
+});
+
 test('stream_Should_RebuildFeedWhenSessionIsRewoundWhileOpen', async (t) => {
   const { file, base } = await withServer(t);
   await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2'));
@@ -2114,7 +2425,7 @@ test('rewind_Should_RewindToChosenMessageAndHideItsBranchFromFeedAtOnce', async 
   assert.deepEqual(uuids(await next()), ['u1', 'a1']);
 });
 
-// A rewind the terminal did not go through — the next prompt goes on from the branch the page took back, not from beside
+// A rewind the terminal did not go through — the next prompt goes on from the branch rewound on the page, not from beside
 // it — hides that branch no longer: the feed starts over with the conversation as it goes on
 test('rewind_Should_ShowBranchConversationWentOnIn_WhenNextPromptComesFromIt', async (t) => {
   const { file, base, port } = await withServer(t);
@@ -2131,6 +2442,113 @@ test('rewind_Should_ShowBranchConversationWentOnIn_WhenNextPromptComesFromIt', a
   const wentOn = [(await next()).event, uuids(await next()).filter((uuid) => uuid !== undefined)];
 
   assert.deepEqual({ rewound, wentOn }, { rewound: ['reset', ['u1', 'a1']], wentOn: ['reset', ['u1', 'a1', 'p2', 'a2', 'p3']] });
+});
+
+// A session may be rewound again before the next prompt. The terminal's menu does not list the messages that were rewound
+// already, so the chosen message is counted without them, and none of them can be rewound to
+test('rewind_Should_CountOnlyMessagesStillThere_When_RewoundAgain', async (t) => {
+  const { file, port, calls } = await withServer(t);
+  await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2') + childPrompt('p3', 'a2', 'And publish it') + answerLine('a3', 'p3'));
+  const rewindTo = (/** @type {string} */ prompt) => post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt, action: 'conversation' }));
+
+  const statuses = [(await rewindTo('p3')).status, (await rewindTo('p2')).status, (await rewindTo('p3')).status];
+
+  assert.deepEqual({ statuses, stepsUp: calls.map(([, , request]) => JSON.parse(String(request)).stepsUp) }, { statuses: [200, 200, 404], stepsUp: [1, 1] });
+});
+
+/** After the session's first prompt, u1: its answer, and the prompts p2 and p3 with theirs. */
+const threeTurns = answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2') + childPrompt('p3', 'a2', 'And publish it') + answerLine('a3', 'p3');
+
+/** Gives the prompts that a page is shown of the session now. @param {string} base */
+const shownPrompts = async (base) => {
+  const { entries } = await (await fetch(`${base}/api/snapshot?session=${sessionId}`)).json();
+  return uuids({ data: entries }).filter((/** @type {string} */ uuid) => !uuid.startsWith('a'));
+};
+
+// After a rewind to the first message the next prompt follows no entry: the conversation begins anew with it. What was rewound
+// does not come back into the feed then, though the page's own note of the rewind ends
+test('rewind_Should_LeaveTheNewConversationAlone_When_TheFirstMessageWasRewound', async (t) => {
+  const { file, base, port } = await withServer(t);
+  await writeFile(file, childPrompt('p1', null, 'Build it') + answerLine('a1', 'p1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2'));
+
+  await post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt: 'p1', action: 'conversation' }));
+  const rewound = await shownPrompts(base);
+  await appendFile(file, childPrompt('p3', null, 'Build another') + answerLine('a3', 'p3'));
+
+  assert.deepEqual([rewound, await shownPrompts(base)], [[], ['p3']]);
+});
+
+// Claude Code holds a rewind in memory alone. If it is restarted before the next prompt, it reads the transcript and has the
+// messages back. The feed shows them again then, and the terminal's menu counts them all
+test('rewind_Should_BeForgotten_When_ClaudeCodeOpensTheSessionAnew', async (t) => {
+  const open = { id: sessionId, cwd: 'D:\\dev\\x', startedAt: 1000, agent: /** @type {const} */ ('claude') };
+  const started = [open];
+  const { file, base, port, calls } = await withServer(t, { started });
+  await appendFile(file, threeTurns);
+  const rewindTo = (/** @type {string} */ prompt) => post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt, action: 'conversation' }));
+
+  await rewindTo('p2');
+  const rewound = await shownPrompts(base);
+  const next = await openStream(base, t);
+  const feed = [uuids(await next())];
+  await next();
+  started[0] = { ...open, startedAt: 2000 };
+  const startedOver = (await next()).event;
+  feed.push(uuids(await next()));
+  await rewindTo('u1');
+
+  assert.deepEqual({ rewound, feed, startedOver }, { rewound: ['u1'], feed: [['u1', 'a1'], ['u1', 'a1', 'p2', 'a2', 'p3', 'a3']], startedOver: 'reset' });
+  assert.deepEqual(calls.map(([, , request]) => JSON.parse(String(request)).stepsUp), [2, 3]);
+});
+
+// /rewind typed in the page's box opens Claude Code's own menu, which the page shows as a card. The message picked there goes
+// from the feed at once, as one rewound to by the feed's button does
+test('dialog_Should_TakeTheRewoundMessagesOffTheFeed_When_TheAnswerRewindsTheSession', async (t) => {
+  /** @type {Partial<ReturnType<typeof fakeComposer>['composer']>} */
+  const terminal = {
+    answer: async (_id, _steps, _shown, menu) => {
+      const message = (await menu()).find(({ prompt }) => prompt === 'Now test it');
+      assert.ok(message);
+      return { ok: true, prompt: message.prompt, rewind: message.rewind };
+    },
+  };
+  const { file, base, port } = await withServer(t, { terminal });
+  await appendFile(file, threeTurns);
+
+  const { body } = await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, steps: [{ key: '1' }], shown: '[]' }));
+
+  assert.deepEqual({ reply: JSON.parse(body), shown: await shownPrompts(base) }, { reply: { ok: true, prompt: 'Now test it' }, shown: ['u1'] });
+});
+
+for (const [what, action, reply] of /** @type {const} */ ([
+  ['that the terminal refused', 'conversation', { ok: false, error: 'message-not-found' }],
+  ['of the code alone', 'code', { ok: true, restoredPrompt: false }],
+])) {
+  test(`A rewind ${what} leaves the feed as it is`, async (t) => {
+    const { file, base, port } = await withServer(t, { terminal: { rewind: async () => reply } });
+    await appendFile(file, threeTurns);
+
+    await post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt: 'p2', action }));
+
+    assert.deepEqual(await shownPrompts(base), ['u1', 'p2', 'p3']);
+  });
+}
+
+// The terminal takes seconds to rewind. If a message reaches the agent meanwhile, the conversation goes on from it and was not
+// rewound: all of it stays in the feed. So the message must not be taken for the last one before the rewind
+test('rewind_Should_LeaveTheFeedWhole_When_TheConversationWentOnMeanwhile', async (t) => {
+  /** @type {() => Promise<void>} */
+  let goOn = async () => undefined;
+  const { file, base, port } = await withServer(t, { terminal: { rewind: async () => {
+    await goOn();
+    return { ok: true, restoredPrompt: true };
+  } } });
+  await appendFile(file, threeTurns);
+  goOn = () => appendFile(file, childPrompt('p4', 'a3', 'And deploy it'));
+
+  await post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt: 'p3', action: 'conversation' }));
+
+  assert.deepEqual(await shownPrompts(base), ['u1', 'p2', 'p3', 'p4']);
 });
 
 test('rewind_Should_RefuseUnknownMessageOrActionWithoutTouchingTerminal', async (t) => {
@@ -2221,7 +2639,7 @@ test('rewind_Should_RewindAgysConversationWithItsFiles_AndHideItsBranchAtOnce', 
 });
 
 // agy rewound in its own terminal — the page did nothing: its run's log tells to which step, the transcript nothing
-// until the next message — the steps taken back are out of the feed and of the page's copy to read offline, as agy's
+// until the next message — the rewound steps are out of the feed and of the page's copy to read offline, as agy's
 // terminal shows the conversation
 test('stream_Should_HideStepsAgyRewoundInItsTerminal_AsItsLogTells', async (t) => {
   const id = '9342f993-b892-4839-845d-ce2d261b092e';
@@ -3828,6 +4246,38 @@ test('The viewer tells how the open tabs\' sessions end and what memory the tabs
 
   assert.deepEqual(await told('/api/tabs/endings'), { [sessionId]: { words: 'Shall I deploy it?', asks: true } });
   assert.deepEqual(await told('/api/tabs/memory'), Object.fromEntries(webWorkspace.tabs.map((tab) => [tab.id, tab.panes.length * 1024])));
+});
+
+// A conversation that was rewound ends with the answer before the message chosen, though its transcript tells nothing of that
+// until the next prompt. The summary of the tabs gives this answer, as the feed does. Once the user has written again, there
+// is none
+test('endings_Should_TellTheAnswerBeforeAMessageRewound_AsTheFeedShowsTheConversation', async (t) => {
+  const { file, base, port } = await withServer(t);
+  await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2'));
+  const ending = async () => (await (await fetch(`${base}/api/tabs/endings`)).json())[sessionId]?.words;
+
+  const before = await ending();
+  await post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt: 'p2', action: 'conversation' }));
+  const rewound = await ending();
+  await appendFile(file, childPrompt('p3', 'a1', 'Now test it properly'));
+  const askedAgain = await ending();
+
+  assert.deepEqual({ before, rewound, askedAgain }, { before: 'answer a2', rewound: 'answer a1', askedAgain: undefined });
+});
+
+// agy may be rewound in its own terminal, and only its run's log tells of it. The summary goes by the log, as the feed does
+test('endings_Should_TellTheAnswerAgyWentBackTo_AsItsLogTells', async (t) => {
+  const id = '9342f993-b892-4839-845d-ce2d261b092e';
+  const home = await agyHome({ conversations: [{ id, request: 'Add the price filter', summary: { title: 'Price filter', folder: 'file:///D:/dev/shop' } }], typedIn: [id] });
+  const steps = [
+    { step_index: 1, type: 'PLANNER_RESPONSE', content: 'Added.' },
+    { step_index: 2, type: 'USER_INPUT', content: '<USER_REQUEST>Now test it</USER_REQUEST>' },
+    { step_index: 3, type: 'PLANNER_RESPONSE', content: 'Tested.' },
+  ];
+  await appendFile(agyTranscript(home, id), steps.map((step) => `${JSON.stringify({ status: 'DONE', created_at: `2026-11-10T06:35:0${step.step_index}Z`, ...step })}\n`).join(''));
+  const { base } = await withServer(t, { agy: home, resting: id, agyRewound: { conversation: id, step: 1, at: Date.parse('2026-11-10T06:40:00Z') } });
+
+  assert.deepEqual(await (await fetch(`${base}/api/tabs/endings`)).json(), { [id]: { words: 'Added.', asks: false } });
 });
 
 for (const action of /** @type {const} */ (['sleep', 'hibernate'])) {

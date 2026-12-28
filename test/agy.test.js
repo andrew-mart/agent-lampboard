@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agyRecordAt, agyRewoundFrom, createAgyReading } from '../server/agy.js';
+import { createAgyReading, createAgyRewinds } from '../server/agy.js';
 import { linkOf } from '../server/branch.js';
 
 const at = (/** @type {number} */ second) => `2026-11-10T06:35:${String(second).padStart(2, '0')}Z`;
@@ -182,12 +182,11 @@ test('agyReading_Should_TellARewoundStepAsABranchFromTheStepBeforeIt', () => {
   );
 });
 
-// agy rewound to a step — as its run's log tells, when — took back the steps after it in the branch it was on then,
-// writing nothing of it until the next message: they are gone from the conversation from their first record on; a
-// message sent since — even in the same second, the transcript telling seconds alone — goes on from the step and is
-// not rewound; rewound again to the same step, the branch rewound is the one written in between; rewound to the
-// last step, nothing is
-test('agyRewoundFrom_Should_TellFirstRecordOfStepsTakenBack_InBranchOfThen', () => {
+// When agy rewinds to a step, the steps after it in the branch it was on then are rewound, from their first record on. Its
+// run's log tells the step and the time, and the transcript tells nothing until the next message. A message sent since goes on
+// from that step and is not rewound, even if it is of the same second: the transcript tells seconds alone. If agy rewinds to
+// the same step again, the branch written in between is rewound. If it rewinds to the last step, nothing is
+test('agyRewinds_Should_TellFirstRecordOfStepsRewound_InBranchOfThen', () => {
   const records = read([
     step(0, 'USER_INPUT', { content: '<USER_REQUEST>Write the notes</USER_REQUEST>' }),
     step(1, 'PLANNER_RESPONSE', { content: 'Which notes?' }),
@@ -196,31 +195,33 @@ test('agyRewoundFrom_Should_TellFirstRecordOfStepsTakenBack_InBranchOfThen', () 
     { ...step(2, 'USER_INPUT', { content: '<USER_REQUEST>The shop ones, in Russian</USER_REQUEST>' }), created_at: at(10) },
     { ...step(3, 'PLANNER_RESPONSE', { content: 'Готово.' }), created_at: at(11) },
   ]);
-  const links = records.map(linkOf);
+  const entries = records.map((record) => ({ link: linkOf(record) }));
+  const rewoundFrom = createAgyRewinds();
   const when = (/** @type {number} */ second) => Date.parse(at(second)) + 400;
 
   assert.deepEqual(
-    [agyRewoundFrom(links, { step: 1, at: when(5) }), agyRewoundFrom(links, { step: 1, at: when(9) }), agyRewoundFrom(links, { step: 1, at: when(10) }), agyRewoundFrom(links, { step: 1, at: when(12) }), agyRewoundFrom(links, { step: 3, at: when(5) })],
+    [rewoundFrom(entries, { step: 1, at: when(5) }), rewoundFrom(entries, { step: 1, at: when(9) }), rewoundFrom(entries, { step: 1, at: when(10) }), rewoundFrom(entries, { step: 1, at: when(12) }), rewoundFrom(entries, { step: 3, at: when(5) })],
     ['agy-2', 'agy-2', 'agy-2', 'agy-2-r1', undefined],
   );
 });
 
-// A line of the transcript read alone — the page asks for an entry in full — is the record it was read as in turn: a
-// tool's output answers the call made before it, in a line of its own
-test('agyRecordAt_Should_ReadLineAsItWasReadInTurn', () => {
-  const lines = [
-    step(0, 'USER_INPUT', { content: '<USER_REQUEST>List the tests</USER_REQUEST>' }),
-    step(1, 'PLANNER_RESPONSE', { tool_calls: [{ name: 'read_file', args: { Path: 'D:\shop\a.js' } }, { name: 'run_command', args: { CommandLine: 'npm test' } }] }),
-    step(2, 'GENERIC', { content: stamped('const a = 1;') }),
-    step(3, 'GENERIC', { content: stamped('12 tests — ✓') }),
-  ].map((one) => `${JSON.stringify(one)}\n`);
-  const content = Buffer.from(lines.join(''));
-  const startOf = (/** @type {number} */ line) => Buffer.byteLength(lines.slice(0, line).join(''));
+// What a logged rewind took away is asked at every poll of the conversation. It is worked out anew only when agy rewound
+// the conversation again, to another step or at another time, or when the conversation has grown
+test('agyRewinds_Should_LookAgain_OnlyOnAnotherRewindOrANewEntry', () => {
+  /** @param {string} uuid */
+  const entry = (uuid) => ({ link: { uuid, turn: false, parent: undefined, time: 1000 } });
+  let visits = 0;
+  const { link } = entry('agy-2');
+  const entries = [{ get link() { visits++; return link; } }];
+  const rewoundFrom = createAgyRewinds();
 
-  assert.deepEqual(
-    [agyRecordAt(content, startOf(3))?.message?.content, agyRecordAt(content, startOf(0))?.message?.content, agyRecordAt(content, startOf(3) + 1)],
-    [[{ type: 'tool_result', tool_use_id: 'agy-1-1', content: '12 tests — ✓' }], 'List the tests', undefined],
-  );
+  assert.equal(rewoundFrom(entries, { step: 1, at: 2000 }), 'agy-2');
+  visits = 0;
+  assert.deepEqual([rewoundFrom(entries, { step: 1, at: 2000 }), visits], ['agy-2', 0]);
+  assert.equal(rewoundFrom(entries, { step: 2, at: 2000 }), undefined);
+  entries.push(entry('agy-3'));
+  assert.equal(rewoundFrom(entries, { step: 2, at: 2000 }), 'agy-3');
+  assert.equal(rewoundFrom(entries, { step: 2, at: 1000 }), undefined);
 });
 
 // The model's output may come back empty — no words, no call: agy writes the error and goes on with the turn, which

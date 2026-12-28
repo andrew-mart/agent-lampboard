@@ -201,19 +201,19 @@ const shownOutputBytes = 64 * 1024;
  * The session's tasks as the page sees them.
  * @param {readonly Task[]} tasks
  * @param {boolean} sessionRunning — Claude Code has the session open: what it started can still run
- * @param {(agentId: string) => Promise<string | undefined>} transcriptOf — a subagent's transcript, if there is one
+ * @param {(subagent: string) => Promise<number | undefined>} writtenAt It tells when a subagent last wrote to its transcript,
+ *   in ms, if it has one.
  * @returns {Promise<SeenTask[]>}
  */
-export async function seenTasks(tasks, sessionRunning, transcriptOf) {
+export async function seenTasks(tasks, sessionRunning, writtenAt) {
   return Promise.all(
     tasks.map(async ({ output, state, ...task }) => {
-      const transcript = task.kind === 'agent' && task.taskId !== undefined ? await transcriptOf(task.taskId) : undefined;
-      const written = transcript === undefined ? undefined : await stat(transcript).then((file) => file.mtime, () => undefined);
+      const written = task.kind === 'agent' && task.taskId !== undefined ? await writtenAt(task.taskId) : undefined;
       return {
         ...task,
         state: state === 'running' && !sessionRunning ? 'interrupted' : state,
         hasOutput: task.kind === 'shell' && output !== undefined && (await stat(output).then((file) => file.isFile(), () => false)),
-        lastActiveAt: written?.toISOString(),
+        lastActiveAt: written === undefined ? undefined : new Date(written).toISOString(),
       };
     }),
   );
