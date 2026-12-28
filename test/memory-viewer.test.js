@@ -57,6 +57,12 @@ const questions = [
   ['POST /api/kept', { pane: 'w2:p1' }],
   ['POST /api/kept', { pane: 'w2:p1', count: null }],
   ['GET /api/kept'],
+  // when the tabs were opened last
+  ['GET /api/last-opened'],
+  ['POST /api/last-opened', { tab: 'w1:t2', at: opensAt }],
+  ['POST /api/last-opened', { tab: 'w1:t2', at: opensAt - 60_000 }],
+  ['POST /api/last-opened', { tab: 'w1:t2' }],
+  ['GET /api/last-opened'],
   // what stands around a session
   ['GET /api/live', there],
   ['GET /api/live', nowhere],
@@ -228,6 +234,7 @@ const questions = [
   ['POST /api/herdr/createTab', { tab: 'w1:t1' }],
   ['POST /api/herdr/moveTab', { tab: 'w1:t1', place: 3 }],
   ['POST /api/herdr/moveTab', { tab: 'w1:t1' }],
+  ['POST /api/last-opened', { tab: 'w1:t4', at: opensAt }],
   ['POST /api/herdr/moveTabToWorkspace', { tab: 'w1:t4', workspace: 'w2' }],
   ['POST /api/herdr/moveTabToWorkspace', { tab: 'w1:t4', workspace: 'w2' }],
   ['POST /api/herdr/moveTabToWorkspace', { tab: 'w1:t5' }],

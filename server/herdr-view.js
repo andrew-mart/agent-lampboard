@@ -405,6 +405,9 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
         // the log tells when they cannot be kept off, and the tab's other panes are still to be moved
         await state.unlitTabs.add(created).catch(() => undefined);
       }
+      // and it is as long ago that it was opened
+      const openedAt = await state.lastOpened.get(tabId);
+      if (openedAt !== undefined) await state.lastOpened.set(created, openedAt).catch(() => undefined);
       const moves = [{ from: first.paneId, to: firstNow }];
       for (const pane of rest) {
         const beside = await herdr(['pane', 'move', pane.paneId, '--tab', created, '--split', 'right', '--no-focus']);

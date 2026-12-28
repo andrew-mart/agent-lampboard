@@ -85,6 +85,8 @@ export function openViewerState(folder) {
      * restarts, and gives a closed tab's to no other.
      */
     unlitTabs: createStateSet(at('unlit-tabs.json'), { what: 'tabs with their lamps off', startsOver: true }),
+    /** When each tab was opened last in a page, on any device, ms (public/model/last-opened.js), by the same ids. */
+    lastOpened: createStateMap(at('last-opened.json'), { what: 'times the tabs were opened', valueOf: count, limit: 500, startsOver: true }),
     /**
      * What pages told under ids of their own, for it not to be done again when it is told again (told-once.js): the prompts
      * sent into terminals, and the changes of a session's lists and of its desk. They are enough for a page that comes back

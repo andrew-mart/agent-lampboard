@@ -1180,6 +1180,8 @@ test('feeds_Should_TellEveryPageWhatChanged_AnAnswerSeenElsewhere', async (t) =>
     await post(port, `/api/${topic}`, pageHeaders(port), JSON.stringify({ pane: 'w1:p1', count: 3 }));
     assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: [topic] } });
   }
+  await post(port, '/api/last-opened', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', at: 5 }));
+  assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: ['last-opened'] } });
   moveSessionsTo('shed');
   assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: ['workspaces', 'history'] } });
 });
@@ -4365,6 +4367,26 @@ test('seen_Should_KeepAnswerSeenFromViewerPage_ForEveryDevice', async (t) => {
   const seen = await (await fetch(`${base}/api/seen`)).json();
 
   assert.deepEqual({ elsewhere: elsewhere.status, marked: marked.status, seen }, { elsewhere: 403, marked: 200, seen: { 'w1:p2': 7 } });
+});
+
+// A page tells of a tab opened as it reaches the viewer, late maybe, or twice, with another device in between
+test('The viewer keeps when each tab was opened last, for every device; an earlier time told later, and one yet to come, change nothing for the worse', async (t) => {
+  const { base, port } = await withServer(t);
+  const tell = async (/** @type {unknown} */ told, headers = pageHeaders(port)) => (await post(port, '/api/last-opened', headers, JSON.stringify(told))).status;
+  const [noon, evening] = [Date.parse('2026-11-10T12:00:00Z'), Date.parse('2026-11-10T18:00:00Z')];
+
+  const statuses = [
+    await tell({ tab: 'w1:t1', at: evening }),
+    await tell({ tab: 'w1:t1', at: noon }),
+    await tell({ tab: 'w1:t2', at: noon }, { ...pageHeaders(port), origin: 'https://evil.example' }),
+    await tell({ tab: 'w1:t2', at: 'noon' }),
+    await tell({ tab: 'no tab', at: noon }),
+    await tell({ tab: 'w1:t3', at: Date.now() + 86_400_000 }),
+  ];
+  const { 'w1:t3': byClockAhead, ...times } = await (await fetch(`${base}/api/last-opened`)).json();
+
+  assert.deepEqual({ statuses, times }, { statuses: [200, 200, 403, 400, 400, 200], times: { 'w1:t1': evening } });
+  assert.ok(byClockAhead <= Date.now(), 'a tab opened tomorrow would be fresh till then');
 });
 
 // The file panel's files go both ways: one uploaded from the viewer's page — its bytes as they are — lands in the folder

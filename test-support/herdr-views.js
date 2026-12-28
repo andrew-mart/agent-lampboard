@@ -69,7 +69,7 @@ export const failed = { ok: false, error: 'failed' };
  * @param {Partial<import('../public/view/herdr-sidebar.js').SidebarNow>} [told]
  * @returns {import('../public/view/herdr-sidebar.js').SidebarNow}
  */
-export const drawnFrom = (lit, told) => ({ lit, groups: { kind: 'all' }, opened: undefined, recentTabs: [], search: '', sessionOrder: 'lamps', seen: new Map(), ...told });
+export const drawnFrom = (lit, told) => ({ lit, groups: { kind: 'all' }, opened: undefined, recentTabs: [], search: '', sessionOrder: 'lamps', seen: new Map(), lastOpened: new Map(), ...told });
 
 /**
  * What the views are given by the page, and all that they ask of it.

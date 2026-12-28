@@ -22,10 +22,11 @@ import { ofSession } from './memory-line.js';
  *   side?: string | undefined,
  *   lamps?: 'on' | 'off',
  *   isThroughGpt?: boolean | undefined,
+ *   openedAt?: number | undefined,
  * }} TabKnown — what is in a tab; session: the one its agent runs; agent: the session's, else none — a shell; status: idle
  *   unless told; screen: what its terminal shows; side: the side conversation open in it beside its session, by its id;
  *   lamps: on unless told; isThroughGpt: whether its Claude Code answers through GPT, none where the viewer has no command
- *   for that
+ *   for that; openedAt: when it was opened last in a page, ms, none for one not opened yet
  * @typedef {Readonly<Record<string, Readonly<Record<string, TabKnown>>>>} Workspaces — by their names, their tabs by theirs
  * @typedef {{
  *   id: string,
@@ -42,6 +43,7 @@ import { ofSession } from './memory-line.js';
  *   side: string | undefined,
  *   isThroughGpt: boolean | undefined,
  *   isHidden: boolean,
+ *   openedAt: number | undefined,
  * }} Tab — with one pane in it; activity: herdr's count of its agents' changes of state as this one changed last;
  *   isHidden: from the sidebar's list, until its agent changes state
  * @typedef {{ id: string, number: number, label: string, icon: string | undefined, group: string | undefined, isHidden: boolean, tabs: Tab[] }} Workspace
@@ -96,7 +98,7 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
    * @param {Workspace} workspace @param {string | undefined} label — none: its number names it @param {TabKnown} inTab
    * @returns {Tab}
    */
-  const newTab = ({ id, tabs }, label, { session, agent = session?.agent, status, folder = session?.cwd ?? '/home/ann', screen = '', side, lamps = 'on', isThroughGpt }) => {
+  const newTab = ({ id, tabs }, label, { session, agent = session?.agent, status, folder = session?.cwd ?? '/home/ann', screen = '', side, lamps = 'on', isThroughGpt, openedAt }) => {
     counted += 1;
     const number = nextNumber(tabs);
     return {
@@ -114,6 +116,7 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
       side,
       isThroughGpt,
       isHidden: false,
+      openedAt,
     };
   };
   for (const [name, tabs] of Object.entries(known ?? {})) {
@@ -370,8 +373,17 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
       if (running === undefined) return { state: 'offline' };
       return { state: 'live', status: running.status === 'working' ? 'busy' : 'idle', pane: running.pane, dialog: undefined, queued: [] };
     },
+    /** When its tabs were opened last, by their ids: the viewer keeps that. */
+    lastOpened: () => Object.fromEntries(workspaces.flatMap(({ tabs }) => tabs.flatMap(({ id, openedAt }) => (openedAt === undefined ? [] : [[id, openedAt]])))),
+    /** A tab is opened in a page. @param {string} id @param {number} at — ms */
+    isOpened(id, at) {
+      const tab = find((one) => one.id === id)?.tab;
+      if (tab !== undefined) tab.openedAt = Math.max(at, tab.openedAt ?? 0);
+    },
     /** What a pane's terminal shows. @param {string | null} pane */
     screenOf: (pane) => find((tab) => tab.pane === pane)?.tab.screen,
+    /** A tab's id by its name. @param {string} name */
+    tabIdOf: (name) => tabNamed(name).id,
     /** A tab's pane, and herdr's count as its agent changed last. @param {string} name */
     paneOf(name) {
       const { pane, activity } = tabNamed(name);

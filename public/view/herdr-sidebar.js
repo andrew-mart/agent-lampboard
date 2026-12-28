@@ -5,6 +5,7 @@ import { withoutOutside } from '../model/folder-filter.js';
 import { everyGroup, withGroupHidden } from '../model/group-filter.js';
 import { onOneLine, paneTarget, placeOf, searchLayout, sessionsByActivity, tabTarget, workspaceName, workspacesShown } from '../model/herdr.js';
 import { groupLamp, paneLamp } from '../model/lamps.js';
+import { openedLastIn } from '../model/last-opened.js';
 import { workspaceTab } from '../model/recent-tabs.js';
 import { labelWithIcon } from '../model/tab-icon.js';
 import { tabName, tabNaming } from '../model/tab-name.js';
@@ -20,6 +21,7 @@ import { icon } from './icons.js';
 import { createNewWorkspaceForm } from './new-workspace-form.js';
 import { createRowButtons } from './row-buttons.js';
 import { sessionRowParts } from './session-row.js';
+import { showAge } from './tab-age.js';
 import { createWorkClock } from './work-clock.js';
 import { workspaceIconOf } from './workspace-icon.js';
 import { tintByWorkspace } from './workspace-tint.js';
@@ -45,7 +47,7 @@ import { tintByWorkspace } from './workspace-tint.js';
 
 /**
  * What the lists are drawn from (page-state.js); recentTabs: a workspace's row goes to the tab of it opened last.
- * @typedef {Pick<import('./page-state.js').PageNow, 'lit' | 'groups' | 'opened' | 'recentTabs' | 'search' | 'sessionOrder' | 'seen'>} SidebarNow
+ * @typedef {Pick<import('./page-state.js').PageNow, 'lit' | 'groups' | 'opened' | 'recentTabs' | 'search' | 'sessionOrder' | 'seen' | 'lastOpened'>} SidebarNow
  */
 
 /**
@@ -113,6 +115,13 @@ export function createHerdrSidebar(element, { carryOut, address, folders, toggle
       if (target !== undefined) row.setAttribute('href', target);
     }
     for (const { row, pane } of sessionRows) row.classList.toggle('selected', opened !== undefined && (opened.kind === 'session' ? pane.session === opened.id : pane.id === opened.id));
+  };
+  /** Each workspace as pale as it was opened long ago; the open one tells nothing of that. @param {SidebarNow} now */
+  const showAges = ({ lastOpened }) => {
+    for (const { row, workspace } of workspaceRows) {
+      if (row.classList.contains('selected')) row.title = '';
+      else showAge(row, openedLastIn(workspace, lastOpened));
+    }
   };
   /** What the sidebar was given last: drawn again once a name is typed or a closing answered. @type {SidebarNow | undefined} */
   let given;
@@ -471,7 +480,7 @@ export function createHerdrSidebar(element, { carryOut, address, folders, toggle
       const place = opened === undefined ? undefined : placeOf(lit, opened);
       const look = JSON.stringify([workspaces, lit.groups, groups, sessionOrder, sessions.map(({ pane }) => pane.id), [...seen], hiddenOpen]);
       const pick = JSON.stringify([place?.workspace.id, opened, recentTabs]);
-      if (look === shown && pick === picked) return;
+      if (look === shown && pick === picked) return showAges(now);
       // the buttons are the open row's as it was drawn: they go as herdr has news, or another row is the open one, and the
       // lists are drawn anew as they close
       if (rowButtons.putAway()) return;
@@ -482,6 +491,7 @@ export function createHerdrSidebar(element, { carryOut, address, folders, toggle
         drawSessions(sessions, now);
       }
       markOpen(place, now);
+      showAges(now);
       shown = look;
       picked = pick;
     },

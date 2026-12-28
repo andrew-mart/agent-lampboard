@@ -38,6 +38,8 @@ test('The page of a login in place of the answers of the viewer takes nothing fr
 test('With nothing changing the page asks for each thing once a minute', async (t) => {
   const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout } } } }, { at: `#/${checkout.id}` });
   const asked = () => askedAtOnce.map((request) => page.viewer.asked(request).length);
+  // that its tab was opened is news for every page, this one too
+  await page.passes(60_000);
   const before = asked();
 
   await page.passes(5 * 60_000);

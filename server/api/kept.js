@@ -1,11 +1,11 @@
 // @ts-check
 // What the viewer keeps for its user, the same on every device: of a session the messages marked and checked, the prompts set
 // aside for later, the files pinned beside it, the notes on its desk; of herdr's panes which answers were seen, and which are
-// kept lit. A change is answered by what is kept after it.
+// kept lit; of its tabs when each was opened last. A change is answered by what is kept after it.
 import { homedir } from 'node:os';
 import { parseBookmarkChange } from '../../public/model/bookmarks.js';
 import { parseCheckChange } from '../../public/model/checks.js';
-import { isPaneId } from '../../public/model/ids.js';
+import { isPaneId, isTabId } from '../../public/model/ids.js';
 import { parseLaterChange } from '../../public/model/later.js';
 import { text } from '../../public/model/narrow.js';
 import { parseNoteChange } from '../../public/model/notes.js';
@@ -22,7 +22,7 @@ import { inTrouble, isTrouble } from '../state-file.js';
  * @typedef {import('../desks.js').DeskShown | import('../desks.js').DeskUnread} DeskTold
  *
  * @typedef {object} KeptDeps
- * @property {Pick<import('../viewer-state.js').ViewerState, 'agyCompact' | 'bookmarks' | 'checks' | 'kept' | 'later' | 'pins' | 'seen'>} state
+ * @property {Pick<import('../viewer-state.js').ViewerState, 'agyCompact' | 'bookmarks' | 'checks' | 'kept' | 'lastOpened' | 'later' | 'pins' | 'seen'>} state
  * @property {import('../desks.js').Desks} desks
  * @property {(request: import('../http.js').IncomingMessage) => import('../computers.js').Computers} computersOf The other
  *   computers whose files open here, as a request has them: one of theirs may be pinned.
@@ -41,8 +41,9 @@ export function keptAddresses({ state, desks, computersOf }) {
     get: {
       '/api/seen': async ({ response }) => sendRevalidated(response, await state.seen.all()),
       '/api/kept': async ({ response }) => sendRevalidated(response, await state.kept.all()),
+      '/api/last-opened': async ({ response }) => sendRevalidated(response, await state.lastOpened.all()),
     },
-    topics: { seen: state.seen.all, kept: state.kept.all },
+    topics: { seen: state.seen.all, kept: state.kept.all, 'last-opened': state.lastOpened.all },
     post: {
       // an answer seen in a page: its lamp goes out on every device
       '/api/seen': async ({ body, response }) => {
@@ -56,6 +57,14 @@ export function keptAddresses({ state, desks, computersOf }) {
         const { pane, count } = fieldsOf(body);
         if (!isPaneId(pane) || !(isCount(count) || count === null)) return refuse(response, 400, 'Bad mark to keep lit');
         await state.kept.set(pane, count ?? undefined);
+        return sendJson(response, { ok: true });
+      },
+      // a tab opened in a page: at, by its clock, which may be ahead. It may be told again, after a later one of another device
+      '/api/last-opened': async ({ body, response }) => {
+        const { tab, at } = fieldsOf(body);
+        if (!isTabId(tab) || !isCount(at)) return refuse(response, 400, 'Bad time of a tab opened');
+        const time = Math.min(at, Date.now());
+        if (time > ((await state.lastOpened.get(tab)) ?? 0)) await state.lastOpened.set(tab, time);
         return sendJson(response, { ok: true });
       },
     },
@@ -231,7 +240,7 @@ function tellsDesk(url) {
   return url.searchParams.get('with') === 'desk';
 }
 
-/** @param {unknown} count — herdr's, of the changes of an agent's state @returns {count is number} */
+/** @param {unknown} count — herdr's, of the changes of an agent's state, or a time, ms @returns {count is number} */
 function isCount(count) {
   return typeof count === 'number' && Number.isSafeInteger(count);
 }

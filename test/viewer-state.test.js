@@ -105,6 +105,15 @@ const files = {
     show: (state) => state.kept.all(),
     shown: { 'w1:p9': 9 },
   },
+  'last-opened.json': {
+    held: { 'w1:t9': 9 },
+    change: (state, n) => state.lastOpened.set(`w1:t${n}`, n),
+    changed: { 'w1:t9': 9, 'w1:t1': 1, 'w1:t2': 2, 'w1:t3': 3 },
+    overBroken: { startsOver: { 'w1:t1': 1 } },
+    overLocked: 'refused',
+    show: (state) => state.lastOpened.all(),
+    shown: { 'w1:t9': 9 },
+  },
   // herdr may tell no count, and null is kept then
   'hidden-panes.json': {
     held: { 'w1:p9': 9, 'w1:p8': null },

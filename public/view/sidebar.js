@@ -144,7 +144,8 @@ export function createSidebar({ layout, state, herdr, folders, address, pathButt
   });
   state.watch(['folder', 'lit', 'seen'], ({ folder, lit, seen }) => folderFilter.show(folder, leftOut(lit, seen)));
   state.watch(['groups', 'lit', 'seen'], ({ groups, lit, seen }) => groupFilter.show(groups, leftOutOfGroups(lit, seen)));
-  state.watch(['mode', 'lit', 'groups', 'opened', 'recentTabs', 'search', 'sessionOrder', 'seen'], (now) => {
+  // how long ago each workspace was opened goes on with the minutes
+  state.watch(['mode', 'lit', 'groups', 'opened', 'recentTabs', 'search', 'sessionOrder', 'seen', 'lastOpened', 'minute'], (now) => {
     if (now.mode === 'herdr') herdrList.show(now);
   });
   state.watch(['lit', 'seen', 'sessions', 'minute'], openTabs.show);

@@ -1592,7 +1592,7 @@ test('hideWorkspace_Should_HideThatWorkspaceAlone_UntilShownAgain', async () => 
  * as herdr gives it one. A view of it keeps the tabs whose lamps are off in a folder; started again, the next one reads
  * them there.
  */
-function gardenWithLamps() {
+function gardenWithLamps(dir = tempDir('ccw-unlit-')) {
   const tabs = [
     { tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'seeds', agent_status: 'working' },
     { tab_id: 'w2:t2', workspace_id: 'w2', number: 2, label: 'pruning', agent_status: 'idle' },
@@ -1609,7 +1609,6 @@ function gardenWithLamps() {
     panes.splice(0, 1, { pane_id: 'w3:p2', workspace_id: 'w3', tab_id: 'w3:t2', cwd: 'D:/dev/garden' });
     return { ok: true, json: { result: { type: 'pane_moved', move_result: { changed: true, created_tab: { tab_id: 'w3:t2' }, pane: { pane_id: 'w3:p2' } } } }, text: '' };
   };
-  const dir = tempDir('ccw-unlit-');
   return () => viewOf({ herdr, dir, refreshMs: 60_000 });
 }
 
@@ -1645,6 +1644,15 @@ test('moveTabToWorkspace_Should_KeepTabsLampsAsTheyWere', async () => {
   };
 
   assert.deepEqual([await movedWith('off'), await movedWith('on')], [{ moved: true, unlit: ['recipes/seeds'] }, { moved: true, unlit: [] }]);
+});
+
+test('A tab taken to another workspace was opened when it was, under the id herdr gives it there', async () => {
+  const dir = tempDir('ccw-moved-');
+  await stateIn(dir).lastOpened.set('w2:t1', 5);
+
+  await gardenWithLamps(dir)().carryOut('moveTabToWorkspace', { tab: 'w2:t1', workspace: 'w3' });
+
+  assert.equal(await stateIn(dir).lastOpened.get('w3:t2'), 5);
 });
 
 // The lamps are noted after the first pane has moved, and a failure there would leave the others behind.

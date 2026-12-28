@@ -290,6 +290,8 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     lamp: ({ id }) => shown(`.sidebar .herdr-tab[href="#/${id}"] .herdr-status`)[0]?.getAttribute('data-status'),
     /** The tabs in the bar over what the page shows. */
     tabs: () => texts('.herdr-chip'),
+    /** What a tab of the bar, or a workspace of the sidebar, tells on hover. @param {string} name */
+    onHover: (name) => named(shown('.herdr-chip, .herdr-workspace'), name)?.getAttribute('title') ?? undefined,
     /** The title over what the page shows. */
     title: () => texts('.session-head > .title').join(),
     /** What stands under the title, each as often as it is there: a feed, a box, an outline — or a terminal. */

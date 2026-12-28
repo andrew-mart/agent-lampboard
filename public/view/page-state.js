@@ -26,6 +26,7 @@ import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../m
  * @property {HerdrLayout} layout — what herdr shows
  * @property {import('../model/lamps.js').SeenPanes} seen — the answers seen
  * @property {import('../model/lamps.js').KeptPanes} kept — the agents kept lit to come back to
+ * @property {import('../model/last-opened.js').LastOpened} lastOpened — when herdr's tabs were opened last, on any device
  * @property {import('../model/lamps.js').Calls} calls — the sessions on a call from this page
  * @property {number} minute — the minute it is, for what tells how long ago something was: told as the sessions are
  * @property {boolean} isInReach — the viewer answers
@@ -81,6 +82,7 @@ const nothingTold = {
   layout: { herdr: false, workspaces: [] },
   seen: new Map(),
   kept: new Map(),
+  lastOpened: new Map(),
   calls: new Map(),
   minute: 0,
   isInReach: true,

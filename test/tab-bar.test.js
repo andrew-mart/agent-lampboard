@@ -21,6 +21,18 @@ test('A tab tells on hover what runs in it: its conversation, after its agent un
   assert.deepEqual([...bar.element.querySelectorAll('.herdr-chip')].map((chip) => chip.getAttribute('title')), ['Fix the flaky checkout test', 'codex · Upgrade to Node 24', '']);
 });
 
+test('The name of a tab is the paler the longer ago it was opened, with nothing else in the bar drawn anew as time goes by', () => {
+  const now = Date.now();
+  const { bar } = barAboveSession();
+  const chips = [...bar.element.querySelectorAll('.herdr-chip:not(.selected)')];
+  const freshness = () => chips.map((chip) => chip instanceof window.HTMLElement && Number(chip.style.getPropertyValue('--freshness')).toFixed(1));
+  const before = freshness();
+
+  bar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' }, lastOpened: new Map([['w2:t2', now], ['w2:t3', now - 3 * 3_600_000]]) }));
+
+  assert.deepEqual([before, freshness(), chips.every((chip) => bar.element.contains(chip))], [['0.0', '0.0'], ['1.0', '0.5'], true]);
+});
+
 // The open tab is named in its popup: Rename puts a box there in place of its buttons — empty for a tab nobody named —
 // under the tab, which stays shown; Enter names it, Esc leaves it as it was
 test('tabBar_Should_NameOpenTab_InItsPopup_WithEnter_And_LeaveItWithEscape', async () => {

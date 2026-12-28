@@ -1,6 +1,6 @@
 // @ts-check
 // herdr as the page has it, kept up with the viewer's: what it shows, whose lamps are out because their answers were seen, or
-// stay lit to come back to, and where the sessions ran in it. And what the page has done there: a look at herdr follows each,
+// stay lit to come back to, when its tabs were opened last, and where the sessions ran in it. And what the page has done there: a look at herdr follows each,
 // so that the change shows at once.
 import { parseArchiveReply } from '../model/composer.js';
 import { agentToKeepLit, parseHerdrLayout } from '../model/herdr.js';
@@ -9,6 +9,7 @@ import { answersSeen, keepToggled } from '../model/lamps.js';
 import { parseWorkspaces } from '../model/session-list.js';
 import { tellHerdr, tellViewer } from './ask-viewer.js';
 import { createKeptLamps, createSeenAnswers } from './lamp-marks.js';
+import { createLastOpened } from './last-opened.js';
 import { pollWhileShown } from './polling.js';
 import { revalidatedPoll } from './revalidated-polls.js';
 
@@ -33,6 +34,7 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
   const askForHistory = revalidatedPoll('/api/history', parseHistory);
   const seenAnswers = createSeenAnswers(storageOrNone());
   const keptLamps = createKeptLamps();
+  const lastOpened = createLastOpened((times) => state.change({ lastOpened: times }));
   state.change({ seen: seenAnswers.now() });
   seenAnswers.onChange((seen) => state.change({ seen }));
   keptLamps.onChange((kept) => state.change({ kept }));
@@ -43,7 +45,7 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
 
   /** What herdr shows, told once the marks on its agents are: the lamp of an answer seen elsewhere does not light up for a moment. @param {Patience} patience */
   const readLayout = async (patience) => {
-    const [layout] = await Promise.all([askForLayout(patience), seenAnswers.look(patience), keptLamps.look(patience)]);
+    const [layout] = await Promise.all([askForLayout(patience), seenAnswers.look(patience), keptLamps.look(patience), lastOpened.look(patience)]);
     if (layout !== undefined) state.change({ layout });
   };
   /** The workspaces of the sessions: the list goes by them, and is searched by them. @param {Patience} patience */
@@ -70,12 +72,14 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
     changed(topics) {
       const isOf = (/** @type {readonly string[]} */ own) => topics === 'all' || own.some((topic) => topics.includes(topic));
       if (isOf(['workspaces', 'history'])) ofSessions.poke();
-      if (isOf(['herdr', 'seen', 'kept'])) ofLayout.poke();
+      if (isOf(['herdr', 'seen', 'kept', 'last-opened'])) ofLayout.poke();
     },
     /** What herdr shows is asked for though the page is out of sight, and shows once this is done. */
     look: ofLayout.look,
     /** So is where the sessions ran in it. */
     lookAtHistory: ofSessions.look,
+    /** The page shows this tab, by its id, and its reader sees it; none: it shows none. */
+    showsTab: lastOpened.shows,
     toggleKept,
     /** The agent of the session, or the terminal, that the page shows. */
     toggleKeptOpen() {

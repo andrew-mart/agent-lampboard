@@ -33,6 +33,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **pane**: herdr's, one terminal: a shell, and what was started in it. Its id changes when its tab moves to another workspace.
 - **lamp**: the sign of what an agent is doing, beside the agent, its tab and its workspace. It is **lit** while the agent works, asks, has an answer not seen, or is kept lit.
 - **seen**: said of an answer once a page on any device has shown its session or its terminal. The lamp goes out on all devices.
+- **opened last**: said of a tab, when a page on any device showed it: noted as it is opened and as it is left. The longer ago, the paler its name.
 - **kept lit**: said of an agent that its user marked to come back to, until the mark is taken off or the agent changes state. The READMEs say reminder.
 
 ### Writing to an agent

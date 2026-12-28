@@ -30,6 +30,8 @@
   --text-2: #3d3d3a;
   --text-3: #73726c;
   --text-4: #9c9a92;
+  /* the name of a tab not opened for a week (tab-age.js): the palest that still reads */
+  --text-old: #8a8880;
   --border: rgba(31, 30, 29, 0.12);
   --border-strong: rgba(31, 30, 29, 0.22);
   --accent: #d97757;
@@ -96,6 +98,7 @@
     --text-2: #c2c0b6;
     --text-3: #9c9a92;
     --text-4: #73726c;
+    --text-old: #7a7871;
     --border: rgba(222, 220, 209, 0.12);
     --border-strong: rgba(222, 220, 209, 0.22);
     --danger: #e5766e;
@@ -149,6 +152,7 @@
   --text-2: #c2c0b6;
   --text-3: #9c9a92;
   --text-4: #73726c;
+  --text-old: #7a7871;
   --border: rgba(222, 220, 209, 0.12);
   --border-strong: rgba(222, 220, 209, 0.22);
   --danger: #e5766e;
@@ -1917,6 +1921,20 @@ button {
 .herdr-chip.selected {
   background: var(--bg-selected);
   color: var(--text);
+}
+
+/* the longer ago a tab was opened, the paler its name, and a workspace's as its tab opened last (tab-age.js): --freshness is
+   1 as it is opened, 0 a week later */
+.herdr-chip:not(.selected, :hover),
+.herdr-workspace:not(.selected, :hover) > .herdr-name {
+  color: color-mix(in oklab, var(--text) calc(var(--freshness, 0) * 100%), var(--text-old));
+}
+
+/* a row dimmed for its agent at work, while another waits, is not paled too: it would not read */
+.herdr-panel:has(.herdr-status:is([data-status="idle"], [data-status="ready"], [data-status="blocked"]))
+  .herdr-workspace:has(> .herdr-status[data-status="working"])
+  > .herdr-name {
+  color: inherit;
 }
 
 /* While the feed is swiped to the tab beside, the open tab's mark glides toward that tab's, under the tabs' names

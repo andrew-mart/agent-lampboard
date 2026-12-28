@@ -35,7 +35,7 @@ import { createMemoryLine, notFound, ofSession, refusal } from './memory-line.js
  */
 
 /** What a page asks its viewer for as it opens, whatever it opens with. */
-export const askedAtOnce = ['sessions', 'workspaces', 'history', 'herdr', 'seen', 'kept'].map((what) => `GET /api/${what}`);
+export const askedAtOnce = ['sessions', 'workspaces', 'history', 'herdr', 'seen', 'kept', 'last-opened'].map((what) => `GET /api/${what}`);
 
 let idsMade = 0;
 
@@ -155,6 +155,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     history: herdr.history,
     seen: () => Object.fromEntries(marks.seen),
     kept: () => Object.fromEntries(marks.kept),
+    'last-opened': herdr.lastOpened,
   };
   /** Counts the times it was started: a version of the list says nothing to a viewer started since. */
   let runs = 1;
@@ -313,8 +314,14 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     'GET /api/history': topics.history,
     'GET /api/seen': topics.seen,
     'GET /api/kept': topics.kept,
+    'GET /api/last-opened': topics['last-opened'],
     'POST /api/seen': ({ body }) => mark('seen', body),
     'POST /api/kept': ({ body }) => mark('kept', body),
+    'POST /api/last-opened': ({ body: { tab, at } }) => {
+      if (typeof tab !== 'string' || typeof at !== 'number') return undefined;
+      herdr.isOpened(tab, at);
+      return { ok: true };
+    },
     'GET /api/live': ofSession(herdr.liveState),
     'GET /api/prompts': earlierPrompts,
     'GET /api/tabs/endings': endings,
@@ -426,6 +433,11 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       /** On another device the answer in a tab is seen. @param {string} tab */
       async isSeenElsewhere(tab) {
         mark('seen', herdr.paneOf(tab));
+        await changed();
+      },
+      /** On another device a tab is opened. @param {string} tab */
+      async isOpenedElsewhere(tab) {
+        herdr.isOpened(herdr.tabIdOf(tab), now());
         await changed();
       },
       /** On another device the agent of a tab, kept lit, is let go out. @param {string} tab */

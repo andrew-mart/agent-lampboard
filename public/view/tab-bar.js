@@ -15,6 +15,7 @@ import { createIconPicker, forTab, openIconPalette } from './icon-picker.js';
 import { emojiIcon, icon } from './icons.js';
 import { createNewTabForm } from './new-tab-form.js';
 import { alongBar } from './placing.js';
+import { showAge } from './tab-age.js';
 import { createWorkClock } from './work-clock.js';
 import { workspaceIconOf } from './workspace-icon.js';
 
@@ -30,7 +31,7 @@ import { workspaceIconOf } from './workspace-icon.js';
 
 /**
  * What the bar is drawn from (page-state.js).
- * @typedef {Pick<import('./page-state.js').PageNow, 'lit' | 'opened' | 'seen'>} TabBarNow
+ * @typedef {Pick<import('./page-state.js').PageNow, 'lit' | 'opened' | 'seen' | 'lastOpened'>} TabBarNow
  */
 
 /**
@@ -84,6 +85,12 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
   /** The open tab as drawn last. */
   /** @type {{ chip: HTMLElement, workspace: import('../model/herdr.js').HerdrWorkspace, tab: import('../model/herdr.js').HerdrTab } | undefined} */
   let openTab;
+  /** The others as drawn last. @type {readonly { chip: HTMLElement, tab: import('../model/herdr.js').HerdrTab }[]} */
+  let otherTabs = [];
+  /** Each of them as pale as it was opened long ago. @param {TabBarNow} now */
+  const showAges = ({ lastOpened }) => {
+    for (const { chip, tab } of otherTabs) showAge(chip, lastOpened.get(tab.id), tabContent(tab));
+  };
   /**
    * What opens under the open tab once it is clicked again: its buttons, or in their place its name's box or a new tab's
    * form. It stands in the bar, not in the strip, which would cut it off.
@@ -447,12 +454,13 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
       const { lit, opened, seen } = now;
       const place = opened === undefined ? undefined : placeOf(lit, opened);
       const look = JSON.stringify([place?.workspace, place?.tab.id, [...seen]]);
-      if (look === shown) return;
+      if (look === shown) return showAges(now);
       shown = look;
       element.hidden = place === undefined;
       // gone to another tab, its buttons are not this one's
       if (openTab?.tab.id !== place?.tab.id) overlays.close(popup);
       openTab = undefined;
+      otherTabs = [];
       if (place === undefined) return element.replaceChildren();
       const { workspace, tab: openedTab } = place;
       // narrowed to a folder, its tabs and the open one, wherever it is
@@ -467,12 +475,14 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
         else if (!busy) openPopup();
       });
       openTab = { chip: openChip, workspace, tab: openedTab };
+      otherTabs = inBar.filter((tab) => tab.id !== openedTab.id).map((tab) => ({ chip: chipOf(workspace, tab, seen), tab }));
+      showAges(now);
       popup.replaceChildren(...buttonsOf(workspace, openedTab, inBar));
       const adding = h('button', { className: 'icon-button herdr-tab-new', title: 'New tab beside this one (Alt+T)', attrs: { type: 'button', 'aria-label': 'New tab' } }, [icon('plus')]);
       adding.addEventListener('click', () => startAdding(openedTab));
       strip.replaceChildren(
         h('span', { className: 'herdr-chip-workspace' }, [...workspaceIconButton(workspace), workspaceName(workspace)]),
-        ...inBar.map((tab) => (tab.id === openedTab.id ? openChip : chipOf(workspace, tab, seen))),
+        ...inBar.map((tab) => otherTabs.find((other) => other.tab === tab)?.chip ?? openChip),
         adding,
       );
       // the popup stands over the page under its tab wherever it is put: ahead of the strip, the corner left at the end

@@ -106,7 +106,7 @@ Follow the work, reply to your agents, then review what changed.
 | --- | --- | --- | --- |
 | The agent is busy | A question needs your answer | A reply is ready to read | You marked this tab to return to |
 
-Select a red or green lamp to open the corresponding tab. Press `Ctrl+Q` to leave a blue reminder across devices. To silence a tab, click the active tab again and choose **Turn its lamps off**.
+Select a red or green lamp to open the corresponding tab. Press `Ctrl+Q` to leave a blue reminder across devices. To silence a tab, click the active tab again and choose **Turn its lamps off**. The longer ago you opened a tab or a workspace, on any device, the paler its name; hover over it to see when.
 
 - **Table** in the sidebar groups open tabs by activity. Review tabs quiet for two days, see which ended with a question and check each tab’s last reply, folder and memory use.
 - **Filter** by folder to narrow the sidebar, tab strip and tab switcher. Other tabs stay open, with a count of hidden requests for input.

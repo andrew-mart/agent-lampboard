@@ -546,7 +546,12 @@ state.watch(['isHerdrThere'], ({ isHerdrThere }) => {
   // what only herdr has — its tabs' history — shows with it
   document.documentElement.toggleAttribute('data-herdr', isHerdrThere);
 });
-state.watch(['lit', 'opened', 'seen'], ({ lit, opened, seen }) => tabBar.show({ lit, seen, opened: openInTab({ lit, opened }) }));
+state.watch(['lit', 'opened', 'isInSight'], ({ lit, opened, isInSight }) => {
+  const inTab = isInSight ? openInTab({ lit, opened }) : undefined;
+  herdr.showsTab(inTab && placeOf(lit, inTab)?.tab.id);
+});
+// how long ago each was opened goes on with the minutes
+state.watch(['lit', 'opened', 'seen', 'lastOpened', 'minute'], ({ lit, opened, seen, lastOpened }) => tabBar.show({ lit, seen, lastOpened, opened: openInTab({ lit, opened }) }));
 state.watch(['history', 'sessions', 'layout', 'shown', 'minute'], historyView.show);
 state.watch(['layout'], ({ layout }) => voices.update(layout));
 // what follows from what herdr and the list tell now
