@@ -30,7 +30,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 // Code in a herdr tab, and says so when the restart failed
 test('restartButton_Should_RestartSessionOnSecondPress_ShownWhileItRunsInClaudeInHerdr', async () => {
   const button = document.createElement('button');
-  /** @type {import('../public/model/herdr.js').TabChange[]} */
+  /** @type {import('../public/model/herdr-commands.js').Done[]} */
   const outcomes = [{ ok: true }, { ok: false, error: 'failed' }];
   let asked = 0;
   const show = restartButton(button, session, {
@@ -112,7 +112,7 @@ test('restartButton_Should_OfferPlainRestart_AndRestartWithVariablesOnlyWhenGive
 // Claude Code, in ordinary Claude Code for one through GPT — named so, and asked for so once a second press confirms it
 test('restartButton_Should_OfferRestartInOtherLauncher_WhileViewerHasClaudeGpt', async () => {
   let throughGpt = false;
-  /** @type {import('../public/model/herdr.js').RestartLauncher[]} */
+  /** @type {import('../public/model/herdr-commands.js').RestartLauncher[]} */
   const asked = [];
   const button = document.createElement('button');
   const show = restartButton(button, session, { variables: 'none', launcher: 'other', throughGpt: () => throughGpt, restart: async (launcher) => (asked.push(launcher), { ok: true }) });
@@ -141,7 +141,7 @@ test('restartButton_Should_OfferRestartInOtherLauncher_WhileViewerHasClaudeGpt',
 // tab — until herdr no longer tells it there
 test('exitButton_Should_QuitAgentToShellOnSecondPress_ShownWhileClaudeCodexOrAgyRunsInHerdr', async () => {
   const button = document.createElement('button');
-  /** @type {import('../public/model/herdr.js').TabChange[]} */
+  /** @type {import('../public/model/herdr-commands.js').Done[]} */
   const outcomes = [{ ok: false, error: 'failed' }, { ok: true }];
   let asked = 0;
   const show = exitButton(button, session, {
@@ -198,7 +198,7 @@ test('exitButton_Should_QuitAgentToShellOnSecondPress_ShownWhileClaudeCodexOrAgy
 // as it was when Exit was pressed: herdr looked at again once it quit has the session in no pane; an agent that did not
 // quit leaves the page where it is
 test('exitButton_Should_GoToTheTabsTerminal_OnceTheAgentQuit', async () => {
-  /** @param {import('../public/model/herdr.js').TabChange} outcome */
+  /** @param {import('../public/model/herdr-commands.js').Done} outcome */
   const pressed = async (outcome) => {
     /** @type {string[]} */
     const went = [];
@@ -226,7 +226,7 @@ test('exitButton_Should_GoToTheTabsTerminal_OnceTheAgentQuit', async () => {
 // For an agy session in a herdr tab, only the plain restart is shown — while the viewer has agy — naming Antigravity
 // CLI in its title; Claude Code's restart variables and other launcher stay hidden, and Codex has only a plain restart too
 test('restartButton_Should_OfferOnlyPlainRestartForCodexAndAvailableAgy', async () => {
-  /** @type {import('../public/model/herdr.js').RestartLauncher[]} */
+  /** @type {import('../public/model/herdr-commands.js').RestartLauncher[]} */
   const asked = [];
   /** @param {'given' | 'none'} variables @param {'as-it-ran' | 'other'} launcher */
   const made = (variables, launcher) => {

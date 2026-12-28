@@ -1,7 +1,7 @@
 // @ts-check
 // The groups of workspaces left out of the lists (model/group-filter.js), told over them: the one shown alone, or those
 // hidden — each a button that shows it again — with how much is left out and how many of it wait for their user, until ✕
-// shows every group. The groups are chosen at their heads in the sidebar (herdr-panel.js).
+// shows every group. The groups are chosen at their heads in the sidebar (herdr-sidebar.js).
 import { everyGroup, withGroupShown } from '../model/group-filter.js';
 import { h } from './dom.js';
 import { createNarrowedBar, narrowedParts } from './narrowed-bar.js';

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { session } from '../test-support/memory-viewer.js';
 import { openPage } from '../test-support/page.js';
 import { checkout, icons } from '../test-support/sessions.js';
 
@@ -63,6 +64,21 @@ test('An agent is kept lit and let go from over its session, from its tab and fr
   note();
 
   assert.deepEqual(lamps, [['kept', true], ['idle', false], ['kept', true], ['idle', false]]);
+});
+
+test('The robot of a session in the list of every session goes out at once with the lamps of its tab, and comes back with them', async (t) => {
+  const atWork = session({ title: 'Speed up the tests', cwd: '/home/ann/shop', minutesAgo: 0 });
+  const page = await openPage(t, { sessions: [atWork], herdr: { shop: { speed: { session: atWork, status: 'working' } } } }, { at: `#/${atWork.id}` });
+  await page.press('Every session, latest first');
+  const robots = [page.texts('.session-robot').length];
+
+  await page.press('speed', { in: '.herdr-tab-bar' });
+  for (const turned of ['Turn its lamps off', 'Turn its lamps on']) {
+    await page.press(turned);
+    robots.push(page.texts('.session-robot').length);
+  }
+
+  assert.deepEqual(robots, [1, 0, 1]);
 });
 
 test('An agent with no session told yet is kept lit from over its terminal', async (t) => {

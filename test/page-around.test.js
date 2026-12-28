@@ -140,5 +140,5 @@ test('A conversation of agy is restarted with where it compacts, as the viewer k
   await page.press('Press again to restart');
 
   assert.deepEqual(page.viewer.asked('GET /api/agy-compact').map(({ query }) => query), [{ session: conversation.id }]);
-  assert.deepEqual(page.viewer.asked('POST /api/session/restart').map(({ body }) => body.compactAt), ['700000']);
+  assert.deepEqual(page.viewer.asked('POST /api/herdr/restartSession').map(({ body }) => body.compactAt), ['700000']);
 });

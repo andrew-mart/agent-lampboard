@@ -62,6 +62,8 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
     readRecords: async () => open('claude').map(({ pid, id, isParked }) => ({ pid, startedAt: pid, sessionId: id, kind: 'interactive', status: 'idle', updatedAt: pid, ...(isParked ? { parkedJobId: '9e46a9be' } : {}) })),
     codexThreads: codexThreads ?? (async () => open('codex').map(({ id, title }) => ({ id, cwd: '/home/ann/garden', name: title.replace(' | garden', ''), activeAt: 1 }))),
     agyRuns: agyRuns ?? (async () => open('agy').map(({ pid, id }) => ({ serverPid: pid, startedAt: pid, folder: '/home/ann/shed', conversation: id, print: false, ended: false }))),
+    // none is opened again here, which would ask for its folder
+    sessions: { list: async () => [], info: async () => undefined },
     state: openViewerState(tempDir('ccw-session-panes-')),
     refreshMs,
     trust: { looks: 1, stepMs: 1 },
@@ -165,7 +167,7 @@ for (const { beans, apples } of agents) {
 
     herdr.move(tab, 'w2');
     herdr.open('w1', apples);
-    const quit = await view.exit(beans.id);
+    const quit = await view.carryOut('exitSession', { session: beans.id });
 
     assert.deepEqual({ quit, ended }, { quit: { ok: true }, ended: [own] });
   });
@@ -181,8 +183,8 @@ for (const { beans, apples } of agents) {
       const other = change(herdr, tab, apples);
       const sent = await composer.send(beans.id, 'And the peas');
       const live = await composer.liveState(beans.id);
-      const quit = await view.exit(beans.id);
-      const restarted = await view.restart(beans.id, 'none', 'as-it-ran');
+      const quit = await view.carryOut('exitSession', { session: beans.id });
+      const restarted = await view.carryOut('restartSession', { session: beans.id, variables: 'none', launcher: 'as-it-ran' });
 
       assert.deepEqual(
         { done: [sent.ok, live.state === 'live', quit.ok, restarted.ok], typed: sentTo(other), ended },
@@ -202,8 +204,8 @@ for (const { beans, apples } of agents) {
       leave(herdr, tab);
       const sent = await composer.send(beans.id, 'And the peas');
       const live = await composer.liveState(beans.id);
-      const quit = await view.exit(beans.id);
-      const restarted = await view.restart(beans.id, 'none', 'as-it-ran');
+      const quit = await view.carryOut('exitSession', { session: beans.id });
+      const restarted = await view.carryOut('restartSession', { session: beans.id, variables: 'none', launcher: 'as-it-ran' });
 
       assert.deepEqual({ done: [sent.ok, live.state === 'live', quit.ok, restarted.ok], typed: tab.typed, ended }, { done: [false, false, false, false], typed: [], ended: [] });
     });
@@ -429,7 +431,7 @@ test('Nothing is typed for a session Claude Code moved to the background, nor is
   await shown();
 
   herdr.park(tab, agents[0].apples);
-  const told = [await composer.send(beansId, 'And the peas'), await composer.liveState(beansId), await view.exit(beansId), await view.restart(beansId, 'none', 'as-it-ran')];
+  const told = [await composer.send(beansId, 'And the peas'), await composer.liveState(beansId), await view.carryOut('exitSession', { session: beansId }), await view.carryOut('restartSession', { session: beansId, variables: 'none', launcher: 'as-it-ran' })];
 
   assert.deepEqual(
     { told, shown: await shown(), typed: sentTo(tab), ended },
@@ -510,7 +512,7 @@ test('agy restarted by the id it had before its first message goes on with its c
   const { view, tab, id, says } = await agyBeforeItsFirstMessage();
   says();
 
-  assert.deepEqual([await view.restart(id, 'none', 'as-it-ran'), tab.typed], [{ ok: true }, [`agy --conversation ${beansId}`, 'enter']]);
+  assert.deepEqual([await view.carryOut('restartSession', { session: id, variables: 'none', launcher: 'as-it-ran' }), tab.typed], [{ ok: true }, [`agy --conversation ${beansId}`, 'enter']]);
 });
 
 /** The id Codex gives a thread it makes at a time. @param {number} ms @param {number} which */
@@ -525,7 +527,7 @@ test('Codex started from the page is told by its start in the tab it moved with,
   const threads = [];
   const { view, shown } = viewerOver(herdr, { refreshMs: 0, codexThreads: async () => threads });
   const { beans, apples } = agents[1];
-  const opened = await view.createTab('w1:t1', 'codex', undefined, undefined);
+  const opened = await view.carryOut('createTab', { tab: 'w1:t1', start: 'codex' });
   assert.deepEqual(opened, { ok: true, target: '#/pane/w1:p2' });
   const tab = herdr.tab('w1:p2');
   herdr.start(tab, { ...beans, title: 'garden' });

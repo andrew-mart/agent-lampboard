@@ -4,6 +4,7 @@
 import { parseIcon } from './icon-choice.js';
 import { groupLamp, paneLamp } from './lamps.js';
 import { isRecord, text } from './narrow.js';
+import { splitTabIcon } from './tab-icon.js';
 
 /**
  * @typedef {'idle' | 'working' | 'blocked' | 'done' | 'unknown'} AgentStatus
@@ -32,23 +33,7 @@ import { isRecord, text } from './narrow.js';
  *   restarted from the page starts with, each NAME=VALUE, none when there are none; recentIcons: the icons put on tabs
  *   and workspaces last, the latest first (model/recent-icons.js), none before any; groups: the workspaces' groups by
  *   name, in their order, none before any
- * @typedef {{ ok: true, target: string } | { ok: false, error: 'no-folder' | 'failed' }} NewTab — a tab opened from the page; target:
- *   its page address; no-folder: the folder it was asked for in is not there
  * @typedef {'lamps' | 'activity'} SessionOrder — the sessions with their lamp lit first, or by the latest change alone
- * @typedef {'shell' | 'claude' | 'claude-gpt' | 'codex' | 'agy'} TabStart — the shell, ordinary Claude Code, Claude Code through GPT, Codex, or
- *   Antigravity CLI
- * @typedef {'as-it-ran' | 'claude' | 'claude-gpt'} RestartLauncher — what a Claude Code session restarts in: the launcher
- *   it ran in, ordinary Claude Code, or Claude Code through GPT
- * @typedef {'refuse' | 'create'} MissingFolder — what a new workspace does of a folder that is not there: opens nothing,
- *   or makes it first
- * @typedef {{ ok: true, target: string } | { ok: false, error: 'empty' | 'no-folder' | 'not-created' | 'failed' }} NewWorkspace — a
- *   workspace opened from the page; target: its first pane's page address; no-folder: the folder is not there;
- *   not-created: it could not be made
- * @typedef {{ ok: true } | { ok: false, error: 'empty' | 'failed' }} TabChange — a tab renamed or closed from the page; empty: a name of
- *   nothing but spaces; failed: herdr did not do it
- * @typedef {{ from: string, to: string }} PaneMoved — a pane herdr moved: its id before, and the new one it gave it
- * @typedef {{ ok: true, panes: readonly PaneMoved[] } | { ok: false, error: 'failed' }} TabMoved — a tab moved to another
- *   workspace from the page; panes: its panes, under their new ids — none told by herdr left out
  * @typedef {{ kind: 'session', id: string } | { kind: 'pane', id: string }} Opened — what the page shows: a session's
  *   feed, or a pane's terminal
  */
@@ -58,52 +43,12 @@ export function onOneLine(name) {
   return name.replace(/\s+/g, ' ').trim();
 }
 
-/** How many characters of a session's id name its tab, as its id's first part does: b0b4221e. */
-const sessionIdShown = 8;
-
 /**
- * A tab as the page names it: by the name it was given; one nobody named — herdr numbers it by its place among its
- * workspace's tabs — by the session running in it, its id's first characters, which tell it apart where a number does
- * not; with none running there, by its number.
+ * A workspace's name without the emoji its user put ahead of it: that is shown as its icon.
  * @param {HerdrWorkspace} workspace
- * @param {HerdrTab} tab
- * @returns {string}
  */
-export function tabName(workspace, tab) {
-  const numbered = tab.label === String(workspace.tabs.findIndex((one) => one.id === tab.id) + 1);
-  const prefix = numbered ? idPrefixOf(tab) : undefined;
-  return prefix ?? tab.label;
-}
-
-/**
- * The first characters of the id of the session running in a tab — what names a tab nobody named, and what may go ahead
- * of a name given it; none while no session runs there.
- * @param {HerdrTab} tab
- * @returns {string | undefined}
- */
-export function idPrefixOf(tab) {
-  return tab.panes.find((pane) => pane.session !== undefined)?.session?.slice(0, sessionIdShown);
-}
-
-/**
- * A tab's name told apart from its session's id ahead of it — a word of its own there.
- * @param {string} name — without its icon (tab-icon.js)
- * @param {string} prefix — the session's id's first characters (idPrefixOf)
- * @returns {{ prefixed: boolean, name: string }}
- */
-export function splitIdPrefix(name, prefix) {
-  const words = name.trim();
-  if (words === prefix) return { prefixed: true, name: '' };
-  return words.startsWith(`${prefix} `) ? { prefixed: true, name: words.slice(prefix.length).trim() } : { prefixed: false, name: words };
-}
-
-/**
- * A name with its session's id ahead of it.
- * @param {string} prefix — the session's id's first characters (idPrefixOf)
- * @param {string} name
- */
-export function withIdPrefix(prefix, name) {
-  return [prefix, name.trim()].filter((part) => part !== '').join(' ');
+export function workspaceName(workspace) {
+  return splitTabIcon(workspace.label).name;
 }
 
 /**
@@ -371,71 +316,15 @@ export function sessionsByActivity(workspaces, search, seen, order) {
 }
 
 /**
- * Reply of /api/tab/rename and /api/tab/close; any other — or none, the viewer out of reach — is a change not made.
- * @param {unknown} json
- * @returns {TabChange}
- */
-export function parseTabChange(json) {
-  if (isRecord(json) && json.ok === true) return { ok: true };
-  return { ok: false, error: isRecord(json) && json.error === 'empty' ? 'empty' : 'failed' };
-}
-
-/**
- * Reply of /api/tab/to-workspace: the tab's panes under their new ids — one told without them left out; any other reply —
- * or none, the viewer out of reach — is a tab not moved.
- * @param {unknown} json
- * @returns {TabMoved}
- */
-export function parseTabMoved(json) {
-  if (!isRecord(json) || json.ok !== true || !Array.isArray(json.panes)) return { ok: false, error: 'failed' };
-  return { ok: true, panes: json.panes.flatMap(paneMovedOf) };
-}
-
-/**
- * @param {unknown} json — a pane in the /api/tab/to-workspace reply
- * @returns {PaneMoved[]} — none: not one
- */
-function paneMovedOf(json) {
-  const from = isRecord(json) ? text(json.from) : undefined;
-  const to = isRecord(json) ? text(json.to) : undefined;
-  return from === undefined || to === undefined ? [] : [{ from, to }];
-}
-
-/**
  * Where the page goes once a tab moved to another workspace: on one of its terminals, on to it under the new id herdr
  * gave it; none — it stays — on a session's feed, which follows its session, or on anything else.
- * @param {string} hash — location.hash
- * @param {readonly PaneMoved[]} panes — the tab's
+ * @param {Opened | undefined} opened
+ * @param {readonly import('./herdr-commands.js').PaneMoved[]} panes — the tab's
  * @returns {string | undefined}
  */
-export function addressAfterMove(hash, panes) {
-  const opened = openedAt(hash);
+export function addressAfterMove(opened, panes) {
   const moved = opened?.kind === 'pane' ? panes.find(({ from }) => from === opened.id) : undefined;
   return moved === undefined ? undefined : `#/pane/${moved.to}`;
-}
-
-/**
- * Reply of /api/tab/new — a tab opened, or not for its folder; any other — or none, the viewer out of reach — is a tab
- * not opened.
- * @param {unknown} json
- * @returns {NewTab}
- */
-export function parseNewTab(json) {
-  const target = isRecord(json) && json.ok === true ? text(json.target) : undefined;
-  if (target !== undefined) return { ok: true, target };
-  return { ok: false, error: isRecord(json) && json.error === 'no-folder' ? 'no-folder' : 'failed' };
-}
-
-/**
- * The /api/workspace/new reply.
- * @param {unknown} json
- * @returns {NewWorkspace}
- */
-export function parseNewWorkspace(json) {
-  const target = isRecord(json) && json.ok === true ? text(json.target) : undefined;
-  if (target !== undefined) return { ok: true, target };
-  const error = isRecord(json) ? json.error : undefined;
-  return { ok: false, error: error === 'empty' || error === 'no-folder' || error === 'not-created' ? error : 'failed' };
 }
 
 /**
