@@ -1,7 +1,8 @@
 // @ts-check
 // The settings file of the other computers whose files open here (--computers): a JSON list, a computer in each item —
 // its folders, the viewer that runs there and the way to it. A mistake in it is told by the computer and the setting: the
-// viewer does not start with half of them.
+// viewer does not start with half of them. It is written by hand and never by the viewer, so it is not among the files the
+// viewer keeps (server/viewer-state.js).
 import { readFile } from 'node:fs/promises';
 import { validateHeaderName, validateHeaderValue } from 'node:http';
 import { isAbsolute } from 'node:path';

@@ -1,14 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claudePaneIds, foregroundPids, forkedFrom, paneIoOf, parseSavedHerdr, pasteAsTyped, resolveHerdr, toTerminalInput } from '../server/herdr.js';
+import { tempDir } from '../test-support/temp-dir.js';
+import { claudePaneIds, findHerdr, foregroundPids, forkedFrom, paneIoOf, parseSavedHerdr, pasteAsTyped, toTerminalInput } from '../server/herdr.js';
+import { openViewerState } from '../server/viewer-state.js';
 
-test('resolveHerdr_Should_PreferPaneEnvironmentThenSavedSettingsThenPath', () => {
+// herdr tells its program and its socket in the environment of its panes. The shortcut in the Start menu starts the viewer
+// outside them.
+test('The viewer calls the herdr of the pane it is started in, else the one it was started in last, else the one on the PATH', async () => {
+  const { savedHerdr } = openViewerState(tempDir('herdr-'));
   const pane = { HERDR_BIN_PATH: 'C:\\tools\\herdr\\herdr.exe', HERDR_SOCKET_PATH: 'C:\\Users\\dev\\.config\\herdr\\sessions\\main\\herdr.sock' };
-  const saved = { binPath: 'D:\\old\\herdr.exe', socketPath: 'D:\\old\\herdr.sock' };
 
-  assert.deepEqual(resolveHerdr(pane, saved), { bin: pane.HERDR_BIN_PATH, socketPath: pane.HERDR_SOCKET_PATH, source: 'env' });
-  assert.deepEqual(resolveHerdr({}, saved), { bin: 'D:\\old\\herdr.exe', socketPath: 'D:\\old\\herdr.sock', source: 'saved' });
-  assert.deepEqual(resolveHerdr({}, undefined), { bin: 'herdr', socketPath: undefined, source: 'path' });
+  const found = [await findHerdr({}, savedHerdr), await findHerdr(pane, savedHerdr), await findHerdr({}, savedHerdr)];
+
+  assert.deepEqual(found, [
+    { bin: 'herdr', socketPath: undefined, source: 'path' },
+    { bin: pane.HERDR_BIN_PATH, socketPath: pane.HERDR_SOCKET_PATH, source: 'env' },
+    { bin: pane.HERDR_BIN_PATH, socketPath: pane.HERDR_SOCKET_PATH, source: 'saved' },
+  ]);
 });
 
 test('parseSavedHerdr_Should_AcceptOnlyCompleteSettings', () => {

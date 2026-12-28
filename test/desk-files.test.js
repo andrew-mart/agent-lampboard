@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { atEveryMoment, lockForReplacing } from '../test-support/file-system.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { createDeskFiles, deskFolder, deskPathIn } from '../server/desk-files.js';
 
@@ -19,7 +21,8 @@ test('deskFiles_Should_KeepNotesHistoryAndPins_PinsRelativeToDeskFolderInFile', 
   /** @type {import('../public/model/notes-history.js').NoteStep} */
   const step = { id: 's1', at: '2026-10-31T09:00:00.000Z', action: 'add', before: undefined, after: plan };
 
-  const made = await files.change(path, (desk) => ({ ...desk, notes: [plan], pins: [spec, outside], history: [step] }), 'Shop / checkout');
+  await files.make(path, 'Shop / checkout');
+  const made = await files.change(path, (desk) => ({ ...desk, notes: [plan], pins: [spec, outside], history: [step] }));
   const stored = JSON.parse(await readFile(path, 'utf8'));
 
   assert.deepEqual(
@@ -34,54 +37,190 @@ test('deskFiles_Should_KeepNotesHistoryAndPins_PinsRelativeToDeskFolderInFile', 
   );
 });
 
-// No file is no desk; the desks of a folder are the files in its .desks; a file that is not a desk is an error rather than
-// an empty desk — the next change would write over it
-test('deskFiles_Should_ListFoldersDesks_AndRefuseFileThatIsNoDesk', async () => {
+// No file is no desk; the desks of a folder are the files in its .desks
+test('deskFiles_Should_ListFoldersDesks', async () => {
   const folder = tempDir('desk-list-');
   const files = createDeskFiles();
-  await files.change(deskPathIn(folder, 'checkout'), (desk) => desk, 'checkout');
-  await files.change(deskPathIn(folder, 'billing'), (desk) => desk, 'billing');
+  await files.make(deskPathIn(folder, 'checkout'), 'checkout');
+  await files.make(deskPathIn(folder, 'billing'), 'billing');
   await writeFile(join(folder, '.desks', 'notes.txt'), 'not a desk');
-  const broken = deskPathIn(folder, 'broken');
-  await writeFile(broken, '{ not json');
 
   assert.deepEqual(
     { none: await files.read(deskPathIn(folder, 'nowhere')), listed: await files.inFolder(folder), empty: await files.inFolder(join(folder, 'none')) },
-    { none: undefined, listed: [deskPathIn(folder, 'billing'), deskPathIn(folder, 'broken'), deskPathIn(folder, 'checkout')], empty: [] },
+    { none: undefined, listed: [deskPathIn(folder, 'billing'), deskPathIn(folder, 'checkout')], empty: [] },
   );
-  await assert.rejects(files.read(broken), /broken\.json/);
 });
 
-// A desk moved to another folder goes into its .desks, its pinned files still the same files — their paths kept
-// relative to the new folder — and is gone from the old one; a desk of that name there already is not written over
-test('deskFiles_Should_MoveDeskToAnotherFolder_ItsPinsStillTheSameFiles', async () => {
-  const root = tempDir('desk-move-');
-  const from = join(root, 'shop', 'draft');
-  const to = join(root, 'shop');
+// Taken for an empty desk, it would be written over by the next change.
+test('A file that is no desk is refused, and left as it is', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const path = join(tempDir('desk-broken-'), 'broken.json');
   const files = createDeskFiles();
-  const path = deskPathIn(from, 'checkout');
-  const spec = { path: join(from, 'spec.md'), at: '2026-10-31T09:01:00.000Z' };
-  await files.change(path, (desk) => ({ ...desk, pins: [spec] }), 'checkout');
-  await mkdir(join(root, 'other', '.desks'), { recursive: true });
-  await writeFile(deskPathIn(join(root, 'other'), 'checkout'), '{}');
+  for (const broken of ['{ not json', '7']) {
+    await writeFile(path, broken);
 
-  const moved = await files.move(path, to);
-  const taken = await files.move(deskPathIn(to, 'checkout'), join(root, 'other'));
+    await assert.rejects(files.read(path), /broken\.json/);
+    await assert.rejects(files.change(path, (desk) => ({ ...desk, notes: [plan] })), /broken\.json/);
+    await assert.rejects(files.make(path, 'broken'), /broken\.json/);
+
+    assert.equal(await readFile(path, 'utf8'), broken);
+  }
+});
+
+test('A desk is made only when that is asked, and not over one that is there', async () => {
+  const folder = tempDir('desk-make-');
+  const files = createDeskFiles();
+  const path = deskPathIn(folder, 'checkout');
+
+  const none = await files.change(path, (desk) => ({ ...desk, notes: [plan] }));
+  const listed = await files.inFolder(folder);
+  await files.make(path, 'checkout');
+  await files.change(path, (desk) => ({ ...desk, notes: [plan] }));
+  await files.make(path, 'another');
+
+  assert.deepEqual([none, listed, await files.read(path)], [undefined, [], { name: 'checkout', notes: [plan], pins: [], history: [] }]);
+});
+
+/** Two folders, one with a desk that has a file pinned: draft, and shop over it. */
+async function draftDesk() {
+  const shop = tempDir('desk-move-');
+  const draft = join(shop, 'draft');
+  const files = createDeskFiles();
+  const path = deskPathIn(draft, 'checkout');
+  const spec = { path: join(draft, 'spec.md'), at: '2026-10-31T09:01:00.000Z' };
+  await files.make(path, 'checkout');
+  await files.change(path, (desk) => ({ ...desk, pins: [spec] }));
+  return { files, shop, draft, path, spec };
+}
+
+// A desk moved to another folder goes into its .desks, its pinned files still the same files — their paths kept relative
+// to the new folder — and is gone from the old one, once whoever follows it knows the new place
+test('deskFiles_Should_MoveDeskToAnotherFolder_ItsPinsStillTheSameFiles', async () => {
+  const { files, shop, draft, path, spec } = await draftDesk();
+  const target = deskPathIn(shop, 'checkout');
+  /** @type {unknown[]} */
+  const followed = [];
+
+  const moved = await files.move(path, shop, async (from, to) => void followed.push([from, to], await readdir(join(draft, '.desks')), await readdir(join(shop, '.desks'))));
 
   assert.deepEqual(
+    { moved, followed, pins: (await files.read(target))?.pins, stored: JSON.parse(await readFile(target, 'utf8')).pins, left: await readdir(join(draft, '.desks')), again: await files.move(path, join(shop, 'other'), async () => undefined) },
     {
-      moved,
-      pins: (await files.read(deskPathIn(to, 'checkout')))?.pins,
-      stored: JSON.parse(await readFile(deskPathIn(to, 'checkout'), 'utf8')).pins,
-      left: await readdir(join(from, '.desks')),
-      taken,
-    },
-    {
-      moved: { ok: true, path: deskPathIn(to, 'checkout') },
+      moved: { ok: true, path: target },
+      followed: [[path, target], ['checkout.json'], ['checkout.json']],
       pins: [spec],
       stored: [{ path: 'draft/spec.md', at: '2026-10-31T09:01:00.000Z' }],
       left: [],
-      taken: { ok: false, error: 'exists' },
+      again: undefined,
     },
   );
+});
+
+test('A desk does not move onto another of its name', async () => {
+  const { files, shop, draft, path } = await draftDesk();
+  await mkdir(join(shop, '.desks'));
+  await writeFile(deskPathIn(shop, 'checkout'), '{}');
+
+  const moved = await files.move(path, shop, async () => assert.fail('nobody is to follow it'));
+
+  assert.deepEqual([moved, await readFile(deskPathIn(shop, 'checkout'), 'utf8'), await files.inFolder(draft)], [{ ok: false, error: 'exists' }, '{}', [path]]);
+});
+
+// Those who followed the desk to the new place are to come back with it.
+test('A desk that cannot go from its old place stays there, and nowhere else', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const { files, shop, draft, path, spec } = await draftDesk();
+  const target = deskPathIn(shop, 'checkout');
+  /** @type {[from: string, to: string][]} */
+  const followed = [];
+  const letGo = lockForReplacing(t, path);
+
+  await assert.rejects(files.move(path, shop, async (from, to) => void followed.push([from, to])), /checkout\.json/);
+  const left = { followed, there: await files.inFolder(shop), here: await files.inFolder(draft), pins: (await files.read(path))?.pins };
+  letGo();
+
+  assert.deepEqual(left, { followed: [[path, target], [target, path]], there: [], here: [path], pins: [spec] });
+  assert.deepEqual(await files.move(path, shop, async () => undefined), { ok: true, path: target });
+});
+
+test('What was changed at the new place is not removed when the desk cannot go from the old one', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const { files, shop, path } = await draftDesk();
+  const target = deskPathIn(shop, 'checkout');
+  lockForReplacing(t, path);
+
+  await assert.rejects(files.move(path, shop, async (from) => {
+    if (from === path) await createDeskFiles().change(target, (desk) => ({ ...desk, notes: [plan] }));
+  }), /checkout\.json/);
+
+  assert.deepEqual((await files.read(target))?.notes, [plan]);
+});
+
+test('A desk that nobody can follow stays where it was, and nowhere else', async () => {
+  const { files, shop, draft, path } = await draftDesk();
+
+  await assert.rejects(files.move(path, shop, async () => assert.fail('the choices cannot be written')), /choices/);
+
+  assert.deepEqual([await files.inFolder(shop), await files.inFolder(draft)], [[], [path]]);
+});
+
+// One may have found the desk at the old place just before, and another at the new one already. Each puts a note on it and
+// takes its file off.
+test('What other viewers change on a desk while it is moved goes with it', async () => {
+  const others = createDeskFiles();
+  for (const changedAt of [['old'], ['new', 'old']]) {
+    const { files, shop, draft, path } = await draftDesk();
+    const target = deskPathIn(shop, 'checkout');
+
+    await files.move(path, shop, async () => {
+      for (const place of changedAt) await others.change(place === 'old' ? path : target, (desk) => ({ ...desk, notes: [...desk.notes, { ...plan, id: place }], pins: [] }));
+    });
+
+    const desk = await files.read(target);
+    assert.deepEqual([desk?.notes.map(({ id }) => id), desk?.pins, await files.inFolder(draft)], [changedAt, [], []]);
+  }
+});
+
+// A move holds the file that the desk leaves, and waits for the one it goes to. Two that cross would wait for each other.
+test('Desks are moved one at a time', async () => {
+  const [one, other] = [await draftDesk(), await draftDesk()];
+  const files = createDeskFiles();
+  /** @type {string[]} */
+  const followed = [];
+
+  await Promise.all([
+    files.move(one.path, one.shop, async () => {
+      followed.push('the first begins');
+      await delay(30);
+      followed.push('the first ends');
+    }),
+    files.move(other.path, other.shop, async () => void followed.push('the second')),
+  ]);
+
+  assert.deepEqual(followed, ['the first begins', 'the first ends', 'the second']);
+});
+
+// Each is moved by a viewer of its own. One that has looked at the new place for the last time does not learn of the other.
+test('Of two desks of one name moved into one folder at once, one gets there and the other stays where it is', async (t) => {
+  const moments = await atEveryMoment(t, async () => {
+    const root = tempDir('desk-move-');
+    const [draft, old] = [join(root, 'draft'), join(root, 'old')];
+    /** @param {string} folder @returns the move of a desk with a note on it out of this folder */
+    const moveOutOf = async (folder) => {
+      const files = createDeskFiles();
+      const path = deskPathIn(folder, 'checkout');
+      await files.make(path, 'checkout');
+      await files.change(path, (desk) => ({ ...desk, notes: [plan] }));
+      return () => files.move(path, root, async () => undefined).catch(() => undefined);
+    };
+    const notesIn = async (/** @type {string} */ folder) => (await createDeskFiles().read(deskPathIn(folder, 'checkout')))?.notes.length ?? 0;
+    return {
+      work: await moveOutOf(draft),
+      other: await moveOutOf(old),
+      left: async () => ({ moved: await notesIn(root), stayed: (await notesIn(draft)) + (await notesIn(old)) }),
+    };
+  }, { apart: true });
+
+  const wrong = moments.filter(({ left }) => left.moved !== 1 || left.stayed !== 1);
+  assert.deepEqual(wrong.map(({ at }) => at), ['rename']);
 });

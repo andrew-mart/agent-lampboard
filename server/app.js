@@ -190,8 +190,8 @@ const paneIdPattern = /^[\w:-]{1,40}$/;
  *   what a session's "/" offers, by its agent, in its folder
  * @typedef {(target: import('./file-manager.js').FileManagerTarget) => Promise<boolean>} OpenFileManager — a folder
  *   opened in the computer's file manager, or a file shown in its folder; whether it started
- * @typedef {ReturnType<typeof import('./seen.js').createSeenFile>} Seen
- * @typedef {ReturnType<typeof import('./kept.js').createKeptFile>} Kept
+ * @typedef {import('./viewer-state.js').ViewerState} ViewerState
+ * @typedef {Pick<ViewerState['agyCompact'], 'get' | 'set'>} AgyCompact
  * @typedef {ReturnType<typeof import('./diagnostics.js').createDiagnosticsLog>} Diagnostics
  * @typedef {{ read: () => Promise<import('./system-usage.js').SystemUsage> }} SystemUsage
  * @typedef {{ read: (by: import('./processes.js').Resource) => Promise<import('./processes.js').ProcessUse[]> }} Processes
@@ -199,18 +199,18 @@ const paneIdPattern = /^[\w:-]{1,40}$/;
 
 /** A viewer that counts no phrases: the page has none at hand. @type {Phrases} */
 const noPhrases = { top: async () => [], sent: async () => undefined };
-/** A viewer that keeps no thresholds for agy sessions: each compacts as agy has it. @type {import('./agy-compact.js').AgyCompact} */
+/** A viewer that keeps no thresholds for agy sessions: each compacts as agy has it. @type {AgyCompact} */
 const keepsNoCompacting = { get: async () => undefined, set: async () => undefined };
 
 /**
- * @param {{ index: SessionIndex, host: string, port: number, pollMs: number, changesEveryMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, seen: Seen, kept: Kept, diagnostics: Diagnostics, uploads: Uploads, promptFiles: PromptFiles, about: About, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly PublicAddress[], herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage?: ReadUsage, agyUsage?: ReadUsage, meetingFile?: string | undefined, connectVoice?: (() => import('ws').WebSocket) | undefined, power?: Power | undefined, codexModels?: ReadCodexModels, agyModels?: ReadAgyModels, agyRewound?: AgyRewound, phrases?: Phrases, agyCompact?: import('./agy-compact.js').AgyCompact, sessionStatus?: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode?: import('./vscode.js').VsCode | undefined, languageServers?: import('./language-servers.js').LanguageServers | undefined, browse?: readonly string[], computers?: readonly import('./other-viewer.js').Computer[], codexInUse: () => Promise<boolean> }} options
+ * @param {{ index: SessionIndex, host: string, port: number, pollMs: number, changesEveryMs: number, composer: Composer, bookmarks: ViewerState['bookmarks'], checks: ViewerState['checks'], later: ViewerState['later'], desks: import('./desks.js').Desks, pins: ViewerState['pins'], seen: ViewerState['seen'], kept: ViewerState['kept'], diagnostics: Diagnostics, uploads: Uploads, promptFiles: PromptFiles, about: About, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly PublicAddress[], herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage?: ReadUsage, agyUsage?: ReadUsage, meetingFile?: string | undefined, connectVoice?: (() => import('ws').WebSocket) | undefined, power?: Power | undefined, codexModels?: ReadCodexModels, agyModels?: ReadAgyModels, agyRewound?: AgyRewound, phrases?: Phrases, agyCompact?: AgyCompact, sessionStatus?: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode?: import('./vscode.js').VsCode | undefined, languageServers?: import('./language-servers.js').LanguageServers | undefined, browse?: readonly string[], computers?: readonly import('./other-viewer.js').Computer[], codexInUse: () => Promise<boolean> }} options
  *   about — package name and version for /api/health; palette — the page's colours (public/model/palettes.js);
  *   publicAddresses — where else the page is opened at, answered as the local address is; herdrView — what herdr
  *   shows (herdr-view.js); terminals — herdr panes' terminals (terminal.js); usage — the account's usage (usage.js);
  *   agyUsage — Antigravity CLI's, as its status line dropped it (usage.js); agyRewound — agy's rewinds (agy-live.js); phrases — the phrases sent from the page, counted (phrases.js); system — how busy the viewer's computer is (system-usage.js);
  *   isRunning — whether Claude Code has a session open, Codex a thread, agy a conversation — Claude Code's file
  *   written only with its first message; editor — opens a file at a line in the editor of this computer, if the viewer was given one; seen — the
- *   answers seen, for every device (seen.js); browse — the folders whose files open by their path (browse.js), none
+ *   answers seen, for every device (viewer-state.js); browse — the folders whose files open by their path (browse.js), none
  *   unless given; computers — the other ones whose files open here (computers.js), none unless given; codexInUse —
  *   whether Codex has a thread open (codex-live.js)
  * @returns {Promise<{ port: number, close: () => void }>}
@@ -348,7 +348,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
 
 /**
  * @typedef {ReturnType<typeof createSessionIndex>} SessionIndex — Claude Code's sessions and Codex's (sessions.js)
- * @typedef {{ meetings: import('./meeting-store.js').MeetingStore | undefined, index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage: ReadUsage, agyUsage: ReadUsage, power: Power | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, agyCompact: import('./agy-compact.js').AgyCompact, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, languageServers: import('./language-servers.js').LanguageServers | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, browse: import('./browse.js').Browse, computers: import('./computers.js').Computers, seen: Seen, kept: Kept, diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
+ * @typedef {{ meetings: import('./meeting-store.js').MeetingStore | undefined, index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: ViewerState['bookmarks'], checks: ViewerState['checks'], later: ViewerState['later'], desks: import('./desks.js').Desks, pins: ViewerState['pins'], uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage: ReadUsage, agyUsage: ReadUsage, power: Power | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, agyCompact: AgyCompact, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, languageServers: import('./language-servers.js').LanguageServers | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, browse: import('./browse.js').Browse, computers: import('./computers.js').Computers, seen: ViewerState['seen'], kept: ViewerState['kept'], diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
  *   instance: this run of the viewer, told apart from any other — see /api/machine; vscode: VS Code's web server
  *   behind /vscode/, none when the viewer runs none; languageServers: what looks names in files up as an editor does;
  *   computers: the other ones whose files open here
@@ -938,7 +938,7 @@ async function handleWrite(deps, url, request, response) {
       if (found?.ok === false) return sendJson(response, { ok: false, error: found.error }, pinRefusalStatus[found.error]);
       const made = change.action === 'add' && found?.ok === true ? { ...change, pin: pinAsFound(change.pin, found.kind) } : change;
       if (scope === 'session') {
-        await deps.pins.change({ folder: undefined, session: sessionId }, 'session', made);
+        await deps.pins.change(sessionId, made);
         return sendJson(response, await sessionPins(deps, sessionId));
       }
       if ((await deps.desks.changePins(sessionId, made)) === undefined) {
@@ -1609,8 +1609,7 @@ function isChangeStatus(value) {
  * @returns {Promise<import('../public/model/pins.js').SessionPins>}
  */
 async function sessionPins(deps, sessionId) {
-  const own = await deps.pins.of({ folder: undefined, session: sessionId });
-  return { folder: await deps.desks.pins(sessionId), session: own.session };
+  return { folder: await deps.desks.pins(sessionId), session: await deps.pins.list(sessionId) };
 }
 
 /**
@@ -2688,7 +2687,7 @@ async function markSeen(deps, body, response) {
     response.writeHead(400).end('Bad answer seen');
     return;
   }
-  await deps.seen.mark(pane, count);
+  await deps.seen.set(pane, count);
   return sendJson(response, { ok: true });
 }
 

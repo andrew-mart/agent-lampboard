@@ -27,7 +27,7 @@ export function createSeenStore(storage) {
 }
 
 /**
- * Tells the viewer the answers the page saw since: it keeps them for every device (server/seen.js). Out of its reach,
+ * Tells the viewer the answers the page saw since: it keeps them for every device (server/viewer-state.js). Out of its reach,
  * the lamp is out here and lights up elsewhere until seen there too.
  * @param {import('../model/lamps.js').SeenPanes} before
  * @param {import('../model/lamps.js').SeenPanes} after

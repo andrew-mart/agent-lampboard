@@ -1,65 +1,50 @@
 // @ts-check
-// The commands and phrases sent from the page's box, counted (public/model/phrases.js), kept by the viewer so every
-// device has the same ones at hand: sent from the phone, at hand on the computer too. In a file of their own, over a
-// restart.
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+// The commands and phrases sent from the page's box, counted (public/model/phrases.js). The viewer keeps them, so every
+// device has the same ones at hand: one sent from the phone is there on the computer too.
 import { isRecord } from '../public/model/narrow.js';
 import { phraseOf, topPhrases, withPhraseSent } from '../public/model/phrases.js';
+import { createStateFile } from './state-file.js';
 
 /**
  * @typedef {import('../public/model/phrases.js').Phrase} Phrase
  */
 
 /**
- * @param {string} file — ~/.agent-lampboard/phrases.json
- * @returns {{ top: (count: number) => Promise<Phrase[]>, sent: (prompt: string, at: number) => Promise<void> }} — top:
- *   the phrases sent most, the most first; sent: a prompt the terminal took, counted if it is a phrase
+ * @param {string} file
+ * @param {{ startsOver: boolean }} kind — is told in state-file.js
  */
-export function createPhrasesFile(file) {
-  /** Counts run one after another, each on what the one before wrote. */
-  /** @type {Promise<unknown>} */
-  let queue = Promise.resolve();
+export function createPhrasesFile(file, { startsOver }) {
+  const phrases = createStateFile(file, { what: 'phrases', empty: [], parse: phrasesIn, startsOver });
   return {
-    top: (count) => queue.then(async () => topPhrases(await readPhrases(file), count)),
-    sent(prompt, at) {
+    /**
+     * Tells the phrases sent most, the most first.
+     * @param {number} count
+     */
+    top: async (count) => topPhrases(await phrases.tryRead(), count),
+    /**
+     * Counts a prompt that the terminal took, if it is a phrase. The prompt is sent already, so the page is not told when it
+     * cannot be counted: it would send it again.
+     * @param {string} prompt
+     * @param {number} at
+     */
+    async sent(prompt, at) {
       const phrase = phraseOf(prompt);
-      if (phrase === undefined) return Promise.resolve();
-      const changed = queue.then(async () => {
-        const phrases = withPhraseSent(await readPhrases(file), phrase, at);
-        await mkdir(dirname(file), { recursive: true });
-        const temporary = `${file}.${randomUUID()}.tmp`;
-        await writeFile(temporary, JSON.stringify(phrases));
-        await rename(temporary, file);
-      });
-      queue = changed.catch(() => undefined);
-      return changed;
+      if (phrase !== undefined) await phrases.tryChange((counted) => withPhraseSent(counted, phrase, at));
     },
   };
 }
 
 /**
- * No file, or one not of phrases: none counted yet.
- * @param {string} file
- * @returns {Promise<Phrase[]>}
+ * Finds the phrases in the file's JSON. What is no phrase is left out.
+ * @param {unknown} json
+ * @returns {readonly Phrase[] | undefined}
  */
-async function readPhrases(file) {
-  const text = await readFile(file, 'utf8').catch(() => undefined);
-  if (text === undefined) return [];
-  try {
-    const json = JSON.parse(text);
-    return Array.isArray(json) ? json.flatMap(phraseRecord) : [];
-  } catch {
-    return [];
+function phrasesIn(json) {
+  if (!Array.isArray(json)) return undefined;
+  /** @type {Phrase[]} */
+  const phrases = [];
+  for (const { text, count, at } of json.filter(isRecord)) {
+    if (typeof text === 'string' && typeof count === 'number' && typeof at === 'number') phrases.push({ text, count, at });
   }
-}
-
-/**
- * @param {unknown} json — a phrase as kept
- * @returns {Phrase[]} — none for anything else
- */
-function phraseRecord(json) {
-  if (!isRecord(json) || typeof json.text !== 'string' || typeof json.count !== 'number' || typeof json.at !== 'number') return [];
-  return [{ text: json.text, count: json.count, at: json.at }];
+  return phrases;
 }
