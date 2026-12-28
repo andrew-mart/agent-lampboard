@@ -25,8 +25,8 @@ export function createPromptFiles(dir) {
 }
 
 /** Above this count or byte size, image batches go through a prompt file instead of flooding the terminal's input buffer. */
-export const maxInlineImagePaths = 10;
-export const maxInlineImagePromptBytes = 1024;
+const maxInlineImagePaths = 10;
+const maxInlineImagePromptBytes = 1024;
 
 /**
  * Whether a prompt carrying attached image paths should automatically be routed through a prompt file so Windows

@@ -98,11 +98,13 @@ export function createHerdrSocket(socketPath) {
 function ask(address, method, params) {
   return new Promise((resolve) => {
     const socket = connect(address);
+    // a long reply comes in pieces, and a piece may end in the middle of a letter
+    socket.setEncoding('utf8');
     let text = '';
     const timer = setTimeout(() => socket.destroy(new Error(`herdr did not answer ${method} within ${replyTimeoutMs} ms`)), replyTimeoutMs);
     socket.on('connect', () => socket.write(`${JSON.stringify({ id: method, method, params })}\n`));
-    socket.on('data', (chunk) => {
-      text += chunk.toString('utf8');
+    socket.on('data', (/** @type {string} */ chunk) => {
+      text += chunk;
     });
     socket.on('error', (error) => {
       clearTimeout(timer);

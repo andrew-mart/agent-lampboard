@@ -31,7 +31,7 @@ const letGoMs = 400;
  * @param {KeyboardEvent} event
  * @returns {NameIntent | undefined}
  */
-export function intentOfKey(event) {
+function intentOfKey(event) {
   if (event.key !== 'F12' || event.altKey) return undefined;
   if (event.ctrlKey || event.metaKey) return event.shiftKey ? undefined : 'implementations';
   return event.shiftKey ? 'uses' : 'definition';

@@ -11,6 +11,7 @@ import { agyStartedSessions, createAgyCheck, createAgyProcesses, readAgyQueuedMo
 import { createAgyModels } from './agy-models.js';
 import { agyInTabs } from './agy-tabs.js';
 import { agySessions } from './agy-terminal.js';
+import { createAttempts } from './attempts.js';
 import { claudeInTabs } from './claude-tabs.js';
 import { claudeSession } from './claude-terminal.js';
 import { createCodexThreads } from './codex-live.js';
@@ -103,8 +104,29 @@ export async function createAgents(settings, deps) {
   const { agent: claude, forkedFrom } = claudeCode(settings.claude, shared);
   const { agent: agy, rewound } = await antigravity(settings.agy, agyHome, shared);
   /** @type {Agents} */
-  const agents = { claude, agy, codex: codex(settings.codex, shared) };
+  const agents = {
+    claude: askedByItself('Claude Code', claude),
+    agy: askedByItself('agy', agy),
+    codex: askedByItself('Codex', codex(settings.codex, shared)),
+  };
   return { agents, sessions, transcripts: createTranscripts({ index: sessions, forkedFrom, agyRewound: rewound }) };
+}
+
+/**
+ * An agent as the viewer asks it along with the others: which sessions it has open, what one of them is at. If it fails to tell,
+ * whatever the reason, it is taken for one that has nothing to tell, and the others are asked all the same.
+ * @param {string} name
+ * @param {Agent} agent
+ * @returns {Agent}
+ */
+function askedByItself(name, agent) {
+  const attempt = createAttempts();
+  return {
+    ...agent,
+    holds: (session) => attempt(`${name} does not tell whether it has a session open`, () => agent.holds(session), false),
+    started: () => attempt(`${name} does not tell which sessions it has open`, async () => agent.started?.() ?? [], []),
+    statusOf: (session) => attempt(`${name} does not tell the model of a session`, async () => agent.statusOf?.(session), undefined),
+  };
 }
 
 /**

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { chmod, link, lstat, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { atEveryMoment, lockForReading, lockForReplacing } from '../test-support/file-system.js';
+import { isDeepStrictEqual } from 'node:util';
+import { atEveryMoment, lockForReading, lockForReplacing, refuseLinks } from '../test-support/file-system.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { count, recordOf } from '../public/model/narrow.js';
 import { createStateFile } from '../server/state-file.js';
@@ -55,19 +56,24 @@ test('Changes asked at once are all made, one after another', async () => {
   assert.deepEqual(await fruit.read(), { kiwi: 2, fig: 1 });
 });
 
-// The other viewer makes its change at each moment of this one's in turn. One moment is left: once this viewer has looked at
-// the file for the last time, the rename takes away whatever is written there.
-test('A change that another viewer makes in the middle of one is kept, up to the last look at the file', async (t) => {
-  const moments = await atEveryMoment(t, async () => {
-    const file = fruitFile();
-    await writeFile(file, '{"plum":1}');
-    const [one, other] = [fruitIn(file), fruitIn(file)];
-    return { work: () => one.change(oneMore('kiwi')), other: () => other.change(oneMore('fig')), left: () => one.read() };
-  }, { apart: true });
+// The other viewer makes its change at each moment of this one's in turn.
+for (const { what, held, links } of [
+  { what: 'a file', held: { plum: 1 }, links: true },
+  { what: 'a file that is not there yet', held: undefined, links: true },
+  { what: 'a file that is not there yet, on a disk that makes no links', held: undefined, links: false },
+]) {
+  test(`Of two viewers that change ${what} at once, neither loses its change`, async (t) => {
+    if (!links) refuseLinks(t);
+    const moments = await atEveryMoment(t, async () => {
+      const file = fruitFile();
+      if (held !== undefined) await writeFile(file, JSON.stringify(held));
+      const [one, other] = [fruitIn(file), fruitIn(file)];
+      return { work: () => one.change(oneMore('kiwi')), other: () => other.change(oneMore('fig')), left: async () => ({ fruit: await one.read(), beside: await beside(file) }) };
+    }, { apart: true });
 
-  const lost = moments.filter(({ left }) => left.fig !== 1 || left.kiwi !== 1 || left.plum !== 1);
-  assert.deepEqual(lost, [{ at: 'rename', left: { plum: 1, kiwi: 1 } }]);
-});
+    assert.deepEqual(moments.filter(({ left }) => !isDeepStrictEqual(left, { fruit: { ...held, kiwi: 1, fig: 1 }, beside: [] })), []);
+  });
+}
 
 // Written into, the file would be cut short by a viewer stopped in the middle. A second name of the old file shows that
 // it was replaced, and left as it was.
@@ -195,7 +201,7 @@ test('A broken file is left as it is, and a change to it is refused', async (t) 
   const cases = {
     '': /fruit\.json: it is not valid JSON; fix or remove the file/,
     '{"kiwi":': /fruit\.json: it is not valid JSON; fix or remove the file/,
-    '["kiwi"]': /fruit\.json: it is JSON, but of something other than the fruit counts; fix or remove the file/,
+    '["kiwi"]': /fruit\.json: it is JSON, but not such as the viewer writes for the fruit counts; fix or remove the file/,
   };
   for (const [broken, message] of Object.entries(cases)) {
     const file = fruitFile();
@@ -263,6 +269,18 @@ test('A change that cannot be written is refused, and nothing is left beside the
   }
 });
 
+// The name is taken by an empty file there first, which would be a broken one to every viewer.
+test('A file that cannot be begun on a disk that makes no links leaves nothing behind', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const file = fruitFile();
+  refuseLinks(t);
+  lockForReplacing(t, dirname(file));
+
+  await assert.rejects(fruitIn(file).change(oneMore('kiwi')), /Cannot write the fruit counts/);
+
+  assert.deepEqual(await readdir(dirname(file)), []);
+});
+
 // What goes on in spite of trouble is not to go on in spite of a mistake in our own code.
 test('A mistake in a change, or in how the file is read, is no trouble with the file', async () => {
   const file = fruitFile();
@@ -304,16 +322,18 @@ test('A file whose empty value is undefined goes with a change to it', async () 
   assert.deepEqual([none, gone, await fruit.read(), await readdir(dirname(file))], [undefined, [undefined, undefined], undefined, []]);
 });
 
-test('A file does not go when another viewer has changed it meanwhile', async () => {
-  const file = fruitFile();
-  const [one, other] = [fruitOrNone(file), fruitOrNone(file)];
-  await one.change(() => ({ kiwi: 1 }));
+test('A file does not go when another viewer changes it meanwhile', async (t) => {
+  const moments = await atEveryMoment(t, async () => {
+    const file = fruitFile();
+    const [one, other] = [fruitOrNone(file), fruitOrNone(file)];
+    await one.change(() => ({ kiwi: 1 }));
+    return {
+      // while there are kiwis alone in it
+      work: () => one.change((held) => (held?.fig === undefined ? undefined : held)),
+      other: () => other.change((held) => ({ ...held, fig: 1 })),
+      left: () => other.read(),
+    };
+  }, { apart: true });
 
-  // it is removed while there are kiwis alone
-  const left = await one.change(async (held) => {
-    if (held?.fig === undefined) await other.change((fruit) => ({ ...fruit, fig: 1 }));
-    return held?.fig === undefined ? undefined : held;
-  });
-
-  assert.deepEqual([left, await other.read()], [{ kiwi: 1, fig: 1 }, { kiwi: 1, fig: 1 }]);
+  assert.deepEqual(moments.filter(({ left }) => left?.fig !== 1), []);
 });

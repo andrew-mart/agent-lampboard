@@ -9,6 +9,8 @@ import { copyFile, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
+import { pathOf } from './agy.js';
+import { createAttempts } from './attempts.js';
 
 /**
  * @typedef {{ title: string | undefined, cwd: string | undefined, kind: 'interactive' | 'sdk' }} AgyFacts — what agy
@@ -31,6 +33,7 @@ export function createAgyConversations(home) {
   /** The summaries read last, and of which state of agy's files: read again once they changed. */
   /** @type {{ stamp: string, summaries: ReadonlyMap<string, Summary> } | undefined} */
   let read;
+  const attempt = createAttempts();
 
   /** @returns {Promise<ReadonlyMap<string, Summary>>} */
   const summaries = async () => {
@@ -39,7 +42,8 @@ export function createAgyConversations(home) {
     if (stamps[0] === '-') return new Map();
     const stamp = stamps.join('|');
     if (read?.stamp === stamp) return read.summaries;
-    const found = await readCopied(files.filter((_, at) => stamps[at] !== '-'));
+    const there = files.filter((_, at) => stamps[at] !== '-');
+    const found = await attempt("agy's summaries cannot be read: its conversations have the titles they had", () => readCopied(there), undefined);
     if (found !== undefined) read = { stamp, summaries: found };
     // a copy taken as agy wrote it may be read in part: the summaries read before stand — none before the first
     return read === undefined ? new Map() : read.summaries;
@@ -152,9 +156,7 @@ function folderOf(uris) {
     return undefined;
   }
   const [first] = Array.isArray(list) ? list : [];
-  if (typeof first !== 'string' || !first.startsWith('file://')) return undefined;
-  const path = decodeURIComponent(first.slice('file://'.length));
-  return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path;
+  return typeof first === 'string' && first.startsWith('file://') ? pathOf(first) : undefined;
 }
 
 /**

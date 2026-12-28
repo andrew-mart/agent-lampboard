@@ -4,6 +4,7 @@
 // Transcripts contain everything the agent saw, secrets included, so the server listens only on a local address
 // and answers only requests whose Host is that address: a page from another site cannot read it via DNS rebinding.
 import http from 'node:http';
+import { isSessionId } from '../public/model/ids.js';
 import { computerAddresses } from './api/computer.js';
 import { feedAddresses } from './api/feeds.js';
 import { fileAddresses } from './api/files.js';
@@ -15,10 +16,8 @@ import { sessionAddresses } from './api/sessions.js';
 import { vscodeAddresses } from './api/vscode.js';
 import { computersByRequest } from './computers.js';
 import { fieldsOf, parseJson, readBody, refuse, refuseSocket, refuseStranger } from './http.js';
-import { isSessionId } from './ids.js';
 import { createPageFiles } from './page-files.js';
 import { isTrouble } from './state-file.js';
-import { createToldOnce } from './told-once.js';
 
 /**
  * @typedef {import('./http.js').IncomingMessage} IncomingMessage
@@ -47,7 +46,9 @@ import { createToldOnce } from './told-once.js';
  *   & import('./api/computer.js').ComputerDeps
  *   & import('./api/vscode.js').VsCodeDeps} AddressesDeps
  *
- * @typedef {ServerOptions & Omit<AddressesDeps, 'computersOf' | 'origins' | 'isFromViewer'>} ServerParts
+ * @typedef {ServerOptions
+ *   & Omit<AddressesDeps, 'computersOf' | 'origins' | 'isFromViewer' | 'topics'>
+ *   & { state: Pick<import('./viewer-state.js').ViewerState, 'changesMade'> }} ServerParts
  */
 
 /** A body larger than this is not a change told by a page but something else. */
@@ -65,10 +66,9 @@ export async function startServer({ host, port, publicAddresses, palette, comput
   /** The addresses the viewer's own pages are opened at. @type {Set<string>} */
   const origins = new Set();
   const page = await createPageFiles(palette);
-  /** @type {AddressesDeps} */
+  /** @type {Omit<AddressesDeps, 'topics'>} */
   const deps = { ...parts, computersOf: computersByRequest(computers), origins, isFromViewer: (request) => isFromViewer(request, 'request') };
-  const groups = [
-    await feedAddresses(deps),
+  const answering = [
     promptAddresses(deps),
     keptAddresses(deps),
     herdrAddresses(deps),
@@ -78,6 +78,9 @@ export async function startServer({ host, port, publicAddresses, palette, comput
     computerAddresses(deps),
     vscodeAddresses(deps),
   ];
+  /** A page is told over its stream of feeds what changed of the rest. @type {import('./http.js').Topics} */
+  const topics = Object.assign({}, ...answering.map((group) => group.topics));
+  const groups = [await feedAddresses({ ...deps, topics }), ...answering];
   const answers = {
     any: addressBook(groups.map((group) => group.any)),
     get: addressBook(groups.map((group) => group.get)),
@@ -89,14 +92,14 @@ export async function startServer({ host, port, publicAddresses, palette, comput
   };
   /** @type {Readonly<Record<string, number>>} */
   const maxBytes = Object.assign({}, ...groups.map((group) => group.maxBytes));
-  /** The changes of what the viewer keeps, told under an id. @type {import('./told-once.js').ToldOnce<{ ok: boolean }>} */
-  const changesMade = createToldOnce();
+  const { changesMade } = parts.state;
 
   const server = http.createServer((request, response) => {
     answer(request, response).catch((error) => {
       if (!isTrouble(error)) console.error(`${request.method} ${request.url} failed`, error);
-      if (!response.headersSent) response.writeHead(500).end();
-      else response.end();
+      if (response.headersSent) response.end();
+      // which file cannot be read or written, and why, as the log has it: the reader of the page may mend it
+      else refuse(response, 500, isTrouble(error) ? error.message : '');
     });
   });
   server.on('upgrade', (request, socket, head) => {

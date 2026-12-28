@@ -72,12 +72,25 @@ const readAs = (name, part, told) =>
 /** What stands for a part of any kind and is none. */
 const strange = [undefined, null, true, {}, ['w1'], ''];
 
+/** The ids that commands take, by the names of the parts, and what is none of that kind. */
+const ids = {
+  tab: { read: ['w1:t2', 'w3D:tK', 'x'.repeat(40)], refused: ['../w1 t1', 'w1.t1', 'w1:t1\n', 'x'.repeat(41), 7] },
+  pane: { read: ['w1:p2', 'w3D:pK'], refused: ['../x', 'w1:p2; ls', 'x'.repeat(41)] },
+  workspace: { read: ['w1', 'w3D', 'x'.repeat(40)], refused: ['w1:t1', 'w1:p1', '../w1 x', 'w1\n', 'x'.repeat(41)] },
+  session: { read: [session, session.toUpperCase()], refused: ['$(reboot)', `${session}; ls`, session.slice(1), `${session}\n`] },
+};
+for (const [part, { read, refused }] of Object.entries(ids)) {
+  for (const name of Object.keys(commands).filter((one) => part in (commands[one] ?? {}))) {
+    test(`${name} takes the id of a ${part} for one, and nothing else`, () => {
+      const refusal = `Bad ${part}`;
+
+      assert.deepEqual(readAs(name, part, read), read);
+      assert.deepEqual(readAs(name, part, [...strange, ...refused]), Array(strange.length + refused.length).fill({ refusal }));
+    });
+  }
+}
+
 for (const { what, of: [name, part], read, refused } of /** @type {readonly { what: string, of: [string, string], read: readonly unknown[], refused: readonly unknown[] }[]} */ ([
-  { what: 'A tab', of: ['closeTab', 'tab'], read: ['w1:t2', 'w3D:tK', 'x'.repeat(40)], refused: ['../w1 t1', 'w1.t1', 'w1:t1\n', 'x'.repeat(41), 7] },
-  { what: 'A pane', of: ['hidePane', 'pane'], read: ['w1:p2'], refused: ['../x', 'x'.repeat(41)] },
-  { what: 'A workspace', of: ['closeWorkspace', 'workspace'], read: ['w1', 'w3D'], refused: ['../w1 x', 'x'.repeat(41)] },
-  { what: 'The workspace a tab goes to', of: ['moveTabToWorkspace', 'workspace'], read: ['w1', 'w3D', 'x'.repeat(40)], refused: ['w3:t1', '../x', 'x'.repeat(41)] },
-  { what: 'A session', of: ['exitSession', 'session'], read: [session, session.toUpperCase()], refused: ['$(reboot)', `${session}; ls`, session.slice(1), `${session}\n`] },
   { what: 'A place', of: ['moveTab', 'place'], read: [0, 12], refused: [-1, 1.5, '2', 2 ** 53, Number.NaN] },
   { what: 'A place among the workspaces', of: ['moveWorkspace', 'place'], read: [0, 12], refused: [-1, 1.5, '2'] },
   { what: 'What the lamps are to be', of: ['setTabLamps', 'lamps'], read: ['on', 'off'], refused: ['dim', 'ON'] },

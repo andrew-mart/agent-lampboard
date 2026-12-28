@@ -7,8 +7,8 @@ import { isRecord, text } from './narrow.js';
 /**
  * @typedef {'folder' | 'session'} PinScope — the session's project folder, or the session alone
  * @typedef {{ path: string, at: string, name?: string, kind?: 'folder' }} Pin — path: the file's or folder's, as the side
- *   panel opened it — or as typed; at: when it was pinned; name: given it in the list by hand, the file's own unchanged;
- *   kind: a folder pinned — none for a file
+ *   panel opened it, or as typed, whole though it was typed from the home folder; at: when it was pinned; name: given it in
+ *   the list by hand, the file's own unchanged; kind: a folder pinned — none for a file
  * @typedef {{ action: 'add', pin: Pin } | { action: 'remove', path: string } | { action: 'name', path: string, name: string } | { action: 'move', path: string, before: string | undefined }} PinChange
  *   — name: the pin named so, a blank name giving back the file's; move: the pin put before the one at before, or —
  *   none, or one not in the list — at its end

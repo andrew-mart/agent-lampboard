@@ -3,7 +3,7 @@
 // one over it, else at the nearest desk found there; the first note or file pinned where there is none makes one, named
 // after its workspace, else after its folder.
 import { stepOf } from '../public/model/notes-history.js';
-import { changeNotes, parseNoteChange } from '../public/model/notes.js';
+import { changeNotes, changesFrom, parseNoteChange } from '../public/model/notes.js';
 import { changePins, parsePinChange, pinAsFound } from '../public/model/pins.js';
 import { notFound, ofSession, refusal } from './memory-line.js';
 
@@ -140,11 +140,12 @@ export function createMemoryDesks(known, { placeOf, disk }) {
     'POST /api/notes/move': ofSession((session, { body }) => {
       const from = at(session);
       const to = desks.find((desk) => desk.path === body.to);
-      const note = from?.notes.find(({ id }) => id === body.id);
-      if (from === undefined || to === undefined || to === from || note === undefined) return notFound;
-      changeNotesOf(to, { action: 'add', note });
-      changeNotesOf(from, { action: 'remove', id: note.id });
-      return from.notes;
+      const now = from?.notes.filter(({ id }) => id === body.id) ?? [];
+      if (from === undefined || to === undefined || to === from) return notFound;
+      for (const change of changesFrom(to.notes, { before: [], now })) changeNotesOf(to, change);
+      for (const { id } of now) changeNotesOf(from, { action: 'remove', id });
+      // it may have been moved before
+      return to.notes.some(({ id }) => id === body.id) ? from.notes : notFound;
     }),
     'GET /api/notes/history': ofSession((session) => at(session)?.steps ?? []),
     'GET /api/pins': ofSession(pinsOf),

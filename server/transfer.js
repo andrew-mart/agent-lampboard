@@ -4,7 +4,7 @@
 // it was; a folder as a zip under its own name — every file under it, git's own folder
 // left out as the panel lists them — written as it is read: each file deflated, its checksum and sizes after its data.
 // An upload streams into a file of its own beside where it goes and takes its place once whole: a file by that name
-// already there stays unless it is to be replaced.
+// already there, or come there meanwhile, stays unless it is to be replaced.
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -13,6 +13,7 @@ import { once } from 'node:events';
 import { createDeflateRaw, crc32 } from 'node:zlib';
 import { fileAt } from './files.js';
 import { folderAt } from './project.js';
+import { renameUnlessTaken } from './rename-unless-taken.js';
 
 /**
  * @typedef {{ path: string, name: string, size: number, modified: Date }} ZipEntry — name: its path in the zip
@@ -231,7 +232,11 @@ export async function uploadFile(requested, name, body, { existing, maxBytes, ho
     // The file is open before the body is read, and closed before this fails, so it can be removed then. A stream opens its
     // file by itself, and may do so only after that
     await writeFile(part, noMoreThan(maxBytes, body), { flag: 'wx' });
-    await rename(part, target);
+    if (existing === 'replace') await rename(part, target);
+    else if (!(await renameUnlessTaken(part, target))) {
+      await rm(part);
+      return { ok: false, error: 'exists', name: await nameThere(folder.path, name) };
+    }
     // a file system blind to case may keep the name the folder held, as macOS's does: the file goes under the one it came by
     const held = await nameThere(folder.path, name);
     if (held !== name) await rename(join(folder.path, held), target);
