@@ -34,7 +34,7 @@ import { fileBlame, fileCommit } from './blame.js';
 import { branchChanges, branchFileDiff } from './branch-changes.js';
 import { subagentsWorkOn, withSubagentsAtWork } from './subagent-turns.js';
 import { createCutWatch } from './prompt-cuts.js';
-import { parseSteps } from '../public/model/dialog.js';
+import { parseDialogAnswer } from '../public/model/dialog.js';
 import { vscodeFileAddress } from '../public/model/vscode.js';
 import { assetFile, folderFileAt, sandboxPolicy, scrollBridge } from 'file-views/server';
 import { editorImports, editorModuleFile, editorModuleFiles, editorModulesPrefix } from './editor-modules.js';
@@ -175,7 +175,7 @@ const paneIdPattern = /^[\w:-]{1,40}$/;
  * @property {(sessionId: string, request: import('./composer.js').RewindRequest) => Promise<import('./composer.js').RewindReply>} rewind
  * @property {(sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>} btw
  * @property {(sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>} resumeBtw
- * @property {(sessionId: string, steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, menu: () => Promise<readonly import('./rewind.js').MenuMessage[]>) => Promise<import('./composer.js').AnswerOutcome>} answer
+ * @property {(sessionId: string, answer: import('../public/model/dialog.js').DialogAnswer, menu: import('./composer.js').RewindMenu) => Promise<import('./composer.js').AnswerOutcome>} answer
  *
  * @typedef {{ name: string, version: string }} About
  * @typedef {() => Promise<import('../public/model/usage.js').Usage | undefined>} ReadUsage — none until Claude Code has read it
@@ -984,15 +984,13 @@ async function writeOfSession(deps, sessionId, url, body, response) {
     case '/api/rewind':
       return rewind(deps, sessionId, isRecord(body) ? body : {}, response);
     case '/api/dialog': {
-      const steps = parseSteps(isRecord(body) ? body.steps : undefined);
-      // what the page showed: the keys go only while the terminal shows the same
-      const shown = isRecord(body) && typeof body.shown === 'string' ? body.shown : undefined;
-      if (steps === undefined || shown === undefined) {
+      const answer = parseDialogAnswer(body);
+      if (answer === undefined) {
         response.writeHead(400).end('Bad answer');
         return;
       }
       // the answer to /rewind, typed in the page's box, puts a message back: the page gets it whole, from the transcript
-      const outcome = await deps.composer.answer(sessionId, steps, shown, async () => menuMessages(await conversationOf(deps, sessionId)));
+      const outcome = await deps.composer.answer(sessionId, answer, async () => menuMessages(await conversationOf(deps, sessionId)));
       if (!outcome.ok) return sendJson(response, outcome);
       if (outcome.rewind !== undefined) await deps.transcripts.of(sessionId).noteRewind(outcome.rewind);
       return sendJson(response, { ok: true, prompt: outcome.prompt });

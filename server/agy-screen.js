@@ -10,6 +10,13 @@
 // and its panels drawn under the box, the box still on the screen though keys go to the panel — /mcp's servers over
 // "Keyboard: ↑/↓ Navigate  enter Actions  esc Exit", a server's actions over "Keyboard: ↑/↓ Navigate  ←/→ Action  enter
 // Select  esc Cancel" (from a live pane of agy 1.5.4)
+import { besideQuestions, byArrows, cancelling, effortLevels, goingBack, labelAndDetail, sideways } from './dialog-steps.js';
+
+/**
+ * @typedef {import('./dialog-steps.js').ScreenOption} ScreenOption
+ * @typedef {import('./dialog-steps.js').Steps} Steps
+ * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
+ */
 
 const rule = /^\s*─{3,}\s*$/;
 /**
@@ -24,8 +31,12 @@ const writeInKeys = /^\s*enter Submit(?: All)? · esc Back\s*$/;
 const tickingKeys = /space Toggle · enter ([^·]+?)\s*·/;
 /** An answer's box, ticked or not, ahead of its words. */
 const tickBox = /^\[([ xX✓✔])\]\s+/;
+/** The keys of a question of its own, not of a permission. */
+const questionKeys = /esc Skip/;
 /** The keys between several questions, in their row. */
 const betweenQuestions = /← Back|→ Next/;
+/** The choice that opens a line for one's own words, "Your answer:". */
+const writeIn = 'Write-in...';
 /** A row of a list: the cursor ">" on the chosen one, then the text — numbered or not. */
 const cursorRow = /^(\s*>\s+)(?:\d+\.\s+)?(\S.*)$/;
 /** The row of keys under agy's panels, which take the keys while the box is still on the screen. */
@@ -115,26 +126,47 @@ export function agyQueued(screen) {
 
 /**
  * What agy asks: what it says above its choices — the command it would run, the question — and the choices, each row
- * its label and, after a gap, its note; the arrows go to one, Enter picks it.
+ * its label and, after a gap, its note; the arrows go to one, Enter picks it, or Space ticks it.
  * @param {string} screen
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 export function agyDialog(screen) {
   const lines = screen.split('\n');
   if (agyBoxBounds(lines) !== undefined) return undefined;
-  const keys = lines.findLastIndex((line) => askingKeys.test(line) || writeInKeys.test(line));
-  const chosen = lines.findLastIndex((line, at) => at < keys && cursorRow.test(line));
-  if (keys === -1 || chosen === -1) return mcpPanel(lines) ?? rewindPanel(screen) ?? modelPanel(lines);
-  const writingIn = writeInKeys.test(lines[keys] ?? '');
+  const footer = lines.findLastIndex((line) => askingKeys.test(line) || writeInKeys.test(line));
+  const chosen = lines.findLastIndex((line, at) => at < footer && cursorRow.test(line));
+  const keys = lines[footer];
+  if (keys === undefined || chosen === -1) return mcpPanel(lines) ?? rewindPanel(screen) ?? modelPanel(lines);
+  const { rows, first } = rowsAround(lines, chosen);
+  const over = linesOver(lines, first);
+  const said = over.map((line) => line.trim()).filter((line) => line !== '');
+  if (writeInKeys.test(keys)) return { lines: said, question: said.at(-1), options: [writingLine], ways: [goingBack] };
+  /** What Enter does in a question of several answers, which are ticked with Space. */
+  const sending = tickingKeys.exec(keys)?.[1];
+  const options = rows.map((row) => choiceIn(row, { hasBox: sending !== undefined }));
+  const isOneOfSeveral = betweenQuestions.test(keys);
+  return {
+    lines: said,
+    // a question of its own loses its first lines in a low terminal, once the line for one's own words opens under it
+    question: questionKeys.test(keys) ? said.at(-1) : over.join('\n'),
+    options: byArrows(options, { pick: pickOf }),
+    ways: [...(isOneOfSeveral ? besideQuestions : []), ...(sending === undefined ? [] : [toSend(sending)]), cancelling],
+  };
+}
+
+/** A row of a list, with the line it goes on in; current: the cursor is on it. @typedef {{ text: string, current: boolean }} Row */
+
+/**
+ * The rows around the chosen one, one after another. A choice too long for the screen goes on in the line under it, from nearer
+ * the line's start.
+ * @param {readonly string[]} lines
+ * @param {number} chosen
+ * @returns {{ rows: Row[], first: number }} — first: the line the first of them is on
+ */
+function rowsAround(lines, chosen) {
   const column = (cursorRow.exec(lines[chosen] ?? '')?.[1] ?? '').length;
-  /** @param {string | undefined} line */
-  const indentOf = (line) => (line === undefined ? 0 : line.length - line.trimStart().length);
-  /** @param {string | undefined} line */
-  const isRow = (line) => line !== undefined && (cursorRow.test(line) || (line.trim() !== '' && indentOf(line) === column));
-  // a choice too long for the screen goes on in the line under it, from nearer the line's start
-  /** @param {string | undefined} line */
-  const goesOn = (line) => line !== undefined && line.trim() !== '' && !isRow(line) && indentOf(line) < column;
-  // the rows around the chosen one, one after another, with the lines they go on in
+  const isRow = (line = '') => cursorRow.test(line) || (line.trim() !== '' && indentOf(line) === column);
+  const goesOn = (line = '') => line.trim() !== '' && !isRow(line) && indentOf(line) < column;
   let first = chosen;
   for (;;) {
     if (isRow(lines[first - 1])) first -= 1;
@@ -143,25 +175,55 @@ export function agyDialog(screen) {
   }
   let last = chosen;
   while (isRow(lines[last + 1]) || goesOn(lines[last + 1])) last++;
-  /** @type {{ text: string, current: boolean }[]} */
+  /** @type {Row[]} */
   const rows = [];
   for (const line of lines.slice(first, last + 1)) {
     const row = rows.at(-1);
     if (isRow(line) || row === undefined) rows.push({ text: (cursorRow.exec(line)?.[2] ?? line.slice(column).replace(/^\d+\.\s+/, '')).trim(), current: cursorRow.test(line) });
     else row.text = `${row.text} ${line.trim()}`;
   }
-  const options = rows.map(({ text, current }) => {
-    const box = tickBox.exec(text);
-    const [label = '', ...notes] = text.slice(box === null ? 0 : box[0].length).split(/\s{2,}/);
-    return { key: '', label, detail: notes.length === 0 ? undefined : notes.join(' '), checked: box === null ? undefined : box[1] !== ' ', current };
-  });
-  const ticking = tickingKeys.exec(lines[keys] ?? '')?.[1];
-  // what it says: the lines above the rows, up to the rule over the dialog — or, with none, the gap under the banner
+  return { rows, first };
+}
+
+/** @param {string} line */
+const indentOf = (line) => line.length - line.trimStart().length;
+
+/**
+ * What it says over the rows: up to the rule over the dialog — or, with none, the gap under the banner.
+ * @param {readonly string[]} lines
+ * @param {number} first — the line the first row is on
+ */
+function linesOver(lines, first) {
   const ruleAbove = lines.findLastIndex((line, at) => at < first && rule.test(line));
   const top = ruleAbove !== -1 ? ruleAbove : lines.findLastIndex((line, at) => at < first - 1 && line.trim() === '');
-  const said = lines.slice(top + 1, first).map((line) => line.trim()).filter((line) => line !== '');
-  if (writingIn) return { lines: said, options: [{ key: '', label: 'Type your answer', detail: undefined, checked: undefined, current: true }], tabs: false, previews: true, goesBack: true };
-  return { lines: said, options, tabs: betweenQuestions.test(lines[keys] ?? ''), previews: true, ...(ticking === undefined ? {} : { toggles: { enter: ticking } }) };
+  return lines.slice(top + 1, first);
+}
+
+/**
+ * @param {Row} row — its label and, after a gap, its note
+ * @param {{ hasBox: boolean }} question — hasBox: it takes several answers, each with a box to tick before it
+ * @returns {ScreenOption}
+ */
+function choiceIn({ text, current }, { hasBox }) {
+  const box = hasBox ? tickBox.exec(text) : null;
+  if (box === null) return { ...labelAndDetail(text), current };
+  return { ...labelAndDetail(text.slice(box[0].length)), checked: box[1] !== ' ', current };
+}
+
+/** The line for one's own words, once it is open. @type {TerminalDialog['options'][number]} */
+const writingLine = { label: 'Type your answer', current: true, steps: ['words', 'enter'] };
+
+/** The answers ticked sent, as Enter does it there. @param {string} name @returns {TerminalDialog['ways'][number]} */
+const toSend = (name) => ({ label: `${name} (Enter)`, leaves: false, steps: ['enter'] });
+
+/**
+ * What picks a choice once the cursor is on it, or ticks it.
+ * @param {ScreenOption} option
+ * @returns {Steps}
+ */
+function pickOf({ label, checked }) {
+  if (checked !== undefined) return ['space'];
+  return label === writeIn ? ['enter', 'words', 'enter'] : ['enter'];
 }
 
 /** agy's prompt box, or what it asks in the box's place. @type {import('./agent-terminal.js').PromptBox} */
@@ -177,7 +239,7 @@ export const agyBox = {
  * with the arrows, Enter opening the chosen one's actions; or those actions in a row under it, the chosen one in
  * brackets — gone along with ← and →, Enter doing it, Esc back to the servers.
  * @param {readonly string[]} lines — the screen's
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 function mcpPanel(lines) {
   const keys = lines.findLastIndex((line) => panelKeys.test(line));
@@ -191,26 +253,25 @@ function mcpPanel(lines) {
   const chosen = servers.find((server) => server.current);
   const actions = chosen === undefined ? [] : actionsOf(body[chosen.at + 1] ?? '');
   if (/←\/→ Action/.test(lines[keys] ?? '') && chosen !== undefined && actions.length > 0) {
-    return { lines: ['MCP Servers', chosen.label, ...(chosen.detail === undefined ? [] : [chosen.detail])], options: actions, tabs: false, previews: true, sideways: true, goesBack: true };
+    return { lines: ['MCP Servers', chosen.label, ...(chosen.detail === undefined ? [] : [chosen.detail])], options: byArrows(actions, { along: sideways }), ways: [goingBack] };
   }
   if (servers.length === 0) return undefined;
   // what it says above its first server: the group they are in — the plugins' folder
   const head = body.slice(0, servers[0]?.at).map((line) => line.trim()).filter((line) => line !== '');
-  const options = servers.map(({ label, detail, current }) => ({ key: '', label, detail, checked: undefined, current }));
-  return { lines: ['MCP Servers', ...head], options, tabs: false, previews: true };
+  return { lines: ['MCP Servers', ...head], options: byArrows(servers.map(({ at, ...server }) => server)), ways: [cancelling] };
 }
 
 /**
  * The actions in the row under /mcp's chosen server — "[Restart]   Disable" — the bracketed one chosen; none for a
  * row of anything else.
  * @param {string} line
- * @returns {import('../public/model/dialog.js').DialogOption[]}
+ * @returns {ScreenOption[]}
  */
 function actionsOf(line) {
   const words = line.trim().split(/\s{2,}/);
   const found = words.flatMap((word) => {
     const named = action.exec(word);
-    return named === null ? [] : [{ key: '', label: named[2] ?? '', detail: undefined, checked: undefined, current: named[1] !== undefined }];
+    return named === null ? [] : [{ label: named[2] ?? '', current: named[1] !== undefined }];
   });
   return line.startsWith('  ') && found.length === words.length && found.filter((one) => one.current).length === 1 ? found : [];
 }
@@ -246,13 +307,13 @@ export function rewindRows(screen) {
  * agy's /rewind as what it asks: the messages to rewind to, gone along with the arrows — and a message picked rewinds at
  * once, with no confirmation: the card says so above them.
  * @param {string} screen
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 function rewindPanel(screen) {
   const rows = rewindRows(screen);
   if (rows === undefined || rows.length === 0) return undefined;
-  const options = rows.map(({ text, when, current }) => ({ key: '', label: text, detail: when, checked: undefined, current }));
-  return { lines: [rewindTitle, 'A message picked rewinds at once: the conversation, and the file edits made since.'], options, tabs: false, previews: true };
+  const options = rows.map(({ text, when, current }) => ({ label: text, detail: when, current }));
+  return { lines: [rewindTitle, 'A message picked rewinds at once: the conversation, and the file edits made since.'], options: byArrows(options), ways: [cancelling] };
 }
 
 /** agy's /model under its box: its title, the row of keys under it — with ←/→ Effort while the chosen model has a gauge. */
@@ -266,9 +327,10 @@ const effortGauge = /^\s*Effort\s+◂(.*)▸\s*$/;
 /**
  * agy's /model as what it asks: its models, gone along with the arrows — the chosen one marked ">", the one in use
  * "(current)" — and the chosen one's effort, its levels named under the gauge, gone along with ← and →, what the level
- * set does under them; Enter picks the model at that effort, Esc goes back (read off a live pane of agy 1.5.4).
+ * set does under them; Enter picks the model at that effort, Esc goes back (read off a live pane of agy 1.5.4). A model gone to
+ * shows its default effort, not the one in use: it is not picked yet, for its effort to be seen first.
  * @param {readonly string[]} lines — the screen's
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 function modelPanel(lines) {
   const keys = lines.findLastIndex((line) => modelKeys.test(line));
@@ -278,20 +340,18 @@ function modelPanel(lines) {
   const gauge = body.findIndex((line) => effortGauge.test(line));
   const models = body.slice(body.findIndex((line) => searchLine.test(line)) + 1, gauge === -1 ? body.length : gauge).flatMap((line) => {
     const row = rewindRow.exec(line);
-    const [label = '', ...rest] = (row?.[2] ?? '').split(/\s{2,}/);
-    return row === null ? [] : [{ key: '', label, detail: rest.length === 0 ? undefined : rest.join(' '), checked: undefined, current: row[1] === '>' }];
+    return row === null ? [] : [{ ...labelAndDetail(row[2] ?? ''), current: row[1] === '>' }];
   });
   if (models.length === 0) return undefined;
   const marks = [...(effortGauge.exec(body[gauge] ?? '')?.[1] ?? '')].filter((mark) => mark === '●' || mark === '◉' || mark === '○');
   const levels = gauge === -1 ? [] : (body[gauge + 1] ?? '').trim().split(/\s+/).filter((level) => level !== '');
   const set = marks.indexOf('◉');
   const said = gauge === -1 ? '' : (body[gauge + 2] ?? '').trim();
+  const effort = { levels: effortLevels(levels, { chosen: set === -1 ? undefined : set, pick: 'enter' }), about: said === '' ? undefined : said };
   return {
     lines: [modelTitle],
-    options: models,
-    tabs: false,
-    previews: true,
-    goesBack: true,
-    picker: { levels, chosen: set === -1 || levels.length === 0 ? undefined : set, about: said === '' ? undefined : said },
+    options: byArrows(models, { pick: (model) => (model.current ? ['enter'] : []) }),
+    effort: levels.length === 0 ? undefined : effort,
+    ways: [goingBack],
   };
 }

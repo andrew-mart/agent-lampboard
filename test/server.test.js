@@ -110,12 +110,12 @@ function fakeComposer(takenBack, refused) {
         return { ok: true, pane: 'w3D:p1', prompt: takenBack };
       },
       /**
-       * @param {string} id @param {readonly import('../public/model/dialog.js').DialogStep[]} steps @param {string} shown
+       * @param {string} id @param {import('../public/model/dialog.js').DialogAnswer} answer
        * @param {() => Promise<readonly import('../server/rewind.js').MenuMessage[]>} _menu
        * @returns {Promise<import('../server/composer.js').AnswerOutcome>}
        */
-      answer: async (id, steps, shown, _menu) => {
-        calls.push(['answer', id, JSON.stringify(steps), shown]);
+      answer: async (id, answer, _menu) => {
+        calls.push(['answer', id, JSON.stringify(answer)]);
         return { ok: true };
       },
       /** @param {string} id @param {string} question @returns {Promise<import('../server/composer.js').BtwReply>} */
@@ -474,9 +474,9 @@ test('A command of the page is carried out by the view of herdr, and what came o
 test('What is no command, or cannot be read as one, is refused in plain words and not carried out', async (t) => {
   const { port, carriedOut } = await withServer(t);
 
-  const refused = [await askFor(port, 'closeTab', { tab: '../w1 t1' }), await askFor(port, 'restartSession', { session: sessionId, compactAt: '800K; rm -rf ~' }), await askFor(port, 'reboot', { tab: 'w1:t1' }), await askFor(port, '', {})];
+  const refused = [await askFor(port, 'closeTab', { tab: '../w1 t1' }), await askFor(port, 'restartSession', { session: sessionId, variables: 'none', launcher: 'as-it-ran', compactAt: '800K; rm -rf ~' }), await askFor(port, 'reboot', { tab: 'w1:t1' }), await askFor(port, '', {})];
 
-  assert.deepEqual(refused.map(({ status, body }) => [status, body]), [[400, 'Bad tab'], [400, 'Bad threshold to compact at'], [404, 'Not found'], [404, 'Not found']]);
+  assert.deepEqual(refused.map(({ status, body }) => [status, body]), [[400, 'Bad tab'], [400, 'Bad compactAt'], [404, 'Not found'], [404, 'Not found']]);
   assert.deepEqual(carriedOut, []);
 });
 
@@ -565,29 +565,29 @@ test('pageFile_Should_KeepItsTag_WhenWrittenAnewTheSame', async (t) => {
   assert.deepEqual({ same: anew.headers.etag === first.headers.etag, statuses: [first.status, anew.status, asked.status] }, { same: true, statuses: [200, 200, 304] });
 });
 
-// An answer to Claude Code's question goes to the session's terminal as the keys and words the page sent; anything but
-// a dialog's keys and one line of words is refused before the terminal, and so is an answer that names no options shown
-test('dialog_Should_PassAnswerFromViewerPage_And_RefuseOtherKeys', async (t) => {
+// An answer to a question goes to the session's terminal as the page gives it: to which question, what was pressed there, one's
+// own words. Keys are taken from no page — one still open from before an update sends them — nor words that would press Enter
+test('dialog_Should_PassAnswerFromViewerPage_And_RefuseKeys', async (t) => {
   const { port, calls } = await withServer(t);
-  const answer = [{ key: '3' }, { text: 'Purple' }, { key: 'enter' }];
-  // beside previews an answer is gone to with the arrows
-  const arrowed = [{ key: 'down' }, { key: 'up' }, { key: 'down' }, { key: 'enter' }];
+  const ask = (/** @type {object} */ body) => post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, ...body }));
+  const own = { dialog: 'which-colour', pressed: { option: 2 }, words: 'Purple' };
+  const onward = { dialog: 'which-colour', pressed: { way: 1 }, words: '' };
 
-  const shown = '[[["1","Red",null,null,true]],null]';
-  const answered = await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, steps: answer, shown }));
-  const walked = await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, steps: arrowed, shown }));
+  const answered = await ask(own);
+  await ask(onward);
   const refused = await Promise.all(
     [
-      { steps: [{ key: 'ctrl+c' }], shown },
-      { steps: [{ text: 'two\nlines' }], shown },
-      { steps: [], shown },
-      { steps: answer },
-    ].map((body) => post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, ...body }))),
+      { steps: [{ key: '1' }], shown: '[["Which colour?"],[["1","Red",null,null,true]],null,null]' },
+      { ...own, words: 'two\nlines' },
+      { ...own, words: ['Purple'] },
+      { ...own, pressed: { key: 'ctrl+c' } },
+      { pressed: own.pressed },
+    ].map(ask),
   );
 
   assert.deepEqual(
-    { answered: [answered.status, JSON.parse(answered.body)], walked: walked.status, refused: refused.map((reply) => reply.status), calls },
-    { answered: [200, { ok: true }], walked: 200, refused: [400, 400, 400, 400], calls: [['answer', sessionId, JSON.stringify(answer), shown], ['answer', sessionId, JSON.stringify(arrowed), shown]] },
+    { answered: [answered.status, JSON.parse(answered.body)], refused: refused.map((reply) => reply.status), calls },
+    { answered: [200, { ok: true }], refused: [400, 400, 400, 400, 400], calls: [['answer', sessionId, JSON.stringify(own)], ['answer', sessionId, JSON.stringify(onward)]] },
   );
 });
 
@@ -2238,7 +2238,7 @@ test('rewind_Should_BeForgotten_When_ClaudeCodeOpensTheSessionAnew', async (t) =
 test('dialog_Should_TakeTheRewoundMessagesOffTheFeed_When_TheAnswerRewindsTheSession', async (t) => {
   /** @type {Partial<ReturnType<typeof fakeComposer>['composer']>} */
   const terminal = {
-    answer: async (_id, _steps, _shown, menu) => {
+    answer: async (_id, _answer, menu) => {
       const message = (await menu()).find(({ prompt }) => prompt === 'Now test it');
       assert.ok(message);
       return { ok: true, prompt: message.prompt, rewind: message.rewind };
@@ -2247,7 +2247,7 @@ test('dialog_Should_TakeTheRewoundMessagesOffTheFeed_When_TheAnswerRewindsTheSes
   const { file, base, port } = await withServer(t, { terminal });
   await appendFile(file, threeTurns);
 
-  const { body } = await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, steps: [{ key: '1' }], shown: '[]' }));
+  const { body } = await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, dialog: 'of what is asked', pressed: { option: 0 }, words: '' }));
 
   assert.deepEqual({ reply: JSON.parse(body), shown: await shownPrompts(base) }, { reply: { ok: true, prompt: 'Now test it' }, shown: ['u1'] });
 });

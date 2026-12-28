@@ -2,7 +2,7 @@ import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
-import { dialogPrint } from '../public/model/dialog.js';
+import { overTheWire, pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
 
 const conversation = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
@@ -15,10 +15,11 @@ const permission = [...banner, rule, 'Run command?', '  npm test', '', '> Allow 
 /**
  * A fake herdr whose pane shows agy's screen: its box empty until text is typed, then with the text, until Enter takes
  * it — or a permission dialog in its place. Records the calls that change something.
- * @param {{ asking?: true, takes?: number, scrolled?: true, panel?: readonly string[] }} [options] - asking: agy asks to
- *   run a command; panel: the lines of a panel of agy's under its box — /mcp — the keys going to it; takes: the
- *   characters typed that agy's box takes between two looks at the screen — all at once if not told; scrolled: the pane
- *   scrolled up in herdr, what is in view its earlier lines, its box under them — the screen's last lines are as ever
+ * @param {{ asking?: true, takes?: number, scrolled?: true, panel?: (sent: number) => readonly string[] }} [options] - asking:
+ *   agy asks to run a command; panel: the lines of a panel of agy's under its box — /mcp — the keys going to it, once so many
+ *   things were sent; takes: the characters typed that agy's box takes between two looks at the screen — all at once if not
+ *   told; scrolled: the pane scrolled up in herdr, what is in view its earlier lines, its box under them — the screen's last
+ *   lines are as ever
  */
 function fakeHerdr({ asking, takes = Number.POSITIVE_INFINITY, scrolled, panel } = {}) {
   let box = '';
@@ -35,7 +36,7 @@ function fakeHerdr({ asking, takes = Number.POSITIVE_INFINITY, scrolled, panel }
       box += coming.slice(0, takes);
       coming = coming.slice(takes);
       const inView = scrolled === true && args.includes('visible');
-      return { ok: true, json: undefined, text: asking === true ? permission : inView ? banner.join('\n') : panel !== undefined ? [agyScreen(box), ...panel].join('\n') : agyScreen(box) };
+      return { ok: true, json: undefined, text: asking === true ? permission : inView ? banner.join('\n') : panel !== undefined ? [agyScreen(box), ...panel(changes.length)].join('\n') : agyScreen(box) };
     }
     if ((command === 'send-text' || command === 'paste-text') && argument !== undefined) coming += argument;
     if (command === 'send-keys' && (keys.includes('enter') || keys.includes('alt+m'))) box = '';
@@ -58,7 +59,7 @@ const composerOf = (find, herdr) => createComposer({ herdr: herdr.run, find });
 // What agy does in its pane, and what it asks there, read off its screen
 test('liveState_Should_TellWhetherAgyWorksInItsPane_AndWhatItAsks', async () => {
   const states = await Promise.all([atWork, atRest].map((find) => composerOf(find, fakeHerdr()).liveState(conversation)));
-  const asking = await composerOf(atRest, fakeHerdr({ asking: true })).liveState(conversation);
+  const asking = overTheWire(await composerOf(atRest, fakeHerdr({ asking: true })).liveState(conversation));
 
   assert.deepEqual(
     { states, asking },
@@ -69,13 +70,11 @@ test('liveState_Should_TellWhetherAgyWorksInItsPane_AndWhatItAsks', async () => 
         status: 'idle',
         pane: 'w2:p1',
         dialog: {
+          id: asking.dialog.id,
           lines: ['Run command?', 'npm test'],
-          options: [
-            { key: '', label: 'Allow once', detail: undefined, checked: undefined, current: true },
-            { key: '', label: 'Deny', detail: undefined, checked: undefined, current: false },
-          ],
-          tabs: false,
-          previews: true,
+          options: [{ label: 'Allow once', current: true, takesWords: false }, { label: 'Deny', current: false, takesWords: false }],
+          ways: [{ label: 'Cancel (Esc)', leaves: true }],
+          sessionOnly: false,
         },
         queued: [],
       },
@@ -145,15 +144,18 @@ test('rewind_Should_TypeRewindIntoIdleAgy_AndNothingWhileItWorks', async () => {
 // agy's /mcp open under its box takes the keys, the box still on the screen: the page is told what it shows — its
 // servers — and answers it with keys; a prompt is not typed into it
 test('liveState_answer_And_send_Should_ShowAgysMcpServers_AnswerThemWithKeys_AndTypeNoPromptIntoThem', async () => {
-  const herdr = fakeHerdr({ panel: ['MCP Servers', '>  ✓ shop-db  Tools: list_orders, +12 more', '   ✓ browser  Tools: browser_open, +30 more', 'Keyboard: ↑/↓ Navigate  enter Actions  esc Exit'] });
+  const [first, second] = ['✓ shop-db  Tools: list_orders, +12 more', '✓ browser  Tools: browser_open, +30 more'];
+  const servers = (/** @type {number} */ sent) => (sent === 0 ? [`>  ${first}`, `   ${second}`] : [`   ${first}`, `>  ${second}`]);
+  const herdr = fakeHerdr({ panel: (sent) => ['MCP Servers', ...servers(sent), 'Keyboard: ↑/↓ Navigate  enter Actions  esc Exit'] });
   const composer = composerOf(atRest, herdr);
 
   const live = await composer.liveState(conversation);
-  const answered = await composer.answer(conversation, [{ key: 'down' }, { key: 'enter' }], live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : '', async () => []);
+  const dialog = live.state === 'live' ? live.dialog : undefined;
+  const answered = await composer.answer(conversation, pressing(dialog, '✓ browser'), async () => []);
   const sent = await composer.send(conversation, 'Add the price filter');
 
   assert.deepEqual(
-    { servers: live.state === 'live' ? live.dialog?.options.map((option) => option.label) : undefined, answered, sent, typed: herdr.changes },
+    { servers: dialog?.options.map((option) => option.label), answered, sent, typed: herdr.changes },
     { servers: ['✓ shop-db', '✓ browser'], answered: { ok: true }, sent: { ok: false, error: 'asking' }, typed: ['send-keys w2:p1 down', 'send-keys w2:p1 enter'] },
   );
 });
@@ -161,17 +163,18 @@ test('liveState_answer_And_send_Should_ShowAgysMcpServers_AnswerThemWithKeys_And
 // An answer of one's own to an agy question — its "Write-in..." opened with Enter, the words, Enter — pastes the words
 // into "Your answer:" as a prompt is pasted into agy's box, so Enter does not come before the words finish arriving
 test('answer_Should_PasteOwnWordsIntoAgysWriteInQuestion', async () => {
-  const herdr = fakeHerdr({ panel: ['Question', rule, '', 'Question 1/1: Which page?', '', '> 1. Catalog', '  2. Write-in...', '', '  ↑/↓ Navigate · enter Submit · esc Skip', 'esc to cancel'] });
+  const choosing = (/** @type {readonly string[]} */ rows) => [...rows, '', '  ↑/↓ Navigate · enter Submit · esc Skip'];
+  const shown = [
+    choosing(['> 1. Catalog', '  2. Write-in...']),
+    choosing(['  1. Catalog', '> 2. Write-in...']),
+    ['  1. Catalog', '> 2. Write-in...', '', '  Your answer:', '  ', '', '  enter Submit · esc Back'],
+  ];
+  const herdr = fakeHerdr({ panel: (sent) => ['Question', rule, '', 'Question 1/1: Which page of the shop', 'do you mean?', '', ...(shown[sent] ?? shown.at(-1) ?? []), 'esc to cancel'] });
   const composer = composerOf(atRest, herdr);
 
   const live = await composer.liveState(conversation);
   const dialog = live.state === 'live' ? live.dialog : undefined;
-  const answered = await composer.answer(
-    conversation,
-    [{ key: 'down' }, { key: 'enter' }, { text: 'The checkout summary' }, { key: 'enter' }],
-    dialog === undefined ? '' : dialogPrint(dialog),
-    async () => [],
-  );
+  const answered = await composer.answer(conversation, pressing(dialog, 'Write-in', 'The checkout summary'), async () => []);
 
   assert.deepEqual(
     { answered, typed: herdr.changes },

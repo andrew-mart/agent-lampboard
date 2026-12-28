@@ -2,9 +2,9 @@
 // Claude Code in a herdr pane, as the page drives it.
 import { settleOn, squash } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
-import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-model-picker.js';
+import { choiceDialog, claudeBox } from './claude-dialog.js';
+import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
-import { choiceDialog, claudeBox } from './dialog.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { clearDraft, putIntoBox, sendTyped, takeOutOneOf, takeQueueOut } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
@@ -74,7 +74,7 @@ export function claudeSession(pane, { status }) {
     clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, draftOf),
     btw: (question) => driveBtw(terminal, question),
     resumeBtw: (question) => readBtw(terminal, question),
-    answer: (answer) => answerClaude(terminal, answer),
+    answer: (answer, menu) => answerClaude(terminal, answer, menu),
     interrupt: (sent) => driveStop(terminal, sent),
     async rewind(request) {
       // the keys would interrupt a turn under way
@@ -194,18 +194,19 @@ async function takeBackQueue(terminal, sent) {
  * message Claude Code puts back into its box goes to the page's, taken out of the terminal's, as a rewind from the page
  * gives it.
  * @param {ClaudeTerminal} terminal
- * @param {import('./composer.js').DialogAnswer} answer
+ * @param {import('../public/model/dialog.js').DialogAnswer} answer
+ * @param {import('./composer.js').RewindMenu} menu
  * @returns {Promise<import('./composer.js').AnswerOutcome>}
  */
-function answerClaude(terminal, { steps, shown, messages }) {
-  return answerWhileShown(terminal, shown, async (dialog, screen) => {
-    if (dialog.sessionOnly) return answerModelPicker(terminal, dialog, steps);
-    const putBackBy = messagePutBackBy(screen, steps);
-    if (putBackBy === undefined) return typeAnswer(terminal, dialog, steps);
+function answerClaude(terminal, answer, menu) {
+  return answerWhileShown(terminal, answer, async (typing) => {
+    const { screen, option } = typing;
+    const putBackBy = messagePutBackBy(screen, option?.number);
+    if (putBackBy === undefined) return typeAnswer(terminal, typing);
     // the message is looked up before the key goes: a fork that is rewound gets a transcript of its own without it
-    const message = confirmedMessage(screen, await messages(), Date.now());
+    const message = confirmedMessage(screen, await menu(), Date.now());
     // a long transcript takes a while to read, so the terminal is looked at once more
-    const typed = await answerDialog(terminal, { steps, shown });
+    const typed = await answerDialog(terminal, answer);
     if (!typed.ok || message === undefined || !(await isPutBack(terminal, message.prompt, putBackBy))) return typed;
     // Claude Code writes a summary into the transcript, so there is no rewind to note
     const outcome = putBackBy === 'summarize-from' ? typed : { ...typed, rewind: message.rewind };

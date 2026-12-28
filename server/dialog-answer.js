@@ -1,64 +1,134 @@
 // @ts-check
-// An answer from the page to what an agent asks in its terminal: the keys and words the terminal would get. The question
-// may be answered in the terminal meanwhile, or taken back by the agent, and another asked in its place: a key goes there
-// only right after a look that shows the question it answers.
-import { dialogPrint } from '../public/model/dialog.js';
+// What an agent asks in its terminal told to the page, and an answer from there given to the terminal. The page is told what
+// to show, and an id for it; it answers by that id and the place of what was pressed. The keys are taken from what the
+// terminal asks as the answer comes, and only if that is the same still: the question may be answered in the terminal
+// meanwhile, or taken back by the agent, and another asked in its place. A key goes there only right after a look that shows
+// the question it answers, and the cursor on what the key is for.
+import { createHash } from 'node:crypto';
 import { briefLooks, settleOn, showsEndOf } from './agent-terminal.js';
+import { isWhereMeant } from './dialog-steps.js';
 
 /**
  * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
- * @typedef {import('../public/model/dialog.js').Dialog} Dialog
+ * @typedef {import('./dialog-steps.js').Steps} Steps
+ * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
+ * @typedef {import('./dialog-steps.js').TerminalOption} TerminalOption
+ * @typedef {import('../public/model/dialog.js').DialogAnswer} DialogAnswer
  * @typedef {import('../public/model/dialog.js').DialogReply} DialogReply
- * @typedef {import('../public/model/dialog.js').DialogStep} DialogStep
+ * @typedef {object} Typing — what an answer comes to
+ * @property {TerminalDialog} asked — what the terminal asks
+ * @property {string} screen — it was read off
+ * @property {TerminalOption | undefined} option - pressed: none, if it was a level of effort or a way on
+ * @property {Steps} steps — of what was pressed
+ * @property {string} words — one's own, for their place among the steps
  */
 
 /** A pause between the keys of an answer: a digit opens "Type something" for the words that follow, the dialog redrawn first. */
 const answerStepMs = 150;
 
 /**
+ * What the page is told: all but the keys, and that an answer takes one's own words where they are among its keys.
+ * @param {TerminalDialog} asked
+ * @returns {import('../public/model/dialog.js').Dialog}
+ */
+export function toldOf(asked) {
+  const { lines, options, effort, ways, sessionOnly } = asked;
+  return {
+    id: idOf(asked),
+    lines,
+    options: options.map(({ steps, ...option }) => ({ ...option, takesWords: steps.includes('words') })),
+    effort: effort && { ...effort, levels: effort.levels.map(({ steps, ...level }) => level) },
+    ways: ways.map(({ steps, ...way }) => way),
+    sessionOnly: sessionOnly === true,
+  };
+}
+
+/**
+ * The id of what is asked: of all its words, the answers, the ticks, the cursor's place, and the keys counted from it. An agent
+ * asks about one command after another with the same answers; an answer to the first is none to the second.
+ * @param {TerminalDialog} asked
+ */
+function idOf(asked) {
+  return createHash('sha256').update(JSON.stringify(asked)).digest('base64url');
+}
+
+/**
  * An answer to what the agent asks, all of it by keys and words.
  * @param {AgentTerminal} terminal
- * @param {{ steps: readonly DialogStep[], shown: string }} answer — shown: what the page showed (dialogPrint)
+ * @param {DialogAnswer} answer
  * @returns {Promise<DialogReply>}
  */
-export function answerDialog(terminal, { steps, shown }) {
-  return answerWhileShown(terminal, shown, (asked) => typeAnswer(terminal, asked, steps));
+export function answerDialog(terminal, answer) {
+  return answerWhileShown(terminal, answer, (typing) => typeAnswer(terminal, typing));
 }
 
 /**
- * An answer given only while the terminal shows the same as the page did: in the prompt box its keys would be typed as
- * text, and a card clicked again once its keys opened the next screen answers nothing there.
+ * An answer given only while the terminal asks what the page was told: in the prompt box its keys would be typed as text, and
+ * a card clicked again once its keys opened the next screen answers nothing there.
  * @param {AgentTerminal} terminal
- * @param {string} shown — what the page showed (dialogPrint)
- * @param {(asked: Dialog, screen: string) => Promise<DialogReply>} answer
+ * @param {DialogAnswer} answer
+ * @param {(typing: Typing) => Promise<DialogReply>} give
  * @returns {Promise<DialogReply>}
  */
-export async function answerWhileShown(terminal, shown, answer) {
+export async function answerWhileShown(terminal, { dialog, pressed, words }, give) {
   const screen = await terminal.read();
-  const dialog = screen === undefined ? undefined : terminal.box.dialogOf(screen);
-  if (screen === undefined || dialog === undefined || dialogPrint(dialog) !== shown) return { ok: false, error: 'no-dialog' };
-  return answer(dialog, screen);
+  const asked = screen === undefined ? undefined : terminal.box.dialogOf(screen);
+  if (screen === undefined || asked === undefined || idOf(asked) !== dialog) return { ok: false, error: 'no-dialog' };
+  const steps = stepsOf(asked, pressed) ?? [];
+  // nothing to press there; or words where none are taken, or none where they are
+  if (steps.length === 0 || steps.includes('words') !== (words !== '')) return { ok: false, error: 'no-dialog' };
+  return give({ asked, screen, option: 'option' in pressed ? asked.options[pressed.option] : undefined, steps, words });
 }
 
 /**
- * The keys and words of an answer, one after another, while the agent asks the same.
+ * The steps of what was pressed, by its place.
+ * @param {TerminalDialog} asked
+ * @param {import('../public/model/dialog.js').Pressed} pressed
+ * @returns {Steps | undefined} — none: nothing of what is asked stands there
+ */
+function stepsOf({ options, effort, ways }, pressed) {
+  if ('option' in pressed) return options[pressed.option]?.steps;
+  if ('level' in pressed) return effort?.levels[pressed.level]?.steps;
+  return ways[pressed.way]?.steps;
+}
+
+/**
+ * The keys and words of an answer, one after another, each only once the terminal shows what the one before it was to lead to.
  * @param {AgentTerminal} terminal
- * @param {Dialog} asked — what it asks, just read
- * @param {readonly DialogStep[]} steps
+ * @param {Typing} typing
  * @returns {Promise<DialogReply>}
  */
-export async function typeAnswer(terminal, asked, steps) {
-  const { dialogOf } = terminal.box;
-  for (const [at, step] of steps.entries()) {
-    const before = steps[at - 1];
-    /** @param {string} screen */
-    const goesOn = (screen) => asksStill(dialogOf(screen), asked) || (before !== undefined && 'text' in before && holdsWords(terminal, screen, before.text));
-    if (before !== undefined && (await settleOn(terminal, goesOn, briefLooks)) === undefined) return { ok: false, error: 'no-dialog' };
-    const taken = 'key' in step ? await terminal.keys(step.key) : await terminal.text(step.text);
+export async function typeAnswer(terminal, typing) {
+  let shown = typing.asked;
+  for (const [at, step] of typing.steps.entries()) {
+    const key = typing.steps[at - 1];
+    const now = key === undefined ? shown : await shownAfter(terminal, typing, { before: shown, key, next: step });
+    if (now === undefined) return { ok: false, error: 'no-dialog' };
+    const taken = step === 'words' ? await terminal.text(typing.words) : await terminal.keys(step);
     if (!taken) return { ok: false, error: 'send-failed' };
     await terminal.wait(answerStepMs);
+    shown = now;
   }
   return { ok: true };
+}
+
+/**
+ * What the terminal asks after a key, once that is the same still and its cursor is where the next one is meant to be pressed.
+ * @param {AgentTerminal} terminal
+ * @param {Typing} typing
+ * @param {{ before: TerminalDialog, key: Steps[number], next: Steps[number] }} step — before: what it showed as the key was pressed
+ * @returns {Promise<TerminalDialog | undefined>} — none: the next key would answer something else
+ */
+async function shownAfter(terminal, { asked, words }, { before, key, next }) {
+  /** @param {string} screen */
+  const isReady = (screen) => {
+    const now = terminal.box.dialogOf(screen);
+    if (now !== undefined && asksStill(now, asked) && isWhereMeant(now, { asked, before, key, next })) return true;
+    return key === 'words' && holdsWords(terminal, screen, words);
+  };
+  const screen = await settleOn(terminal, isReady, briefLooks);
+  // with one's own words alone in view the question is what it was
+  return screen === undefined ? undefined : terminal.box.dialogOf(screen) ?? before;
 }
 
 /**
@@ -73,12 +143,14 @@ function holdsWords(terminal, screen, words) {
 }
 
 /**
- * Whether what the agent asks now is what was asked: all it said over the answers it says still. The answers change with
- * the keys — the cursor goes along them, one is ticked, own words take a choice's place. So does the line of several
- * questions' tabs: of these the question itself tells, the last line.
- * @param {Dialog | undefined} now
- * @param {Dialog} asked
+ * Whether what the agent asks now is what was asked. The answers change with the keys: the cursor goes along them, one is ticked, own
+ * words take a choice's place.
+ * @param {TerminalDialog} now
+ * @param {TerminalDialog} asked
  */
 function asksStill(now, asked) {
-  return now !== undefined && (asked.tabs ? asked.lines.slice(-1) : asked.lines).every((line) => now.lines.includes(line));
+  return questionOf(now) === questionOf(asked);
 }
+
+/** @param {TerminalDialog} dialog */
+const questionOf = ({ question, lines }) => question ?? lines.join('\n');

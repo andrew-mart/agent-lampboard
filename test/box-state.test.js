@@ -9,7 +9,7 @@ import { composerState } from '../public/model/composer.js';
 const heard = (live) => ({ isReachable: true, live, view: composerState(live, { id: 's1', agent: 'claude' }) });
 const running = /** @type {const} */ ({ state: 'live', status: 'idle', pane: 'w1:p1', dialog: undefined, queued: [] });
 const idle = heard(running);
-const asks = heard({ ...running, dialog: { lines: ['Go on?'], options: [], tabs: false, previews: false } });
+const asks = heard({ ...running, dialog: { id: 'go on', lines: ['Go on?'], options: [], ways: [], sessionOnly: false } });
 const ended = heard({ state: 'offline' });
 const picture = { mediaType: 'image/png', blob: new Blob(['png']), uploaded: undefined };
 const sending = { text: 'Go on', images: [], upload: undefined };

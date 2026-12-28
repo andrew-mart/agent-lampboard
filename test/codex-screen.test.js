@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { codexColumns, codexDialog, codexFooterModel, codexInputBox, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from '../server/codex-screen.js';
+import { factsOf } from '../test-support/dialogs.js';
 
 const footer = ['', '  D:\\gits\\shop · main · No changes · GPT-6-Astra xhigh · 411K used · Context 42% used', '  ← for agents · ? for shortcuts'];
 
@@ -52,8 +53,7 @@ test('codexInputBox_Should_ReadNumberedDraftAsBoxText_ByCodexsFooterUnderIt', ()
 });
 
 // What Codex asks in its terminal — whether to trust a folder, to run a command — read as a dialog: what it says above
-// its numbered options, the options, the one under its cursor; picked as Codex picks — the arrows to it, then Enter. Its
-// prompt box on the screen: nothing asked
+// its numbered options, the options, the one under its cursor. Its prompt box on the screen: nothing asked
 test('codexDialog_Should_ReadWhatCodexAsks_WithItsOptions_AndNothingWhileItsBoxShows', () => {
   const trust = [
     '  >_ OpenAI Codex (v0.162.0)',
@@ -68,17 +68,56 @@ test('codexDialog_Should_ReadWhatCodexAsks_WithItsOptions_AndNothingWhileItsBoxS
   ].join('\n');
   const box = ['› Add a rate limit', '', '• Added.', '', '› Ask Codex to do anything', ...footer].join('\n');
 
-  assert.deepEqual([codexDialog(trust), codexDialog(box)], [
+  assert.deepEqual([codexDialog(trust), codexDialog(box)].map(factsOf), [
     {
       lines: ['Trust this folder? Codex can read, edit, and run files here,', 'subject to your permission settings.'],
       options: [
-        { key: '1', label: 'Trust and continue', detail: undefined, checked: undefined, current: true },
-        { key: '2', label: 'Quit', detail: undefined, checked: undefined, current: false },
+        { number: '1', label: 'Trust and continue', current: true },
+        { number: '2', label: 'Quit', current: false },
       ],
-      tabs: false,
-      previews: true,
+      ways: ['Cancel (Esc)'],
     },
     undefined,
+  ]);
+});
+
+// A command may take paragraphs, and one of them may read as if Codex asked there: the card has all of it, set in as it is, from where
+// Codex begins to ask — over that stands what it is at, as it does in the conversation
+test('codexDialog_Should_ReadCommandWhole_FromWhereCodexBeginsToAsk', () => {
+  const asked = [
+    '› Make the file',
+    '',
+    '• I will write it with python.',
+    '',
+    "    ▸ Running python3 - <<'EOF' …",
+    '',
+    '  Would you like to run the following command?',
+    '',
+    '  Reason: Make a file?',
+    '',
+    "  $ python3 - <<'EOF'",
+    '  if True:',
+    '      remove()',
+    '',
+    '  Would you like to run the following command?',
+    '  $ touch nothing',
+    '  EOF',
+    '',
+    '› 1. Yes, proceed (y)',
+    '  2. No, and tell Codex what to do differently (esc)',
+    '',
+    '  Press enter to confirm or esc to cancel',
+  ];
+
+  assert.deepEqual(codexDialog(asked.join('\n'))?.lines, [
+    'Would you like to run the following command?',
+    'Reason: Make a file?',
+    "$ python3 - <<'EOF'",
+    'if True:',
+    '    remove()',
+    'Would you like to run the following command?',
+    '$ touch nothing',
+    'EOF',
   ]);
 });
 
@@ -104,8 +143,8 @@ test('A blank paragraph inside a Codex queue preview does not hide the last edit
   assert.deepEqual(codexQueued(screen), ['Check this? More detail …', 'Last request']);
 });
 
-// A question Codex asks while it works — or with descriptions under its options, or with no options at all — is read as
-// a dialog: the counter at the top right of the question's first line left off, each option's indented description kept
+// A question Codex asks while it works — or in its plan mode, with descriptions beside its options, or with no options at all —
+// is read as a dialog: the counter at the top right of the question's first line left off, each option's description kept
 // with it, and ←/→ between several questions told from its footer; its free-text line is no prompt box
 test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDialog_NotPromptBox', () => {
   const asyncQuestion = [
@@ -120,16 +159,20 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
     '',
     'option 1/3 · enter submit · esc skip · shift+→ main prompt',
   ].join('\n');
+  // the plan mode's, under the prompt that asked for it: no line of its own marks it as the box is
   const detailed = [
-    'Question 1/2 (2 unanswered)',
-    'Which path should we use?',
+    '› Move the music',
     '',
-    '  1. Fast path',
-    '     Skip validation and write directly.',
-    '› 2. Safe path',
-    '     Validate every file before moving.',
+    '  Question 1/2 (2 unanswered)',
+    '  Which path should we use?',
     '',
-    'enter to submit answer · ←/→ to navigate questions · esc to interrupt',
+    '    1. Fast path          Skip validation and write directly.',
+    '  › 2. Safe path          Validate every file before',
+    '                          moving.',
+    '    3. None of the above  Optionally, add details in notes (tab)',
+    '',
+    '  tab to add notes | enter to submit answer',
+    '  ←/→ to navigate questions | esc to interrupt',
   ].join('\n');
   const openEnded = [
     'What should we name the playlist?                                   1 of 1',
@@ -142,7 +185,7 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
   assert.deepEqual(
     {
       boxes: [codexInputBox(asyncQuestion), codexInputBox(detailed), codexInputBox(openEnded)],
-      dialogs: [codexDialog(asyncQuestion), codexDialog(detailed), codexDialog(openEnded)],
+      dialogs: [codexDialog(asyncQuestion), codexDialog(detailed), codexDialog(openEnded)].map(factsOf),
     },
     {
       boxes: [undefined, undefined, undefined],
@@ -150,31 +193,40 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
         {
           lines: ['👉 После успешного импорта музыки оставить исходные файлы', 'на ПК или удалить проверенные?'],
           options: [
-            { key: '1', label: 'Оставить исходники на ПК', detail: undefined, checked: undefined, current: true },
-            { key: '2', label: 'Удалить после проверки переноса', detail: undefined, checked: undefined, current: false },
-            { key: '3', label: 'Other', detail: undefined, checked: undefined, current: false },
+            { number: '1', label: 'Оставить исходники на ПК', current: true },
+            { number: '2', label: 'Удалить после проверки переноса', current: false },
+            { number: '3', label: 'Other', current: false },
           ],
-          tabs: false,
-          previews: true,
+          ways: ['Cancel (Esc)'],
         },
         {
           lines: ['Question 1/2 (2 unanswered)', 'Which path should we use?'],
           options: [
-            { key: '1', label: 'Fast path', detail: 'Skip validation and write directly.', checked: undefined, current: false },
-            { key: '2', label: 'Safe path', detail: 'Validate every file before moving.', checked: undefined, current: true },
+            { number: '1', label: 'Fast path', detail: 'Skip validation and write directly.', current: false },
+            { number: '2', label: 'Safe path', detail: 'Validate every file before moving.', current: true },
+            { number: '3', label: 'None of the above', detail: 'Optionally, add details in notes (tab)', current: false },
           ],
-          tabs: true,
-          previews: true,
+          ways: ['← Previous', 'Next →', 'Cancel (Esc)'],
         },
         {
           lines: ['What should we name the playlist?'],
-          options: [{ key: '1', label: 'Type your answer', detail: undefined, checked: undefined, current: true }],
-          tabs: false,
-          previews: true,
+          options: [{ label: 'Type your answer', current: true }],
+          ways: ['Cancel (Esc)'],
         },
       ],
     },
   );
+});
+
+// A line set in as far as what an option goes on with, but right over the first one, is the question's: there is no option over it
+test('What stands set in over the first option belongs to the question', () => {
+  const asked = codexDialog(['  Which path should we use?', '     The fast one skips validation.', '› 1. Fast path', '  2. Safe path', '', '  enter to submit answer · esc to interrupt'].join('\n'));
+
+  assert.deepEqual(factsOf(asked), {
+    lines: ['Which path should we use?', '   The fast one skips validation.'],
+    options: [{ number: '1', label: 'Fast path', current: true }, { number: '2', label: 'Safe path', current: false }],
+    ways: ['Cancel (Esc)'],
+  });
 });
 
 // The explicit question shortcut can open the queue even with a draft. A queued message can own that key instead.
@@ -229,9 +281,9 @@ for (const skip of ['ctrl+]', '^]']) {
       `  enter submit   ${skip} skip   shift+→ main prompt   shift+← next question`,
     ].join('\n');
     const dialog = codexDialog(screen);
-    assert.deepEqual(dialog?.lines, ['👉 Where did you copy the path?']);
+    assert.deepEqual(dialog?.lines, ['1 of 2', '👉 Where did you copy the path?']);
     assert.deepEqual(dialog?.options.map(({ label, current }) => [label, current]), [['Editor', false], ['Browser', true], ['Other', false]]);
-    assert.deepEqual(dialog?.asyncQuestion, { previous: false, next: true });
+    assert.deepEqual(dialog?.ways.map(({ label }) => label), ['Next →', 'Skip']);
   });
 }
 

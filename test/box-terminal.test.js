@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { busy, eachInItsOwnBrowser, ended, idle, openPage, outOfReach, refused, settled, taken } from '../test-support/prompt-box.js';
 
 /** What an agent asks in its terminal. */
-const dialog = { lines: ['Do you want to proceed?'], options: [{ key: '1', label: 'Yes', current: true }], tabs: false, previews: false };
+const dialog = { id: 'proceed', lines: ['Do you want to proceed?'], options: [{ number: '1', label: 'Yes', current: true }], ways: [] };
+/** Its Yes. @type {import('../public/model/dialog.js').DialogAnswer} */
+const yes = { dialog: 'proceed', pressed: { option: 0 }, words: '' };
 
 eachInItsOwnBrowser();
 
@@ -142,13 +144,13 @@ test('An answer to the agent goes with the question it is for, what comes of it 
   const page = openPage(t);
   await page.open({ ...idle, dialog });
 
-  const reply = page.box.answerDialog([{ key: 'enter' }], 'Do you want to proceed?');
+  const reply = page.box.answerDialog(yes);
   const request = page.viewer.next('POST /api/dialog');
   await request.answer({ ok: false, error: 'no-dialog' });
   await page.passes(400);
   await page.viewer.next('GET /api/live').answer(idle);
 
-  assert.deepEqual([request.body.steps, request.body.shown], [[{ key: 'enter' }], 'Do you want to proceed?']);
+  assert.deepEqual([request.body.dialog, request.body.pressed, request.body.words], [yes.dialog, yes.pressed, yes.words]);
   assert.deepEqual(await reply, { ok: false, error: 'no-dialog' });
   assert.equal(page.shown().can.type, true, 'the question is no longer there');
 });
@@ -188,7 +190,7 @@ test('A request lost in the terminal frees the box after a while; words that it 
 test('An answer to the agent that is lost under way is told as one that did not come there; a message it puts back comes all the same', async (t) => {
   const page = openPage(t);
   await page.open({ ...idle, dialog });
-  const reply = page.box.answerDialog([{ key: 'enter' }], 'Rewind');
+  const reply = page.box.answerDialog(yes);
   const request = page.viewer.next('POST /api/dialog');
 
   await page.passes(30_000);

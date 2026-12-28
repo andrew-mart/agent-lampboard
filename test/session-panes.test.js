@@ -1,12 +1,12 @@
 import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dialogPrint } from '../public/model/dialog.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { createComposer } from '../server/composer.js';
 import { createHerdrView } from '../server/herdr-view.js';
 import { createTurnsByPlace } from '../server/turns.js';
 import { openViewerState } from '../server/viewer-state.js';
+import { pressing } from '../test-support/dialogs.js';
 import { simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 import { simulatedHerdr } from '../test-support/simulated-herdr.js';
 import { tempDir } from '../test-support/temp-dir.js';
@@ -345,7 +345,7 @@ for (const { beans, apples } of agents) {
 
     tab.runs?.terminal.asks('npm test');
     const live = await composer.liveState(beans.id);
-    const answer = await composer.answer(beans.id, [{ key: 'enter' }], live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : live.state, async () => []);
+    const answer = await composer.answer(beans.id, pressing(live.state === 'live' ? live.dialog : undefined, 'Yes'), async () => []);
 
     assert.deepEqual({ answer, answered: tab.runs?.terminal.answer() }, { answer: { ok: true }, answered: 'Yes' });
   });
