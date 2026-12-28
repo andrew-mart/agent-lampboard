@@ -1,14 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { parseHistory } from '../public/model/history.js';
+import { parseSessions } from '../public/model/session-list.js';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
-const { continueOffer, createContinueButton } = await import('../public/view/continue-button.js');
+const { createContinueButton } = await import('../public/view/continue-button.js');
 
 /** @param {Partial<import('../public/model/herdr.js').HerdrPane> & { id: string }} pane */
 const paneOf = (pane) => ({ agent: /** @type {const} */ ('claude'), status: /** @type {const} */ ('idle'), title: undefined, session: undefined, size: undefined, activity: undefined, ...pane });
-/** A workspace herdr brought back after a restart: a tab with Claude Code in it, two with nothing running. */
+/** A workspace herdr brought back after a restart: a tab with Claude Code in it, the others with nothing running. */
 const restarted = {
   id: 'w2',
   number: 2,
@@ -16,57 +18,63 @@ const restarted = {
   status: /** @type {const} */ ('idle'),
   activeTab: 'w2:t1',
   tabs: [
-    { id: 'w2:t1', number: 1, label: '1', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: 'w2:p1', session: 's1' })] },
-    { id: 'w2:t4', number: 4, label: 'deploy', status: /** @type {const} */ ('unknown'), folder: 'D:/web', panes: [paneOf({ id: 'w2:p4', agent: undefined })] },
-    { id: 'w2:t5', number: 5, label: 'scratch', status: /** @type {const} */ ('unknown'), panes: [paneOf({ id: 'w2:p5', agent: undefined })] },
+    { id: 'w2:t1', number: 1, label: 'tests', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: 'running', session: 's1' })] },
+    ...['deploy', 'docs', 'notes', 'moved', 'scratch'].map((label, index) => ({
+      id: `w2:t${index + 2}`, number: index + 2, label, status: /** @type {const} */ ('unknown'), folder: label === 'notes' ? 'D:/notes' : 'D:/web', panes: [paneOf({ id: label, agent: undefined })],
+    })),
   ],
 };
 const layout = { herdr: true, workspaces: [restarted] };
-/** @type {import('../public/view/continue-button.js').Continuing} */
-const continuing = ({ workspace, tab, folder }) => (workspace === 'web' && tab === 'deploy' && folder === 'D:/web' ? { title: 'Resume “Ship the release”, the conversation that ran here last' } : undefined);
+const history = parseHistory({
+  s1: { workspace: 'web', tab: 'tests', open: true },
+  s2: { workspace: 'web', tab: 'deploy', open: false },
+  s3: { workspace: 'web', tab: 'docs', open: false },
+  s4: { workspace: 'web', tab: 'moved', open: true },
+});
+const sessions = parseSessions([
+  { id: 's2', project: 'web', modifiedAt: 1, size: 1, activeAt: 1, title: 'Ship the release', agent: 'codex' },
+  { id: 's5', project: 'notes', modifiedAt: 1, size: 1, activeAt: 1, title: 'Tidy the notes', cwd: 'D:/notes' },
+]);
+/** @type {(tab: string) => Promise<import('../public/model/herdr-commands.js').Done>} */
+const goesOn = async () => ({ ok: true });
 
-// An open tab with nothing running in it — as herdr brings tabs back after a restart of the computer — is offered to go
-// on with the conversation that ran in it, or in its folder; a tab with an agent in it, or with nothing to go on with,
-// is offered nothing
-test('continueOffer_Should_OfferTabWithNothingInIt_WhatItWouldGoOnWith', () => {
-  assert.deepEqual(
-    [{ kind: /** @type {const} */ ('pane'), id: 'w2:p4' }, { kind: /** @type {const} */ ('pane'), id: 'w2:p5' }, { kind: /** @type {const} */ ('pane'), id: 'w2:p1' }].map((opened) => continueOffer(layout, opened, continuing)),
-    [{ tab: 'w2:t4', title: 'Resume “Ship the release”, the conversation that ran here last' }, undefined, undefined],
-  );
+// An open tab with nothing running in it goes on with the conversation that ran in it, or in its folder; a tab with an agent
+// in it, one whose conversation runs in another tab by now, or one with nothing to go on with, offers nothing
+test('Continue is offered in a tab with nothing running in it, and names what it goes on with', () => {
+  /** @param {string} pane */
+  const offeredIn = (pane) => {
+    const going = createContinueButton({ kind: 'pane', id: pane }, goesOn);
+    going.show({ layout, history, sessions });
+    return going.element.hidden ? undefined : going.element.querySelector('button')?.title;
+  };
+
+  assert.deepEqual(['deploy', 'docs', 'notes', 'moved', 'scratch', 'running', 'closed'].map(offeredIn), [
+    'Codex resumes “Ship the release”, the conversation that ran here last',
+    'Claude Code resumes “a conversation”, the conversation that ran here last',
+    "Claude Code resumes “Tidy the notes”, the latest conversation of this tab's folder, as claude --continue does",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
 });
 
-// Continue shows what it goes on with on its hover — named anew once the page knows it — and a press asks for it; one
-// not started is told beside it; nothing offered, it is gone
-test('continueButton_Should_AskForTheTabToGoOn_TellingWhyNot', async () => {
+test('Continue has the tab go on, says so if it does not, and can be pressed again; with another tab to go on in it says nothing', async () => {
   /** @type {string[]} */
   const asked = [];
-  const outcomes = [{ ok: false, error: 'failed' }, { ok: true }];
-  const going = createContinueButton(async (tab) => {
-    asked.push(tab);
-    return /** @type {import('../public/model/herdr-commands.js').Done} */ (outcomes.shift() ?? { ok: true });
-  });
-  const button = going.element.querySelector('.continue-tab');
-  const told = going.element.querySelector('.continue-tab-failed');
-  assert.ok(button instanceof window.HTMLButtonElement && told instanceof window.HTMLElement);
+  const going = createContinueButton({ kind: 'pane', id: 'deploy' }, async (tab) => (asked.push(tab), { ok: false, error: 'failed' }));
+  const button = going.element.querySelector('button');
+  const said = () => [...going.element.querySelectorAll('.continue-tab-failed')].filter((told) => told instanceof window.HTMLElement && !told.hidden).map((told) => told.textContent);
   const settled = () => new Promise((done) => setTimeout(done, 0));
+  going.show({ layout, history, sessions });
 
-  going.show({ tab: 'w2:t4', title: 'Claude Code resumes “a conversation”, the conversation that ran here last' });
-  going.show({ tab: 'w2:t4', title: 'Claude Code resumes “Ship the release”, the conversation that ran here last' });
-  const hover = button.title;
-  button.click();
-  await settled();
-  const refused = { told: told.hidden ? undefined : told.textContent, pressable: !button.disabled };
-  button.click();
-  await settled();
-  going.show(undefined);
+  for (let press = 0; press < 2; press += 1) {
+    button?.click();
+    await settled();
+  }
+  const refused = said();
+  const moved = { ...restarted, tabs: restarted.tabs.map((tab) => (tab.label === 'deploy' ? { ...tab, id: 'w3:t1' } : tab)) };
+  going.show({ layout: { herdr: true, workspaces: [moved] }, history, sessions });
 
-  assert.deepEqual(
-    { hover, refused, asked, gone: going.element.hidden },
-    {
-      hover: 'Claude Code resumes “Ship the release”, the conversation that ran here last',
-      refused: { told: 'Not continued: something runs in this tab, or its conversation runs already.', pressable: true },
-      asked: ['w2:t4', 'w2:t4'],
-      gone: true,
-    },
-  );
+  assert.deepEqual([asked, refused, said()], [['w2:t2', 'w2:t2'], ['Not continued: something runs in this tab, or its conversation runs already.'], []]);
 });

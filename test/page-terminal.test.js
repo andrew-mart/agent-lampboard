@@ -189,6 +189,19 @@ test('The first terminal of a page, opened out of reach of the viewer, is there 
   assert.deepEqual(terminal(page), { screen: '$ tail -f', says: '' });
 });
 
+test('The terminal of the address, there before the viewer has told its list, stays as that comes', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: { server } } }, { at: '#/pane/w1:p1' });
+  const streams = () => page.viewer.asked('GET /api/pane/stream').length;
+  page.viewer.hold('GET /api/sessions');
+  await page.reload();
+  const [opened, before] = [terminal(page), streams()];
+
+  await page.viewer.release('GET /api/sessions');
+
+  assert.deepEqual(opened, { screen: '$ npm start', says: '' });
+  assert.deepEqual([terminal(page), streams()], [opened, before]);
+});
+
 test('A terminal whose pane is closed in herdr says so, its stream let go of', async (t) => {
   const page = await openedAtTerminal(t);
 

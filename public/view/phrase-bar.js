@@ -3,10 +3,30 @@
 // most sent first: one pressed goes into the box where its cursor is (composer-view.js). They are the same in every tab:
 // the page keeps them, and a tab's row is drawn from there at once. The page's ⋯ menu turns the row on and off, as it
 // was last on this device; off, nothing is asked of the viewer.
+import { createPhraseCount, parsePhrases } from '../model/phrases.js';
+import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 
 /** How far a press goes along the row, px, before it drags it rather than pressing a phrase. */
 const dragFrom = 4;
+
+/**
+ * The phrases sent most, for the row over whichever box is shown: on or off as this device had it last.
+ * @param {Pick<import('./settings.js').Settings, 'get' | 'onChange'>} settings
+ */
+export function createPhrases(settings) {
+  const count = createPhraseCount(async () => parsePhrases(await askViewer('/api/phrases')));
+  const shown = () => settings.get('phrases') === 'on';
+  return {
+    count,
+    shown,
+    watch: (/** @type {() => void} */ listener) => settings.onChange('phrases', listener),
+    /** A prompt was sent, and may be among them now. */
+    onSent() {
+      if (shown()) void count.reread();
+    },
+  };
+}
 
 /**
  * @param {{ count: import('../model/phrases.js').PhraseCount, put: (text: string) => void, shown: () => boolean, watch: (listener: () => void) => () => void }} source

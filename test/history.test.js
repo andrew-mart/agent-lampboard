@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closedTabs, foundTabs, tabConversations, tabNeighbours, tabToContinue } from '../public/model/history.js';
+import { closedTabs, conversationBefore, foundTabs, tabConversations, tabToContinue, whereItRan } from '../public/model/history.js';
 
 /**
  * Where a session ran in herdr: in the web workspace, closed at this time unless open — as the viewer tells it, an open
@@ -86,17 +86,32 @@ test('foundTabs_Should_FindOpenAndClosedTabs_ByTabWorkspaceFolderTitleNoteOrId',
   );
 });
 
-// Where a conversation stands in its tab: the one it went on from — past one the viewer has nothing of to show — and
-// the one its tab runs now, unless that is this one or nothing runs in it
-test('tabNeighbours_Should_TellConversationWentOnFrom_AndOneTabRunsNow', () => {
+test('The conversation a tab went on from is the last before it that can be read', () => {
   const history = { a: ranIn('term_x', 3), b: ranIn('term_x', 5), c: ranIn('term_x', 8), d: ranIn('term_x', 'open'), e: ranIn('term_y', 9) };
-  /** @param {string} session */
-  const ids = (session) => {
-    const { earlier, runningNow } = tabNeighbours(history, session, (id) => id !== 'b');
-    return [earlier?.id, runningNow?.id];
-  };
+  const known = { history, sessions: ['a', 'c', 'd', 'e'].map((id) => ({ id })) };
 
-  assert.deepEqual([ids('c'), ids('d'), ids('a'), ids('e')], [['a', 'd'], ['c', undefined], [undefined, 'd'], [undefined, undefined]]);
+  assert.deepEqual(['c', 'd', 'a', 'e', 'unseen'].map((id) => conversationBefore(id, known)?.id), ['a', 'c', undefined, undefined, undefined]);
+});
+
+test('Where a session ran is told by the name of its tab, if it has one, and by what the tab went on with, while that runs', () => {
+  const history = {
+    left: ranIn('term_x', 3),
+    runs: ranIn('term_x', 'open'),
+    numbered: ranIn('term_y', 3, { tab: '4' }),
+    unlisted: ranIn('term_y', 'open', { tab: '4' }),
+    closed: ranIn('term_z', 9),
+    keptWithoutTab: ranIn(undefined, 9, { tab: undefined }),
+  };
+  const sessions = [{ id: 'runs', title: 'Ship the release', agent: /** @type {const} */ ('codex') }];
+
+  assert.deepEqual(['left', 'runs', 'numbered', 'closed', 'keptWithoutTab', 'unseen'].map((id) => whereItRan(id, { history, sessions })), [
+    { workspace: 'web', tab: 'checkout', runningNow: { id: 'runs', title: 'Ship the release', agent: 'codex' } },
+    { workspace: 'web', tab: 'checkout', runningNow: undefined },
+    { workspace: 'web', tab: undefined, runningNow: { id: 'unlisted', title: 'a new conversation', agent: 'claude' } },
+    { workspace: 'web', tab: 'checkout', runningNow: undefined },
+    { workspace: 'web', tab: undefined, runningNow: undefined },
+    undefined,
+  ]);
 });
 
 /**

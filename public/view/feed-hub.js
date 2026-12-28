@@ -10,6 +10,7 @@
 // gone while its app was away, the feeds standing still.
 // Over it too the viewer tells what changed of what the page shows (server/changes.js), where the page asked every few
 // seconds whether anything had.
+import { refusalIn, tellViewer } from './ask-viewer.js';
 import { createRetry } from './retry.js';
 
 /**
@@ -50,6 +51,34 @@ const triedEveryMs = 5000;
  * @property {() => string | undefined} session — its session, none while it shows no conversation
  * @property {number} timeoutMs — how long the check may take
  */
+
+/**
+ * The feeds of the page as its browser has them: over an EventSource.
+ * @param {object} page
+ * @param {boolean} page.isApp — it runs as an app, which a phone puts away and brings back
+ * @param {() => string | undefined} page.openSession — the session it shows, none while it shows no conversation
+ */
+export function createBrowserFeedHub({ isApp, openSession }) {
+  return createFeedHub({
+    page: [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
+    connect: (url) => new EventSource(url),
+    post: async (path, body) => refusalIn(await tellViewer(path, body)) === undefined,
+    ...(isApp ? { foreground: { session: openSession, timeoutMs: 1500 } } : {}),
+    onBackInSight(resume, hide) {
+      const look = () => (document.visibilityState === 'visible' ? resume() : hide());
+      document.addEventListener('visibilitychange', look);
+      if (!isApp) return;
+      window.addEventListener('pagehide', hide);
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted) look();
+      });
+      window.addEventListener('online', look);
+    },
+    now: () => Date.now(),
+    // the viewer pings every 15 s
+    silentMs: 25_000,
+  });
+}
 
 /** @param {HubParts} parts */
 export function createFeedHub({ page, connect, post, onBackInSight, now, silentMs, foreground }) {

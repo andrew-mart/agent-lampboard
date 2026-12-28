@@ -23,10 +23,29 @@ test('The lists narrowed to a folder show what is in it alone, tell how much is 
   await page.press(everySession);
   const sessions = shown();
   await page.press('Show every folder again');
+  const letGo = shown();
+  await page.reload();
 
   const narrowed = [[checkout.title], ['shop 1 hidden']];
   assert.deepEqual([chosen, reloaded, sessions], [narrowed, narrowed, narrowed]);
-  assert.deepEqual(shown(), [[checkout.title, icons.title], []]);
+  assert.deepEqual([letGo, shown()], Array(2).fill([[checkout.title, icons.title], []]));
+  assert.equal(page.texts('.session-title').length, 2, 'the list of every session is the one shown still');
+});
+
+test('The folders to narrow the lists to are those of the list shown', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons], herdr: { shop: { tests: { session: checkout } }, blog: { posts: {} } } });
+  /** What is offered to narrow the list shown to. */
+  const offered = async () => {
+    await page.press('Show only what is in one folder');
+    const folders = page.texts('.folder-filter-name');
+    await page.key('Escape');
+    return folders;
+  };
+  const ofTabs = await offered();
+
+  await page.press(everySession);
+
+  assert.deepEqual([ofTabs, await offered()], [['/home/ann/shop'], ['/home/ann/shop', '/home/ann/site']]);
 });
 
 test('A group of workspaces shown alone stays so as it is renamed, over a reload too, until every group is shown again', async (t) => {

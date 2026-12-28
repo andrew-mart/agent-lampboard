@@ -6,10 +6,11 @@
 // buttons of the file (shown-file.js, file-elsewhere.js) or the list, the pin, ↻, to put it away and to close it. A name in
 // the code leads to where it is defined and used, the way back to the code as it was left.
 import { goalsOf, onlyGoal } from '../model/name-lookup.js';
-import { samePath } from '../model/project.js';
+import { folderOrderOf, samePath } from '../model/project.js';
 import { createChangesView } from './changes-view.js';
 import { copyTicked } from './copy-ticked.js';
-import { h } from './dom.js';
+import { h, isNarrow } from './dom.js';
+import { watchPullDown } from './edge-swipe.js';
 import { createFileElsewhere } from './file-elsewhere.js';
 import { fileLinkTarget } from './file-links.js';
 import { icon } from './icons.js';
@@ -34,8 +35,10 @@ import { createShownFile } from './shown-file.js';
  * @property {(history: ShownList) => void} showNotesHistory — the changes of the session's notes (notes-history-view.js)
  * @property {(source: ProjectSource) => void} showProject — the project's files
  * @property {(path: string) => void} showFolder — a folder's files, as a project of its own
- * @property {(list: ShownList) => Promise<void>} listChanged — a list drawn again, changed elsewhere; the panel's title
- *   too, if it is the one shown
+ * @property {(list: ShownList) => Promise<void>} listChanged — a list drawn again, changed elsewhere, as long as the panel
+ *   has it; the panel's title too, if it is the one shown
+ * @property {() => readonly NoteShown[]} notes — the notes opened in it, shown now or put away. One the browser kept over a
+ *   reload is none of them until it is opened
  * @property {() => void} pinsChanged — the pin over a file drawn again for the files pinned now
  * @property {() => void} notesEditorChanged — the notes' editor chosen anew, here or elsewhere: a markdown file being
  *   edited is made anew in it, its text kept
@@ -49,7 +52,6 @@ import { createShownFile } from './shown-file.js';
  * @property {(key: string) => void} showDoc — one of them shown again
  * @property {(key: string) => void} forgetDoc — one closed for good, the panel put away if it shows it: a note removed is
  *   left at once
- * @property {HTMLElement} top — its grip and head: on a phone, what the sheet is pulled down by
  */
 
 /**
@@ -62,8 +64,14 @@ import { createShownFile } from './shown-file.js';
 
 /**
  * A note as the page has the panel show it (note-panel.js).
- * @typedef {ShownList & { id: string, session: string, name: () => string, actions: HTMLElement }} NoteShown — session: the
- *   one it was opened from
+ * @typedef {object} OfNote
+ * @property {string} id
+ * @property {string} session — the one it was opened from
+ * @property {() => string} name — the panel's title: the note's as it is now
+ * @property {HTMLElement} actions — its buttons, for the panel's head
+ * @property {() => void} save — what was typed in it saved now
+ * @property {() => void} remakeEditor — made anew in the notes' editor chosen now, its text kept
+ * @typedef {ShownList & OfNote} NoteShown
  */
 
 /**
@@ -77,6 +85,7 @@ import { createShownFile } from './shown-file.js';
  * @property {() => { path: string, kind: 'file' | 'folder' }} [pinned] what the pin over it pins: of a project's files,
  *   what is chosen in the tree
  * @property {ProjectFiles} [files] the project's files, when it is those
+ * @property {NoteShown} [note] the note, when it is one
  * @property {() => void} [onBack] what is done as Back leaves it
  * @typedef {ShownList & ListingParts} Listing
  */
@@ -86,7 +95,6 @@ import { createShownFile } from './shown-file.js';
  * @typedef {import('./panel-trail.js').Step<Listing>} Step
  * @typedef {import('./panel-trail.js').ListStep<Listing>} ListStep
  * @typedef {import('./panel-trail.js').ReadingPlace} ReadingPlace
- * @typedef {import('./panel-trail.js').KeptDocs} KeptDocs
  * @typedef {{ key: string, kind: 'file' | 'note', name: string }} DocShown — a document the panel holds: a file, by its
  *   path; a note, by its id
  * @typedef {import('./file-links.js').FileTarget} FileTarget
@@ -126,24 +134,46 @@ const lookUpRefusals = {
 /** A look-up that takes longer says that it is on. */
 const slowLookUpMs = 500;
 
+/**
+ * The documents put away, kept by the browser over a reload.
+ * @type {import('./panel-trail.js').KeptDocs}
+ */
+const keptDocs = {
+  read() {
+    try {
+      return JSON.parse(recall(docsKey));
+    } catch {
+      return undefined; // none kept
+    }
+  },
+  write: (docs) => void remember(docsKey, JSON.stringify(docs)),
+};
+/**
+ * How the projects' trees are listed, by name or by date modified: as this browser had it last.
+ * @type {import('./project-view.js').ProjectSource['order']}
+ */
+const folderOrder = {
+  value: () => folderOrderOf(recall(folderOrderKey)),
+  choose: (order) => void remember(folderOrderKey, order),
+};
 /** @type {import('./resizer.js').PanelWidth} */
 const panelWidth = { property: '--panel-width', storageKey: 'viewer.panelWidth' };
 /** Where it is kept whether the project's files are hidden beside a file. */
 const treeKey = 'viewer.panelTree';
+const docsKey = 'viewer.docs';
+const folderOrderKey = 'viewer.folderOrder';
 
 /**
  * What the page gives the panel.
  * @typedef {object} PanelParts
  * @property {HTMLElement} panel
  * @property {HTMLElement} layout
+ * @property {() => void} onOpen — something is opened in it from outside: what covers it on a phone makes way
  * @property {() => void} onDocs — its documents changed, or it was opened or put away: the dock under the feed drawn anew
- * @property {KeptDocs} keptDocs — the documents put away, kept over a reload
  * @property {(id: string, session: string) => void} openKeptNote — a note kept, opened again by the page: it shows it in
  *   the panel
  * @property {(path: string) => Project} project — the project a file is in, its folders and its search
  * @property {(root: string) => Project} folder — a folder linked, as a project of its own
- * @property {import('./project-view.js').ProjectSource['order']} folderOrder — how the projects' trees are listed, by name
- *   or by date modified, as the page keeps it
  * @property {import('./file-editor.js').MakeEditor} markdownEditor — a markdown file edited as a note is, in the notes'
  *   editor (markdown-file-editor.js)
  * @property {import('./file-editor.js').NotesEngine} notesEngine — the notes' editor switched over such a file:
@@ -164,7 +194,7 @@ const treeKey = 'viewer.panelTree';
  * @returns {FilePanel}
  */
 export function createFilePanel(parts, overlays) {
-  const { panel, layout, onDocs, keptDocs, openKeptNote, project, folder, folderOrder, pins, iconOf, computers } = parts;
+  const { panel, layout, onOpen, onDocs, openKeptNote, project, folder, pins, iconOf, computers } = parts;
   const name = h('div', { className: 'panel-name' });
   /** What the panel shows, at the head of its title: the file's icon, or the list's */
   const headIcon = h('span', { className: 'panel-icon' }, [icon('read')]);
@@ -249,6 +279,17 @@ export function createFilePanel(parts, overlays) {
     h('header', { className: 'panel-head' }, [back, treeToggle, title, tools, putAway, close]),
   ]);
   panel.replaceChildren(resizer, side, h('div', { className: 'panel-main' }, [top, note, computer.silence, body, ...file.under]));
+
+  // on a phone the panel is a sheet over the session: pulled down by its top it follows the finger, and drawn far enough it is
+  // put away, its document docked under the feed, to come back from there
+  watchPullDown(top, {
+    follow: (down) => {
+      panel.style.transform = down > 0 && isNarrow() ? `translateY(${down}px)` : '';
+    },
+    pulled: () => {
+      if (isNarrow()) api.close();
+    },
+  });
 
   /** What the panel shows and where Back leads: each way in or out of it is a step here, drawn by draw. */
   /** @type {import('./panel-trail.js').PanelTrail<Listing>} */
@@ -386,6 +427,11 @@ export function createFilePanel(parts, overlays) {
     const { shown } = trail.now();
     if (shown !== undefined && shown.kind !== 'file' && shown.list.element === list.element) drawTitle(shown.list);
   };
+  /** Whether a list is shown, put away as a note is, or one Back leads to. @param {ShownList} list */
+  const holds = ({ element }) => {
+    const { shown, behind } = trail.now();
+    return [shown, ...behind, ...trail.docs()].some((step) => step !== undefined && step.kind !== 'file' && step.list?.element === element);
+  };
   /**
    * Takes one of the trail's ways to a step. A list come to so is read anew; gone back to, it is as it was left.
    * @template {Step} S
@@ -483,24 +529,32 @@ export function createFilePanel(parts, overlays) {
     trail.jump({ kind: 'list', list: { ...filesListing(files, 'Back to what was found'), onBack } }, place.line);
   };
 
+  /** Shows something opened from outside the panel. @param {Step} step */
+  const open = (step) => {
+    onOpen();
+    go(trail.open, step);
+  };
   /** @type {FilePanel} */
   const api = {
-    open: (target) => go(trail.open, stepTo(target)),
+    open: (target) => open(stepTo(target)),
     follow: (target) => go(trail.follow, stepTo(target)),
     showChanges(source) {
       const changes = createChangesView({ ...source, openFile: (path) => openFromList({ path, line: undefined, endLine: undefined }) });
       changes.element.replaceChildren(h('div', { className: 'panel-message', text: 'Reading the branch…' }));
-      go(trail.open, listStep(changes, { name: 'Branch changes', short: 'Changes', icon: 'branch', back: "Back to the branch's changes" }));
+      open(listStep(changes, { name: 'Branch changes', short: 'Changes', icon: 'branch', back: "Back to the branch's changes" }));
     },
-    showHistory: (history) => go(trail.open, listStep(history, { name: 'History', icon: 'history', back: 'Back to the history' })),
-    showNotesHistory: (history) => go(trail.open, listStep(history, { name: 'Notes history', icon: 'history', back: 'Back to the notes history' })),
-    showNote({ id, session, element, reload, summary, name, actions }) {
-      const list = { element, reload, summary, name, icon: 'note', back: undefined, beside: false, actions };
-      go(trail.open, { kind: 'note', id, session, list });
+    showHistory: (history) => open(listStep(history, { name: 'History', icon: 'history', back: 'Back to the history' })),
+    showNotesHistory: (history) => open(listStep(history, { name: 'Notes history', icon: 'history', back: 'Back to the notes history' })),
+    showNote(note) {
+      const { id, session, element, reload, summary, name, actions } = note;
+      open({ kind: 'note', id, session, list: { element, reload, summary, name, icon: 'note', back: undefined, beside: false, actions, note } });
     },
-    showFolder: (path) => go(trail.open, filesOf(path)),
-    showProject: (source) => go(trail.open, { kind: 'list', list: filesListing(projectFiles(source)) }),
-    listChanged: read,
+    showFolder: (path) => open(filesOf(path)),
+    showProject: (source) => open({ kind: 'list', list: filesListing(projectFiles(source)) }),
+    async listChanged(list) {
+      if (holds(list)) await read(list);
+    },
+    notes: () => trail.docs().flatMap((doc) => (doc.kind === 'note' && doc.list?.note !== undefined ? [doc.list.note] : [])),
     pinsChanged: () => pin.refresh(),
     notesEditorChanged: file.remakeEditor,
     close: () => trail.putAway(),
@@ -518,10 +572,9 @@ export function createFilePanel(parts, overlays) {
       if (doc === undefined || key === trail.now().doc) return;
       // kept from before a reload: the page opens it, in the session it was opened from, and shows it here
       if (doc.kind === 'note' && doc.list === undefined) openKeptNote(doc.id, doc.session);
-      else go(trail.open, doc);
+      else open(doc);
     },
     forgetDoc: trail.forget,
-    top,
   };
 
   linksButton.addEventListener('click', () => {

@@ -217,6 +217,18 @@ test('A prompt that the agent has written down stands in the feed once, though t
   assert.deepEqual([anew, times()], [1, 2]);
 });
 
+test('A prompt that the agent has written down stands in the feed once, though the viewer does not answer for minutes after that', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  page.viewer.hold('POST /api/send', { times: 2 });
+  await page.type('Run the tests');
+  await page.key('Enter');
+  await page.viewer.takes(checkout);
+
+  await page.passes(3 * 60_000);
+
+  assert.deepEqual([page.feed().filter((words) => words.includes('Run the tests')).length, waiting(page)], [1, []]);
+});
+
 test('A prompt taken after its session was left stands in the feed as the session is come back to', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   page.viewer.hold('POST /api/send');
@@ -293,6 +305,18 @@ test('Only what was typed since a prompt went is set aside while it is on its wa
   await page.viewer.release('POST /api/send');
 
   assert.deepEqual([sent(page), page.texts('.later-text'), page.box().text], [[[checkout.id, 'Run the tests']], ['Then commit'], '']);
+});
+
+test('A command that opened a dialog in the terminal is not awaited in the feed: it may never be written down', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  await page.type('/mcp');
+  await page.key('Enter');
+  const awaited = page.feed().includes('/mcp');
+
+  page.viewer.answers('GET /api/live', { state: 'live', status: 'idle', pane: 'w1:p1', queued: [], dialog: rewindMenu });
+  await page.passes(15_000);
+
+  assert.deepEqual([awaited, page.feed().includes('/mcp')], [true, false]);
 });
 
 test('What waits for a session not shown goes in its order, each once, as soon as its agent asks nothing any more', async (t) => {

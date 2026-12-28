@@ -6,7 +6,7 @@
 // tabs it finds — open or closed — by a tab's name, its workspace, folder, or a conversation's title, note or id. A conversation is drawn as the session list draws a session
 // (session-row.js), its workspace's colour on its edge; the heads as the list's.
 import { formatAgo } from '../model/format.js';
-import { closedTabs, foundTabs, tabConversations } from '../model/history.js';
+import { closedTabs, conversationBefore, foundTabs, tabConversations } from '../model/history.js';
 import { splitTabIcon } from '../model/tab-icon.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -155,15 +155,18 @@ export function createHistoryView(source) {
 
 /**
  * The conversation a session's tab went on from, over its feed: a click shows it.
- * @param {{ id: string, title: string, activeAt: number }} earlier
- * @param {number} now
- * @returns {HTMLAnchorElement}
+ * @param {string} sessionId
+ * @param {Pick<HistoryNow, 'history' | 'sessions'>} known
+ * @returns {HTMLAnchorElement | undefined} — none for the first of its tab
  */
-export function earlierLink({ id, title, activeAt }, now) {
+export function linkToEarlier(sessionId, known) {
+  const earlier = conversationBefore(sessionId, known);
+  if (earlier === undefined) return undefined;
+  const { id, title = 'Untitled', activeAt } = earlier;
   return h('a', { className: 'tab-earlier', title: 'Read the conversation this tab had before this one', attrs: { href: `#/${id}` } }, [
     icon('history'),
     h('span', { className: 'tab-earlier-label', text: 'Earlier in this tab' }),
     h('span', { className: 'tab-earlier-title', text: title }),
-    h('span', { className: 'tab-earlier-ago', text: formatAgo(activeAt, now) }),
+    h('span', { className: 'tab-earlier-ago', text: formatAgo(activeAt, Date.now()) }),
   ]);
 }

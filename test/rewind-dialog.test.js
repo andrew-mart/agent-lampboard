@@ -66,7 +66,7 @@ test('The rewind chosen is told to the viewer with its session and message; the 
   const viewer = createViewerByHand();
   /** @type {unknown[]} */
   const done = [];
-  const dialog = createRewindDialog({ onDone: (session, reply) => done.push([session, reply.prompt]) });
+  const dialog = createRewindDialog({ onDone: (session, { says, prompt: back }) => done.push([session, says, back]) });
   const own = [...window.document.querySelectorAll('.rewind-dialog')].at(-1);
   dialog.open('s1', prompt, 'claude');
   const choose = () => {
@@ -83,5 +83,5 @@ test('The rewind chosen is told to the viewer with its session and message; the 
 
   assert.deepEqual(body, { session: 's1', prompt: 'codex-1', action: 'conversation' });
   assert.deepEqual(unanswered, ['The viewer server did not answer.', true, []]);
-  assert.deepEqual([own?.hasAttribute('open'), done], [false, [['s1', 'Redraw the old map']]]);
+  assert.deepEqual([own?.hasAttribute('open'), done], [false, [['s1', 'Rewound. The message is back in the box — edit it and send.', 'Redraw the old map']]]);
 });

@@ -12,7 +12,7 @@ import { askViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createCommandMenu } from './command-menu.js';
 import { createDialogCard } from './dialog-card.js';
-import { h } from './dom.js';
+import { h, isByTouch } from './dom.js';
 import { icon } from './icons.js';
 import { createLaterList } from './later-view.js';
 import { createPasteButton } from './paste-button.js';
@@ -32,7 +32,7 @@ import { createWaitingList } from './waiting-list.js';
  * @property {import('../model/composer.js').Agent} agent — whose session it is
  * @property {boolean} takesFocus — the reader opened the session: the box has the cursor once it can be written to. Not on
  *   a phone, whose keyboard would cover the feed
- * @property {() => import('./resume-card.js').Ran | undefined} placeOf — where the session ran in herdr, if known
+ * @property {() => import('../model/history.js').Ran | undefined} placeOf — where the session ran in herdr, if known
  * @property {Pick<Parameters<typeof createPhraseBar>[0], 'count' | 'shown' | 'watch'>} phrases — those sent most
  * @property {ReturnType<typeof createVoiceDock>} voices — the page's calls, in a dock of its own
  * @property {() => void} onDialog — the terminal shows a dialog: a slash command sent may have opened it, /mcp, and it is
@@ -45,7 +45,7 @@ import { createWaitingList } from './waiting-list.js';
  * @param {ComposerParts} parts
  */
 export function createComposer(box, { agent, takesFocus, placeOf, phrases, voices, onDialog, onAtPrompt }) {
-  const isTouch = matchMedia('(pointer: coarse)').matches;
+  const isTouch = isByTouch();
   const offers = boxOffers[agent];
 
   const field = createPromptField({ agent, isTouch, onType: box.type });

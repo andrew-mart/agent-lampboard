@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { pageAround } from './around-view.js';
 
-export const { window } = new JSDOM('<!doctype html><html><body></body></html>');
+export const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 // The icons are drawn when their module loads: the DOM is set up before it.
 Object.assign(globalThis, { window, document: window.document });
 export const { createHerdrSidebar, paneFacts } = await import('../public/view/herdr-sidebar.js');
@@ -42,7 +42,11 @@ export const web = {
 };
 
 /** Lucide's icons a test picks from, with the words they are found by. */
-export const lucideTags = { star: ['favorite'], wallet: ['money', 'finance'], coins: ['finance'] };
+const lucideWords = { star: ['favorite'], wallet: ['money', 'finance'], coins: ['finance'] };
+globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
+  if (String(address).endsWith('/lucide/tags.json')) return Response.json(lucideWords);
+  throw new TypeError('Failed to fetch');
+};
 
 /** The reply to a command that herdr did not carry out. */
 export const failed = { ok: false, error: 'failed' };
@@ -94,7 +98,6 @@ export function partsOfViews({ replies = {}, folders = {}, lists = {} } = {}) {
       remember: (folder) => void asked.push(['remember', folder]),
       ...folders,
     },
-    lucideTags: async () => lucideTags,
     toggleKept: (/** @type {import('../public/model/herdr.js').HerdrPane} */ { id }) => void asked.push(['keep', id]),
     /** @type {import('../public/view/herdr-sidebar.js').ListsChosen} */
     lists: { chooseOrder: () => undefined, chooseGroups: () => undefined, renameGroup: () => undefined, ...lists },

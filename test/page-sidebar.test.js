@@ -127,3 +127,24 @@ test('The sessions stand with their lamps lit first, or the latest first once so
 
   assert.deepEqual([byLamps, latest, page.list()], [[checkout.title, icons.title], [icons.title, checkout.title], [icons.title, checkout.title]]);
 });
+
+test("Lucide's icons picked from out of reach of the viewer are there once it is back", async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  /** How many are offered for the workspace. */
+  const offered = async () => {
+    await page.press('shop', { in: '.herdr-workspaces' });
+    await page.press('Name this workspace');
+    await page.press('Icon of the workspace');
+    await page.press('Icons');
+    const { length } = page.texts('.herdr-icon-grid button');
+    // the icons closed, then the name left as it is
+    for (let press = 0; press < 2; press += 1) await page.key('Escape');
+    return length;
+  };
+
+  await page.viewer.leaves();
+  const outOfReach = await offered();
+  await page.viewer.comesBack();
+
+  assert.deepEqual([outOfReach, await offered()], [0, 1]);
+});

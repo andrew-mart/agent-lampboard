@@ -5,6 +5,8 @@
 // typed in: what is typed is not taken away, and what came shows once the note is left. Shown the other way — or another
 // editor chosen — the editor is made anew with the text as it stands. Its ↶ and ↷ — wherever the note's buttons are —
 // undo what was typed and do it again, as Ctrl+Z and Ctrl+Shift+Z do.
+import { fileRefFromHref, findFileRefs } from '../model/file-ref.js';
+import { actionLabel, nextChoice } from '../model/view-settings.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { renderMarkdown } from './markdown.js';
@@ -34,6 +36,61 @@ import { saveAsTyped } from './save-as-typed.js';
  * @property {() => void} remake — the editor made anew, another one chosen in the settings
  * @property {() => void} dispose — let go of, what was typed saved
  */
+
+/** What an empty note says, or a markdown file. */
+export const emptyNoteSays = 'Markdown: # a heading, - a list, ``` code';
+
+/** @typedef {(file: import('./file-links.js').FileTarget) => void} OpenFile */
+
+/**
+ * What the notes are written in, and the markdown files in the side panel, as the settings have it: a live preview, as
+ * Obsidian has it — CodeMirror — or blocks, as Notion has them — Milkdown. A note's source is CodeMirror's either way.
+ * @typedef {object} NotesEditing
+ * @property {import('./file-editor.js').NotesEngine} engine — the editor chosen, and the other one
+ * @property {(place: 'outline' | 'panel') => import('./notes-view.js').EditorOf} editorIn — the editor of a note where that
+ *   stands: beside the session, or in the side panel
+ * @property {import('./file-editor.js').MakeEditor} markdownFile — the editor of a markdown file in the side panel
+ */
+
+/**
+ * @param {Pick<import('./settings.js').Settings, 'get' | 'set'>} settings
+ * @param {{ open: OpenFile, follow: OpenFile }} files — a file a note names, opened in the side panel; follow: from what that
+ *   shows, the way back to it kept
+ * @returns {NotesEditing}
+ */
+export function createNotesEditing({ get, set }, { open, follow }) {
+  /** @type {MountEditor} */
+  const mount = async (host, options) =>
+    options.shown === 'preview' && get('notes') === 'blocks'
+      ? (await import('./note-editor-blocks.js')).mountBlocksEditor(host, options)
+      : (await import('./note-editor-cm.js')).mountNoteEditor(host, options);
+  return {
+    engine: { title: () => actionLabel('notes', get('notes')), switch: () => set('notes', nextChoice('notes', get('notes'))) },
+    editorIn: (place) => ({ text, save }) =>
+      createNoteEditor({ text, shown: 'preview', placeholder: emptyNoteSays, save, onOpen: (target) => openLink(target, place === 'panel' ? follow : open), mount }),
+    markdownFile: async (host, options) =>
+      (await import('./markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount, onOpen: (target) => openLink(target, follow) }),
+  };
+}
+
+/**
+ * What a link names opens: a file in the side panel at its line, a page on the web or a letter in a tab of its own, any other
+ * address nowhere.
+ * @param {OpenTarget} target
+ * @param {OpenFile} openFile
+ */
+function openLink(target, openFile) {
+  const file = fileNamed(target);
+  if (file !== undefined) openFile({ path: file.path, line: file.line, endLine: undefined });
+  else if ('href' in target && /^(?:https?:|mailto:)/i.test(target.href)) window.open(target.href, '_blank', 'noopener,noreferrer');
+}
+
+/** The file a link names, by a file: address or as a path alone. @param {OpenTarget} target */
+function fileNamed(target) {
+  if ('path' in target) return target;
+  const [first] = findFileRefs(target.href);
+  return fileRefFromHref(target.href) ?? (first?.text === target.href ? first : undefined);
+}
 
 /**
  * @param {{ text: string, shown: NoteShownAs, placeholder: string, save: (written: Written) => void, onOpen: (target: OpenTarget) => void, mount: MountEditor }} source

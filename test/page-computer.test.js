@@ -94,6 +94,20 @@ test('A file opens by its path in the folders given for that, or says why it doe
   assert.match(page.texts('.panel-body').join(), /perMinute = 60;/);
 });
 
+test('A folder opens by its path as a project of its own, its files listed as the viewer gives them', async (t) => {
+  const page = await openPage(t, { sessions: [limits], files });
+  page.viewer.answers('GET /api/machine', { ...machine, browse: ['/home/ann'] });
+  page.viewer.answers('GET /api/browse', { ok: true, kind: 'folder', path: '/home/ann/shop/src', entries: [{ name: 'limits.ts', kind: 'file' }], more: false });
+  await page.reload();
+
+  await page.press('Open a file or folder by its path');
+  await page.type('/home/ann/shop/src');
+  await page.key('Enter');
+
+  assert.deepEqual(page.texts('.panel-name'), ['Files']);
+  assert.match(page.texts('.panel-body').join(), /limits\.ts/);
+});
+
 // The files of another computer (--computers) open here through the viewer there
 const farther = '/srv/far/shop/src/limits.ts';
 const farAway = session({ title: 'Raise the limits there', cwd: '/home/ann/shop', minutesAgo: 200, said: [answer(`See ${farther}:2`)] });

@@ -5,14 +5,7 @@ import { boxOffers } from '../model/box-offers.js';
 import { askerNames } from '../model/composer.js';
 import { h } from './dom.js';
 
-/**
- * Where a session ran in herdr.
- * @typedef {object} Ran
- * @property {string} workspace
- * @property {string | undefined} tab — its name, when it had one
- * @property {{ id: string, title: string, agent: import('../model/composer.js').Agent } | undefined} runningNow — the
- *   conversation its tab went on with — /clear, /new or /resume typed there — while it runs
- */
+/** @typedef {import('../model/history.js').Ran} Ran */
 
 /**
  * @param {{ agent: import('../model/composer.js').Agent, reopen: () => void, resumeIn: (runningNow: string) => void }} parts —

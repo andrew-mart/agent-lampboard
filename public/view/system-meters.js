@@ -145,3 +145,53 @@ export function createSystemMeters({ readProcesses }, overlays) {
     close,
   };
 }
+
+/**
+ * @typedef {object} InView — what tells whether something is in view
+ * @property {(target: Element) => void} observe
+ * @property {() => void} disconnect
+ * @typedef {import('./polling.js').PollingPage & {
+ *   IntersectionObserver: new (seen: (entries: readonly { isIntersecting: boolean }[]) => void) => InView,
+ * }} SystemRowPage
+ */
+
+/**
+ * The meters as a row of a session's details: on a phone, whose screen has no room for them in the tabs' row. The row asks the
+ * viewer only while it is in view — the details open on a narrow screen; a wide one never shows it (style.css) — and the page
+ * is in sight (polling.js).
+ * @param {{
+ *   page: SystemRowPage,
+ *   read: import('./polling.js').Ask<import('../model/system-usage.js').SystemUsage>,
+ *   readProcesses: ReadProcesses,
+ *   everyMs: number,
+ * }} parts — read: how busy the computer is now, nothing while the viewer does not tell; readProcesses: a meter pressed;
+ *   everyMs: how often it is asked again while the row is in view
+ * @param {import('./overlays.js').Overlays} overlays
+ * @returns {{ row: HTMLElement, dispose: () => void }}
+ */
+export function createSystemRow({ page, read, readProcesses, everyMs }, overlays) {
+  const meters = createSystemMeters({ readProcesses }, overlays);
+  const name = h('dt', { text: 'Computer' });
+  const row = h('div', { className: 'head-system' }, [name, h('dd', {}, [meters.element])]);
+  /** @type {{ stop: () => void } | undefined} */
+  let poll;
+  const observer = new page.IntersectionObserver((entries) => {
+    const inView = entries.some((entry) => entry.isIntersecting);
+    if (inView && poll === undefined) poll = pollWhileShown(page, { ask: read, told: meters.show, everyMs, first: 'now' });
+    if (!inView && poll !== undefined) {
+      poll.stop();
+      poll = undefined;
+    }
+  });
+  // the row lies in the details' grid with no box of its own (display: contents): its name has one while it shows
+  observer.observe(name);
+  return {
+    row,
+    dispose() {
+      meters.close();
+      observer.disconnect();
+      poll?.stop();
+      poll = undefined;
+    },
+  };
+}

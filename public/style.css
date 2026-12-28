@@ -396,7 +396,7 @@ button {
   flex: none;
 }
 
-/* a meter folds its window's lines to the percent and back, on every row (usage-folds.js) */
+/* a meter folds its window's lines to the percent and back, on every row (usage-rows.js) */
 .usage-meter[role='button'] {
   cursor: pointer;
 }
@@ -440,12 +440,12 @@ button {
   /* with no time to measure by, the line past the use is the empty track */
   --gap-start: var(--border);
   --gap-end: var(--border);
-  /* how much is used and how much of the window has gone by, percent (app.js: --fill and --gap-to, the gap's ends) */
+  /* how much is used and how much of the window has gone by, percent (usage-rows.js: --fill and --gap-to, the gap's ends) */
   --used: var(--fill, 0);
   --elapsed: var(--gap-to, 0);
 }
 
-/* the gap's colour follows the pace (app.js: --pace, percent points the use lags behind the time, below 0 ahead of it):
+/* the gap's colour follows the pace (usage-rows.js: --pace, percent points the use lags behind the time, below 0 ahead of it):
    green with room to spare, yellow as the use catches the time up, turning smoothly red as it runs ahead — wholly red 30
    points ahead: the overspends a window sees stay told apart. Spare is room not used yet, not part of the bar: pale —
    the overspent red is used, as bright as the blue */
@@ -542,7 +542,7 @@ button {
   color: var(--text-2);
 }
 
-/* A window's meters drawn flat (usage-folds.js), on every row: each stretch one colour, edged hard — what is used blue,
+/* A window's meters drawn flat (usage-rows.js), on every row: each stretch one colour, edged hard — what is used blue,
    the spare room green, the overspent red — one height all along, no glow. */
 .usage-rows[data-flat~='5h'] .usage-meter[data-window='5h'] .usage-glow,
 .usage-rows[data-flat~='7d'] .usage-meter[data-window='7d'] .usage-glow,
@@ -729,7 +729,7 @@ button {
   text-transform: uppercase;
 }
 
-/* Under the sessions a touch screen draws, the button that draws more of them (app.js: rowsToDraw). */
+/* Under the sessions a touch screen draws, the button that draws more of them (session-list.js). */
 .session-more {
   display: block;
   margin: 10px auto 16px;
@@ -2322,7 +2322,7 @@ button {
   }
 }
 
-/* On a phone they are a row of a session's details instead (system-row.js), in the details' grid as its other rows are,
+/* On a phone they are a row of a session's details instead (system-meters.js: createSystemRow), in the details' grid as its other rows are,
    wrapping when the row is too narrow for them; a wider screen shows them in the tabs' row, not here. */
 .head-system {
   display: contents;
@@ -3591,7 +3591,7 @@ input.herdr-row-name.failed {
   gap: 6px;
 }
 
-/* A session's restart (restart-button.js): a button of words — the variables it restarts with — asking for the second
+/* A session's restart (restart-row.js): a button of words — the variables it restarts with — asking for the second
    press that confirms it, and saying when it failed. */
 .head-restart {
   display: inline-flex;
@@ -3608,7 +3608,7 @@ input.herdr-row-name.failed {
   cursor: pointer;
 }
 
-/* where an agy session compacts, beside its restart (restart-button.js compactAtBox): what is no threshold marked */
+/* where an agy session compacts, beside its restart (restart-row.js: compactAtBox): what is no threshold marked */
 .head-compact {
   width: 13em;
   padding: 3px 8px;
@@ -3666,7 +3666,7 @@ input.herdr-row-name.failed {
   display: none;
 }
 
-/* The conversation's text size, in the view menu: A−, the size now, A+ (text-size.js); the usual size until one is chosen. */
+/* The conversation's text size, in the view menu: A−, the size now, A+ (settings.js); the usual size until one is chosen. */
 :root {
   --text-size: 1;
   --note-text-size: 1;
@@ -3712,7 +3712,7 @@ input.herdr-row-name.failed {
   font-variant-numeric: tabular-nums;
 }
 
-/* The view buttons used rarely (app.js: rareSettings) behind ⋯ on a wide screen too: in a menu under it, each with the
+/* The view buttons used rarely (settings.js) behind ⋯ on a wide screen too: in a menu under it, each with the
    words of what a click does, as all the view buttons have in the menu they fold into on a narrow screen — or a touch
    one, where they are that menu's last group. */
 @media (min-width: 821px) and (pointer: fine) {
@@ -3867,7 +3867,7 @@ input.herdr-row-name.failed {
   max-width: 832px;
   margin: 0 auto;
   padding: 28px 40px 140px;
-  /* the conversation at the text size chosen in the view menu (text-size.js): its text, code and tables alike */
+  /* the conversation at the text size chosen in the view menu (settings.js): its text, code and tables alike */
   zoom: var(--text-size);
 }
 
@@ -5305,7 +5305,7 @@ table.diff tr.gap td {
 
 /* ---------- Prompt composer ---------- */
 
-/* the feed drawn sideways to the tab beside (app.js: watchFeedSwipe) stays inside its column: the page never scrolls */
+/* the feed drawn sideways to the tab beside (feed-column.js) stays inside its column: the page never scrolls */
 .feed-column.swiping {
   overflow: clip;
 }
@@ -5332,7 +5332,7 @@ table.diff tr.gap td {
 }
 
 /* A terminal's tab beside the one shown, swiped in: its live terminal is not drawn ahead, a card names it until it is
-   shown (app.js) */
+   shown (feed-column.js) */
 .feed-column > .tab-card {
   display: flex;
   flex-direction: column;
@@ -5384,7 +5384,7 @@ table.diff tr.gap td {
   white-space: nowrap;
 }
 
-/* the feed of a session kept out of sight (app.js): laid out as it was, in the same cell, hidden — shown again at once,
+/* the feed of a session kept out of sight (feed-column.js): laid out as it was, in the same cell, hidden — shown again at once,
    with no layout to make anew. Hidden by content-visibility alone — what is under it neither drawn nor pressed: a
    property every element under it inherits, visibility or pointer-events, would be worked out anew for each of them,
    both ways. Its own box, empty as it looks, would still take what is pressed over the column — the /btw answer under
@@ -5395,7 +5395,7 @@ table.diff tr.gap td {
 }
 
 /* the feeds of the tabs beside the one shown on a phone, laid out ahead though unseen — by opacity, which nothing under
-   them inherits: a swipe brings one out without laying it out or working out its styles then (app.js) */
+   them inherits: a swipe brings one out without laying it out or working out its styles then (feed-column.js) */
 .scroller.parked.beside {
   content-visibility: visible;
   opacity: 0;
@@ -7635,7 +7635,7 @@ table.diff tr.gap td {
 
 /* A note in its editor (note-editor.js, note-editor-cm.js): in the outline's card, smaller; in the side panel, as a
    document reads. What it says shows as it reads while the editor is being made, not to jump when it comes. */
-/* the notes' text at the size chosen in the view menu (text-size.js): what is inside them sized from it */
+/* the notes' text at the size chosen in the view menu (settings.js): what is inside them sized from it */
 .note-editor {
   color: var(--text-2);
   font-size: calc(13px * var(--note-text-size));
@@ -15951,7 +15951,7 @@ div.blame-run {
   }
 
   /* The side panel a sheet from the bottom over the session, the session's head in sight above it: pulled down by its
-     top — the grip, the head — it is put away, its document docked under the feed (app.js, doc-dock.js) */
+     top — the grip, the head — it is put away, its document docked under the feed (file-panel.js, doc-dock.js) */
   .file-panel {
     position: fixed;
     inset: calc(env(safe-area-inset-top) + 28px) 0 0;

@@ -50,10 +50,11 @@ let pagesOpened = 0;
  *   device?: import('./browser.js').Device,
  *   kept?: import('./browser.js').Kept,
  *   isOutOfReach?: boolean,
+ *   isBehindOthers?: boolean,
  * }} [how] - at: the address it is opened at, a session's; kept: what its browser has from pages before; isOutOfReach: the
- *   viewer is, from before the page opens
+ *   viewer is, from before the page opens; isBehindOthers: it opens in a tab nobody looks at yet
  */
-export async function openPage(t, knows, { at = '', device = 'computer', kept = {}, isOutOfReach = false } = {}) {
+export async function openPage(t, knows, { at = '', device = 'computer', kept = {}, isOutOfReach = false, isBehindOthers = false } = {}) {
   const clock = createClock();
   const browser = createBrowser(device, kept);
   /** @type {unknown[]} */
@@ -70,13 +71,14 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
   };
   const viewer = createMemoryViewer(knows, { now: clock.now, settled, order: `${t.name} ${otherOrder}` });
 
-  /** @param {string} hash */
-  const open = async (hash) => {
+  /** @param {string} hash @param {DocumentVisibilityState} [visibility] */
+  const open = async (hash, visibility = 'visible') => {
     pagesOpened += 1;
     const build = pagesOpened.toString(16);
     const { window } = new JSDOM(html, { url: `http://localhost/${hash}`, pretendToBeVisual: true, virtualConsole: consoleTelling(errors) });
     browser.open(window, { files: ['app.js', 'style.css'].map((name) => `/b/${build}/${name}`), now: clock.now });
     Object.assign(window, clock.globals, viewer.line.connect({ html, ofBuild: build }));
+    setVisibility(window.document, visibility);
     clock.globals.setInterval(viewer.line.ping, pingEveryMs);
     const giveNamesBack = lendNames(window);
     const close = () => {
@@ -96,7 +98,7 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
     return { window, close };
   };
   if (isOutOfReach) await viewer.byTest.leaves();
-  let opened = await open(at);
+  let opened = await open(at, isBehindOthers ? 'hidden' : 'visible');
   t.after(() => {
     opened.close();
     for (const slip of viewer.line.slips) errors.push(new Error(slip));
@@ -120,10 +122,7 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
   /** @param {DocumentVisibilityState} visibility */
   const becomes = async (visibility) => {
     const { document, Event } = opened.window;
-    Object.defineProperties(document, {
-      visibilityState: { configurable: true, value: visibility },
-      hidden: { configurable: true, value: visibility === 'hidden' },
-    });
+    setVisibility(document, visibility);
     document.dispatchEvent(new Event('visibilitychange'));
     await settled();
   };
@@ -167,6 +166,14 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
     /** What the browser holds to open the page with, the viewer out of reach. */
     leftToOpenOffline: browser.cached,
   };
+}
+
+/** @param {Document} document @param {DocumentVisibilityState} visibility */
+function setVisibility(document, visibility) {
+  Object.defineProperties(document, {
+    visibilityState: { configurable: true, value: visibility },
+    hidden: { configurable: true, value: visibility === 'hidden' },
+  });
 }
 
 /** The page's console: what is told there goes on to the test's own, and what is wrong into the errors. @param {unknown[]} errors */

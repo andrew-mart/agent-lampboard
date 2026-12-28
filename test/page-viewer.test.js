@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
 import { opensAt } from '../test-support/clock.js';
-import { askedAtOnce } from '../test-support/memory-viewer.js';
+import { answer, askedAtOnce, session } from '../test-support/memory-viewer.js';
 import { checkout } from '../test-support/sessions.js';
 
 const hour = 3_600_000;
@@ -70,4 +70,47 @@ test('How busy the computer of the viewer is stands beside the tabs', async (t) 
   await page.passes(3000);
 
   assert.deepEqual(page.texts('.system-meter-name, .system-meter-short'), ['CPU', '35%', 'RAM', '25%']);
+});
+
+test('How busy the computer is gives way to a document in the side panel, and is back once that is put away', async (t) => {
+  const plan = session({ title: 'Plan the release', cwd: '/home/ann/shop', minutesAgo: 1, said: [answer('See /home/ann/shop/PLAN.md')] });
+  const files = { '/home/ann/shop/PLAN.md': 'Freeze on Friday' };
+  const page = await openPage(t, { sessions: [plan], files, herdr: { shop: { plan: { session: plan } } } }, { at: `#/${plan.id}` });
+  page.viewer.answers('GET /api/system', { cpu: 35, memory: { used: 8 * 2 ** 30, total: 32 * 2 ** 30 } });
+  await page.passes(3000);
+  const meters = () => page.texts('.system-meter-short');
+  const before = meters();
+
+  await page.press('/home/ann/shop/PLAN.md');
+  const beside = meters();
+  await page.key('Escape');
+
+  assert.deepEqual([before, beside, meters()], [['35%', '25%'], [], ['35%', '25%']]);
+});
+
+test('How busy the computer is is not asked for by a phone, whose screen has no room for it beside the tabs', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout } } } }, { at: `#/${checkout.id}`, device: 'phone' });
+
+  await page.passes(60_000);
+
+  assert.deepEqual(page.viewer.asked('GET /api/system'), []);
+});
+
+test('What keeps the page slow is told to the viewer while its user has that recorded, over a reload too', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] }, { at: `#/${checkout.id}` });
+  const toldInAMinute = async () => {
+    const before = page.viewer.asked('POST /api/diagnostics').length;
+    await page.passes(60_000);
+    return page.viewer.asked('POST /api/diagnostics').length - before;
+  };
+  const told = [await toldInAMinute()];
+
+  await page.press('Record diagnostics for the viewer');
+  told.push(await toldInAMinute());
+  await page.reload();
+  told.push(await toldInAMinute());
+  await page.press('Stop recording diagnostics');
+  told.push(await toldInAMinute());
+
+  assert.deepEqual(told, [0, 4, 4, 0]);
 });

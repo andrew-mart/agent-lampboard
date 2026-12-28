@@ -74,8 +74,12 @@ test('A session gone to by following leaves the cursor out of its box: what is t
   await page.press('Prompt for Claude');
 
   await page.viewer.writes(icons, answer('Drawn.'));
+  const followed = [page.title(), page.cursor()];
+  await page.open(checkout);
+  await page.open(icons);
 
-  assert.deepEqual([opened, page.title(), page.cursor()], ['Prompt for Claude', icons.title, undefined]);
+  assert.deepEqual([opened, followed], ['Prompt for Claude', [icons.title, undefined]]);
+  assert.deepEqual([page.title(), page.cursor()], [icons.title, 'Prompt for Claude'], 'gone to by its reader');
 });
 
 test('A session left goes on out of sight: come back to, it shows at once with what was said meanwhile', async (t) => {
@@ -113,6 +117,17 @@ test('A session come back to stands at the message its reader left it at, or at 
     ['Question 7', 'Question 8', 'Question 9'],
     ['Question 3', 'Question 4', 'Question 5'],
   ]);
+});
+
+test('Shown at full width, a conversation stays at the message its reader is at', async (t) => {
+  const page = await openPage(t, { sessions: [questions] }, { at: `#/${questions.id}` });
+  await page.scrollTo('Question 1');
+  const before = page.inSight();
+
+  await page.press('Show the conversation at full width');
+
+  assert.deepEqual([before.at(0), page.inSight().at(0)], ['Question 1', 'Question 1']);
+  assert.ok(page.inSight().length > before.length, 'no more of it in sight');
 });
 
 test('A session read before can be read with the viewer out of reach, the page opened anew', async (t) => {
@@ -198,11 +213,37 @@ test('A session rewound to a prompt goes on from before it, the prompt back in t
   await page.key('Escape');
   const left = [...shows(), page.texts('.rewind-dialog')];
   await page.press('Rewind to before this message', { of: 'Then use a fake one' });
+  const looks = page.viewer.asked('GET /api/live').length;
   await page.press('Restore conversation');
 
   assert.deepEqual([atHand, left], [['Never mind'], [...before, []]]);
   assert.deepEqual(shows(), [['Why is it flaky?', 'It waits for a real clock.'], ['Why is it flaky?'], 'Then use a fake one']);
   assert.match(page.texts('.composer-status').join(), /Rewound/);
+  assert.equal(page.viewer.asked('GET /api/live').length, looks + 1, 'the box did not look at once what its terminal is at');
+});
+
+test('The session left longest ago is followed no longer once the page keeps no more, and asked for anew as it is come back to', async (t) => {
+  const sessions = Array.from({ length: 22 }, (_, at) => session({ title: `Session ${at}`, cwd: '/home/ann/shop', minutesAgo: at, said: [answer(`Said in ${at}`)] }));
+  const page = await openPage(t, { sessions });
+  for (const one of sessions) await page.open(one);
+  const feeds = (/** @type {'watch' | 'unwatch'} */ what) => page.viewer.asked(`POST /api/feeds/${what}`).length;
+  const [first, second] = sessions;
+  assert.ok(first && second);
+  const followed = [feeds('watch') - feeds('unwatch')];
+  const flagsAsked = page.viewer.asked('GET /api/bookmarks').length;
+  await page.isComeBackTo();
+  const goingOn = page.viewer.asked('GET /api/bookmarks').slice(flagsAsked).map(({ query }) => query.session);
+
+  for (const one of [second, first]) {
+    const before = feeds('watch');
+    await page.open(one);
+    followed.push(feeds('watch') - before);
+  }
+
+  assert.deepEqual(followed, [21, 0, 1], 'the one shown and twenty; the second goes on still, the first does not');
+  assert.deepEqual(new Set(goingOn), new Set(sessions.slice(1).map(({ id }) => id)), 'whose flags are asked for as the page is come back to');
+  assert.equal(document.querySelectorAll('.scroller').length, 21, 'feeds on the page');
+  assert.deepEqual(page.feed(), ['Said in 0']);
 });
 
 test('Of a session left only the feed goes on: what stood around it is asked for no more', async (t) => {

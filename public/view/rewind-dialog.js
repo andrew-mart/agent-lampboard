@@ -26,8 +26,8 @@ const notes = /** @type {const} */ ({ claude: 'Edits made by shell commands are 
 const onlyChoice = /** @type {const} */ ({ codex: 'conversation', agy: 'both' });
 
 /**
- * @param {{ onDone: (session: string, reply: RewindReply & { ok: true }) => void }} hooks — a session was rewound: the page
- *   may show another one by then
+ * @param {{ onDone: (session: string, rewound: { says: string, prompt: string | undefined }) => void }} hooks — a session was
+ *   rewound: the page may show another one by then; says: what its reader is told of it; prompt: the message, back for editing
  */
 export function createRewindDialog({ onDone }) {
   const quote = h('blockquote', { className: 'rewind-quote' });
@@ -69,7 +69,7 @@ export function createRewindDialog({ onDone }) {
         setBusy(false);
         if (reply?.ok === true) {
           dialog.close();
-          onDone(sessionId, reply);
+          onDone(sessionId, { says: rewindMessage(reply, agent), prompt: reply.prompt });
           return;
         }
         status.textContent = reply === undefined ? 'The viewer server did not answer.' : rewindMessage(reply, agent);
