@@ -52,6 +52,32 @@ test('codexInputBox_Should_ReadNumberedDraftAsBoxText_ByCodexsFooterUnderIt', ()
   assert.deepEqual({ box: codexInputBox(draft), dialog: codexDialog(draft) }, { box: '1. add a test\n2. update the docs', dialog: undefined });
 });
 
+// Codex's status, its settings and its other lists have the keys while they are open. The row under the cursor, or the last prompt of the
+// conversation over them, is no box then: what was typed for it would press something there
+const rules = '─'.repeat(40);
+/** @type {readonly [what: string, screen: readonly string[]][]} */
+const panels = [
+  ['its status', ['>_ Session status          v0.179.0', '', '  Overview   Configuration   Session', '', '  Model:    GPT-6-Astra xhigh', '  Limits:   not available', '', '  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close']],
+  ['its status in a narrow terminal', ['>_ Session status', '', '  Model:    GPT-6-Astra', '', '  ←→  ↑/↓/j/k  c all  esc']],
+  ['its settings, the keys told on two lines', ['  Settings', '', '› Theme     Automatic ›', '  Effects   Configure ›', '', '  left/right group · / search · enter open · esc', '  clear search/close']],
+  ['a list with rules in it', ['  Configure Status Line', '', '› Choose a status line provider', '  ───────────────────────', '  [x] current-dir   Current working directory', '↓', '  GPT-6-Astra xhigh · ~/shop', '  enter select · esc back']],
+  ['its warnings', ['  Warnings · 1 of 1 · Startup', '', '  The sandbox needs access to create user namespaces.', '', '  k keep & next · esc dismiss & close · ^o copy']],
+  ['what lies over a part of its box', ['─────────────────────  No presets saved.  ──', '› Ask Codex to do anything', '─────────────────────  n · new   e · edit  ──', '  GPT-6-Astra xhigh · ~/shop  d · delete   esc · close', '  ← for agents · ? for shortcuts']],
+];
+for (const [what, screen] of panels) {
+  test(`codexInputBox: none while ${what} has the keys`, () => {
+    assert.equal(codexInputBox(['› Add a rate limit', '', '• Added.', '', '', ...screen].join('\n')), undefined);
+  });
+}
+
+// The box takes the keys with a list of answers to copy under it, and right after an Esc
+test('codexInputBox_Should_ReadTheBox_ThoughItsFooterTellsOfEsc', () => {
+  const overList = [rules, '› half a thought', rules, '  GPT-6-Astra xhigh · ~/shop', '  Copy whole response', '  ↑/↓/j/k select · g/G ends · enter copy · esc close'].join('\n');
+  const primed = ['› Ask Codex to do anything', '', '  GPT-6-Astra xhigh · ~/shop', '  esc again to edit previous message'].join('\n');
+
+  assert.deepEqual([codexInputBox(overList), codexInputBox(primed)], ['half a thought', 'Ask Codex to do anything']);
+});
+
 // What Codex asks in its terminal — whether to trust a folder, to run a command — read as a dialog: what it says above
 // its numbered options, the options, the one under its cursor. Its prompt box on the screen: nothing asked
 test('codexDialog_Should_ReadWhatCodexAsks_WithItsOptions_AndNothingWhileItsBoxShows', () => {

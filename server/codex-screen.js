@@ -378,8 +378,19 @@ function optionsOf(lines) {
 }
 
 /**
- * The text in Codex's prompt box, a shell command with its ! — or its placeholder, while it is empty; none while a picker or a
- * dialog takes its place.
+ * How the keys of a panel of Codex's own are told, in few words or in many: Esc closes it. The footer of its box tells otherwise of Esc,
+ * but while the prompts are browsed.
+ */
+const closedByEsc = /^(?!.*\bBrowsing ·).*(?:^|·|\s{2})\s*esc\b(?!\s+(?:again|to)\b)/;
+
+/** Whether such a panel — its status, its settings — has the keys: they end the screen, on two lines of a narrow one. @param {readonly string[]} under */
+function endsInPanelKeys(under) {
+  return closedByEsc.test(under.filter((line) => line.trim() !== '').slice(-3).join('  '));
+}
+
+/**
+ * The text in Codex's prompt box, a shell command with its ! — or its placeholder, while it is empty; none while a picker, a dialog or
+ * a panel of its own takes its place.
  * @param {string} screen
  * @returns {string | undefined}
  */
@@ -397,6 +408,7 @@ export function codexInputBox(screen) {
   // so is a picker's chosen option — "› 1. Update now", or one with no number: the box, a list typed into it, has its rules around it, or —
   // the keys at the other column, or an earlier Codex — its footer under it
   const isRuled = bottom !== -1 && ruleLine.test(lines[top - 1] ?? '');
+  if (!isRuled && endsInPanelKeys(end === -1 ? lines.slice(top + 1) : under)) return undefined;
   const isOption = optionLine.test(lines[top] ?? '') || optionWithoutNumber.test(lines[top] ?? '');
   if (isOption && !isRuled && !under.some((line) => boxFooter.test(line))) return undefined;
   const [first = '', ...further] = lines.slice(top, end === -1 ? undefined : end);
