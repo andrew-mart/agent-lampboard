@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { isRecord } from '../public/model/narrow.js';
 import { openPage } from '../test-support/page.js';
 import { queued } from '../test-support/memory-viewer.js';
 import { checkout, icons, questions } from '../test-support/sessions.js';
@@ -176,10 +177,12 @@ test('A prompt whose page is opened anew before it was answered goes again, and 
 
   await page.reload();
 
-  const ids = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
+  const [first, again] = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
   assert.deepEqual(sent(page), [[checkout.id, 'Run the tests'], [checkout.id, 'Run the tests']]);
-  assert.equal(new Set(ids).size, 1, 'the viewer tells by the id that it is the same prompt');
+  assert.deepEqual([typeof first, again], ['string', first], 'the viewer tells by the id that it is the same prompt');
   assert.deepEqual([page.box().text, waiting(page)], ['', []]);
+  await page.viewer.takes(checkout);
+  assert.equal(page.feed().filter((words) => words === 'Run the tests').length, 1);
 });
 
 test('A prompt whose page was gone before it was answered is with its agent once, though the viewer was started again since, and the reader is asked nothing', async (t) => {
@@ -193,7 +196,7 @@ test('A prompt whose page was gone before it was answered is with its agent once
   await page.reload();
 
   const [first, again, ...more] = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
-  assert.deepEqual([again, more], [first, []], 'the viewer tells by the id that it typed it');
+  assert.deepEqual([typeof first, again, more], ['string', first, []], 'the viewer tells by the id that it typed it');
   await page.viewer.takes(checkout);
   await page.open(checkout);
   assert.equal(page.feed().filter((words) => words.includes('Commit it and push')).length, 1);
@@ -215,6 +218,24 @@ test('A prompt that the agent has written down stands in the feed once, though t
   await page.key('Enter');
 
   assert.deepEqual([anew, times()], [1, 2]);
+});
+
+test('The same words sent once more, the page opened anew since, are a prompt of their own in the feed at once', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  /** The words go to the terminal again: how often the feed has them then. */
+  const goesOn = async () => {
+    await page.type('Go on');
+    await page.key('Enter');
+    return page.feed().filter((words) => words.includes('Go on')).length;
+  };
+  const seen = [await goesOn()];
+  await page.viewer.takes(checkout);
+
+  await page.reload();
+  seen.push(await goesOn(), await goesOn());
+  await page.viewer.takes(checkout);
+
+  assert.deepEqual([seen, page.feed().filter((words) => words === 'Go on').length], [[1, 2, 3], 3]);
 });
 
 test('A prompt that the agent has written down stands in the feed once, though the viewer does not answer for minutes after that', async (t) => {
@@ -292,6 +313,41 @@ test('A prompt set aside that the viewer refused is back in the box, which says 
 
   assert.deepEqual([page.box().text, page.texts('.later-text')], ['Then commit', []]);
   assert.deepEqual([page.texts('.composer-status'), page.texts('.unsaved-notice')], [['Not set aside: Too long. The text is back in the box.'], []]);
+});
+
+for (const { how, answer, holds } of [
+  { how: 'had taken it is in the list alone', answer: undefined, holds: ['', ['Then commit']] },
+  { how: 'refuses it is in the box again', answer: { ok: false, error: 'Too long' }, holds: ['Then commit', []] },
+]) {
+  test(`A prompt set aside by a page that was gone before the viewer answered, which ${how}`, async (t) => {
+    const page = await openPage(t, knows, atCheckout);
+    page.viewer.hold('POST /api/later', { times: 1 });
+    if (answer !== undefined) page.viewer.answers('POST /api/later', answer, { status: 413 });
+    await page.type('Then commit');
+    await page.press('Set aside for later');
+
+    await page.reload();
+    await page.reload();
+
+    const [first, again, ...more] = page.viewer.asked('POST /api/later').map(({ changeId }) => changeId);
+    assert.deepEqual([typeof first, again, more], ['string', first, []], 'the viewer tells by the id that it is the same change');
+    assert.deepEqual([page.box().text, page.texts('.later-text')], holds);
+  });
+}
+
+// told of the second alone, the viewer would make the first, still on its way, after it
+test('A prompt set aside and taken into the box again, neither answered as the page is gone: the next page tells of both, in their order', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  page.viewer.hold('POST /api/later', { times: 1 });
+  await page.type('Then commit');
+  await page.press('Set aside for later');
+  await page.press('Into the box');
+
+  await page.reload();
+
+  const told = page.viewer.asked('POST /api/later').map(({ body }) => (isRecord(body.change) ? body.change.action : undefined));
+  assert.deepEqual(told, ['add', 'add', 'remove']);
+  assert.deepEqual([page.box().text, page.texts('.later-text')], ['Then commit', []]);
 });
 
 test('Only what was typed since a prompt went is set aside while it is on its way', async (t) => {
@@ -398,3 +454,43 @@ test('A prompt that waited and is refused in plain words is told so, not sent ag
   assert.equal(sent(page).length, 1);
   assert.deepEqual(page.texts('.composer-waiting-row.refused .composer-waiting-text'), ['Run the tests']);
 });
+
+/** What the browser has for a page that asks for the clipboard. @param {{ readText: () => Promise<string> } | undefined} clipboard */
+const browserHas = (clipboard) => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
+
+// the browser may ask its reader first
+test('Paste pressed, a prompt does not go before what the clipboard holds is in it, however late that comes', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  browserHas({ readText: () => new Promise((resolve) => setTimeout(() => resolve("last month's totals"), 3000)) });
+  await page.type('Fix ');
+  await page.press('Paste from the clipboard');
+
+  for (const button of ['Send', 'Set aside for later']) await page.press(button);
+  await page.key('Enter');
+  const meanwhile = [sent(page), page.texts('.later-text'), page.box().text];
+  await page.passes(3000);
+  await page.key('Enter');
+
+  assert.deepEqual([meanwhile, sent(page), page.box().text], [[[], [], 'Fix '], [[checkout.id, "Fix last month's totals"]], '']);
+});
+
+for (const { how, clipboard, ms = 0 } of [
+  { how: 'that the browser keeps from the page', clipboard: { readText: () => Promise.reject(new DOMException('Read permission denied.', 'NotAllowedError')) } },
+  { how: 'that a page not secure does not have', clipboard: undefined },
+  { how: 'with no words in it', clipboard: { readText: async () => '' } },
+  { how: 'that does not come for a minute', clipboard: { readText: () => new Promise(() => undefined) }, ms: 60_000 },
+]) {
+  test(`A clipboard ${how} is told of, and the prompt goes without it`, async (t) => {
+    const page = await openPage(t, knows, atCheckout);
+    browserHas(clipboard);
+    await page.type('Run the tests');
+
+    await page.press('Paste from the clipboard');
+    await page.passes(ms);
+    const told = page.texts('.composer-status').join();
+    await page.key('Enter');
+
+    assert.match(told, /clipboard/);
+    assert.deepEqual(sent(page), [[checkout.id, 'Run the tests']]);
+  });
+}

@@ -7,7 +7,14 @@ Object.assign(globalThis, { window, document: window.document, matchMedia: () =>
 const { createPasteButton } = await import('../public/view/paste-button.js');
 
 /** One thing on the clipboard, by the formats it is in. @param {Readonly<Record<string, string>>} formats */
-const thing = (formats) => ({ types: Object.keys(formats), getType: async (/** @type {string} */ type) => new Blob([formats[type] ?? ''], { type }) });
+const thing = (formats) => ({
+  types: Object.keys(formats),
+  async getType(/** @type {string} */ type) {
+    const content = formats[type];
+    if (content === undefined) throw new DOMException(`The type ${type} was not found`, 'NotFoundError');
+    return new Blob([content], { type });
+  },
+});
 
 /**
  * The button over a clipboard, and what the box gets of it.
@@ -18,6 +25,7 @@ function buttonOver(clipboard) {
   /** @type {(string | string[])[]} */
   const got = [];
   const button = createPasteButton({
+    holdPlace: () => () => undefined,
     onWords: (words) => got.push(words),
     onPictures: (pictures) => got.push(pictures.map(({ name, type }) => `${name}, ${type}`)),
     onRefused: (why) => got.push(why),
@@ -33,6 +41,7 @@ const clipboards = /** @type {const} */ ([
   ['a picture copied from a page, its address beside it', { read: async () => [shot] }, [['pasted.png, image/png']]],
   ['several things: the first words, and all the pictures', { read: async () => [shot, words, photo, more] }, ['Run the tests', ['pasted.png, image/png', 'pasted.jpeg, image/jpeg']]],
   ['nothing', { read: async () => [] }, ['The clipboard holds nothing to paste.']],
+  ['words marked up alone, and plain ones after them', { read: async () => [thing({ 'text/html': '<b>Run</b>' }), words] }, ['Run the tests']],
   ['words, in a browser that hands over no more', { readText: async () => 'Run the tests' }, ['Run the tests']],
 ]);
 for (const [what, clipboard, gets] of clipboards) {
@@ -63,4 +72,15 @@ test('What the clipboard gives once the box is gone from the page goes nowhere',
   await settled();
 
   assert.deepEqual(got, []);
+});
+
+test('A clipboard that has come is waited for no more', async () => {
+  const { element } = buttonOver({ read: async () => [words] });
+  const running = () => process.getActiveResourcesInfo().filter((one) => one === 'Timeout').length;
+  const before = running();
+
+  element.click();
+  await settled();
+
+  assert.equal(running(), before);
 });

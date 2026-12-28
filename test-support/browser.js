@@ -1,7 +1,6 @@
 // The browser a page under test is opened in: what a browser has and jsdom lacks, as much of it as the page asks for, and
 // what it keeps from one page to the next — its storage, its databases, its service worker.
 import { giveDialogs } from './browser-dialogs.js';
-import { createBrowserLocks } from './browser-locks.js';
 import { layOutFeeds } from './feed-layout.js';
 import { giveVoice } from './voice-line.js';
 
@@ -93,8 +92,6 @@ export function createBrowser(device, kept = {}) {
       Object.assign(window.URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: nothing });
       const worker = { postMessage: (/** @type {unknown} */ data) => void toldWorker.push(data) };
       Object.defineProperty(window.navigator, 'serviceWorker', { value: { controller: worker, register: async () => undefined } });
-      // none is held as a page opens: the one before it, gone, has let go of its own
-      Object.defineProperty(window.navigator, 'locks', { value: createBrowserLocks() });
       const openedAt = now();
       const measured = { now: () => now() - openedAt, getEntriesByType: () => [] };
       Object.defineProperty(window, 'performance', { value: { ...measured, setResourceTimingBufferSize: nothing, clearResourceTimings: nothing } });

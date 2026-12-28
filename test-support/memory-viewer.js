@@ -232,20 +232,34 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   const notAsking = inTerminal(() => ({ ok: false, error: 'no-dialog' }));
   /** What was typed into the terminal of each session and its agent has not taken yet. @type {Map<string, readonly string[]>} */
   const typed = new Map();
-  /** The ids the prompts typed were sent under. */
-  const typedUnder = new Set();
+  /** What came of the prompts typed and of those given back, by their sessions and the ids they were told under (server/told-once.js). @type {Map<string, object>} */
+  const outcomes = new Map();
+  /** @param {string} session @param {unknown} id */
+  const keyOf = (session, id) => `${session} ${id}`;
+  const isBack = { ok: true, isBack: true };
   /** The phrases sent, counted. @type {readonly import('../public/model/phrases.js').Phrase[]} */
   let phrases = [];
-  const send = inTerminal((pane, session, { text, id, now: isQueueToGo, phrase }) => {
+  const type = inTerminal((pane, session, { text, id, now: isQueueToGo, phrase }) => {
     const done = { ok: true, pane };
     if (typeof text !== 'string' || text === '') return isQueueToGo === true ? done : { ok: false, error: 'empty' };
-    // one sent again under its id, the answer to it lost on the way, is typed once
-    if (typedUnder.has(id)) return done;
-    if (id !== undefined) typedUnder.add(id);
+    if (id !== undefined) outcomes.set(keyOf(session, id), done);
     typed.set(session, [...(typed.get(session) ?? []), text]);
     const sent = phrase === false ? undefined : phraseOf(text);
     if (sent !== undefined) phrases = withPhraseSent(phrases, sent, now());
     return done;
+  });
+  /** One sent again under its id, the answer to it lost on the way, is typed once. */
+  const send = ofSession((session, asked) => {
+    const { id, refusalStands } = asked.body;
+    const answer = outcomes.get(keyOf(session, id)) ?? type(asked);
+    if (refusalStands === true && isRecord(answer) && answer.ok === false) outcomes.set(keyOf(session, id), isBack);
+    return answer;
+  });
+  const giveBack = ofSession((session, { body: { id } }) => {
+    if (typeof id !== 'string') return undefined;
+    const outcome = outcomes.get(keyOf(session, id)) ?? isBack;
+    outcomes.set(keyOf(session, id), outcome);
+    return outcome;
   });
   /**
    * A session rewound to before a prompt, its message given back: what came from there on is told of no more, and the
@@ -305,6 +319,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     'GET /api/tabs/endings': endings,
     'GET /api/phrases': () => topPhrases(phrases, 10).map(({ text, count }) => ({ text, count })),
     'POST /api/send': send,
+    'POST /api/send/back': giveBack,
     'POST /api/rewind': rewind,
     'POST /api/interrupt': inTerminal((pane) => ({ ok: true, pane })),
     'POST /api/queue/back': inTerminal(() => ({ ok: false, error: 'empty' })),

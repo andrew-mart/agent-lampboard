@@ -41,6 +41,9 @@ const cutPace = { pollMs: 250, giveUpMs: 15 * 60_000 };
 /** How often a reply that is waited for shows that it is still coming. */
 const keepAliveMs = 15_000;
 
+/** What is told of a prompt that was refused for good, or taken back into a box: nothing is typed under the id it went by any more. */
+const isBack = /** @type {const} */ ({ ok: true, isBack: true });
+
 /** @type {readonly import('../rewind.js').RewindAction[]} */
 const rewindActions = ['both', 'conversation', 'code', 'summarize-from', 'summarize-up-to'];
 
@@ -73,6 +76,7 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
       get: { '/api/live': sendLive },
       post: {
         '/api/send': takePrompt,
+        '/api/send/back': giveBack,
         '/api/interrupt': interrupt,
         '/api/input/clear': async ({ session, response }) => sendJson(response, await composer.clearInput(session)),
         // a Codex side conversation archived, as Codex archives it (composer.js: archiveSide)
@@ -81,9 +85,9 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
         '/api/queue/back': async ({ session, body, response }) => {
           return sendJson(response, await composer.takeBackQueue(session, text(fieldsOf(body).shown)));
         },
-        // a page put the prompt cut short back into its box: no other page puts it there again
-        '/api/cut-taken': ({ session, response }) => {
-          cuts.take(session);
+        // a page put the prompt cut short back into its box: no other page puts it there again. One of an older version names none
+        '/api/cut-taken': ({ session, body, response }) => {
+          cuts.take(session, text(fieldsOf(body).id) ?? cuts.held(session)?.id);
           return sendJson(response, { ok: true });
         },
         '/api/rewind': rewind,
@@ -97,10 +101,13 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
   async function sendLive({ session, response }) {
     const live = await composer.liveState(session);
     const held = cuts.held(session);
-    return sendJson(response, held === undefined ? live : { ...live, cut: { text: held.text, lost: held.cut.lost, after: held.cut.after } });
+    return sendJson(response, held === undefined ? live : { ...live, cut: { id: held.id, text: held.text, lost: held.cut.lost, after: held.cut.after } });
   }
 
-  /** @param {ToldOfSession} told — { text, images?, uploads?, throughFile?, now?, phrase?, id? } */
+  /**
+   * @param {ToldOfSession} told — { text, images?, uploads?, throughFile?, now?, phrase?, id?, refusalStands? }; refusalStands: one
+   *   refused is not typed under its id any more, though it is told again
+   */
   async function takePrompt({ session, body, response }) {
     const fields = fieldsOf(body);
     const attached = parseImages(fields.images);
@@ -123,7 +130,32 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
       });
     // one sent again under the id it went by — its reply lost while the page was out of reach — is typed once
     const id = text(fields.id);
-    return sendJson(response, id === undefined ? await send() : await promptsSent.once(session, id, send));
+    if (id === undefined) return sendJson(response, await send());
+    const outcome = await promptsSent.once(session, id, send);
+    if (outcome.ok || fields.refusalStands !== true) return sendJson(response, outcome);
+    const since = await letGoOf(session, id);
+    return sendJson(response, 'isBack' in since ? outcome : since);
+  }
+
+  /**
+   * A prompt that its page takes back into the box, not knowing whether it was typed.
+   * @param {ToldOfSession} told — { id }
+   */
+  async function giveBack({ session, body, response }) {
+    const id = text(fieldsOf(body).id);
+    return id === undefined ? refuse(response, 400, 'No prompt named to give back') : sendJson(response, await letGoOf(session, id));
+  }
+
+  /**
+   * Nothing is typed under an id any more: the prompt goes under another one, if at all, and a request for it under this may be on
+   * its way still. If it was typed, it is told as it went.
+   * @param {string} session @param {string} id
+   */
+  async function letGoOf(session, id) {
+    const letGo = () => promptsSent.once(session, id, async () => isBack);
+    const outcome = await letGo();
+    // refused, it was being typed just then
+    return outcome.ok ? outcome : letGo();
   }
 
   /**

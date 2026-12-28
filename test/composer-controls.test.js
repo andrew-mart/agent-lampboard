@@ -93,6 +93,7 @@ function viewOf(t, { agent = 'claude', isTouch = false, placeOf = () => undefine
 }
 
 const prompt = { id: 'p1', text: 'Then commit', at: '2026-11-10T12:00:00.000Z' };
+const inLine = { ...prompt, how: {} };
 /** The buttons over the box and in it, whose, with what in the box, and what each asks of it. */
 const buttons = /** @type {const} */ ([
   ['claude', { text: 'Run the tests' }, idle, '.composer-send', ['send']],
@@ -105,8 +106,8 @@ const buttons = /** @type {const} */ ([
   ['codex', { queued: ['Then commit'] }, busy, '.composer-queued-edit', ['takeBackQueue']],
   ['claude', { later: [prompt] }, idle, '.later-into', ['takeLater', prompt]],
   ['claude', { later: [prompt] }, idle, '.later-send', ['sendLater', prompt]],
-  ['claude', { waiting: [{ ...prompt, refused: 'Not now.' }] }, idle, '.composer-waiting-again', ['sendWaitingAgain', 'p1']],
-  ['claude', { waiting: [prompt] }, idle, '.composer-waiting-back', ['takeWaiting', 'p1']],
+  ['claude', { waiting: [{ ...inLine, refused: 'Not now.' }] }, idle, '.composer-waiting-again', ['sendWaitingAgain', 'p1']],
+  ['claude', { waiting: [inLine] }, idle, '.composer-waiting-back', ['takeWaiting', 'p1']],
   ['claude', { sideQuestion: { question: 'Which clock?', answer: 'A real one.' } }, idle, '.side-answer-close', ['closeSideQuestion']],
   ['claude', { sideQuestion: { question: 'Which clock?', answer: undefined, refused: 'Not now.' } }, idle, '.side-answer-again', ['askAgain']],
   ['claude', {}, ended, '.composer-reopen', ['reopen']],
@@ -148,7 +149,7 @@ test('An upload is given up by its cross; the pictures going stand in the box be
   view.press('.attachment-remove');
 
   const upload = { done: 0, total: 1, percent: 0, loadedBytes: 0, totalBytes: 3, bytesPerSec: 0 };
-  view.drawnAs({ sending: { text: 'Look at this', images: [first], upload }, images: [second] });
+  view.drawnAs({ sending: { id: 'p1', text: 'Look at this', images: [first], upload }, images: [second] });
   const going = [locked(), tiles()[0] === tile];
   view.press('.composer-upload-cancel');
   view.drawnAs({ images: [second] });
@@ -318,7 +319,7 @@ test('A picture pasted on a phone does not bring its keyboard up', (t) => {
 
 test('What has not changed is not drawn anew: the button under the finger stays', (t) => {
   const view = viewOf(t);
-  const held = { waiting: [prompt], later: [prompt], sideQuestion: { question: 'Which clock?', answer: 'A real one.' }, answered: [] };
+  const held = { waiting: [inLine], later: [prompt], sideQuestion: { question: 'Which clock?', answer: 'A real one.' }, answered: [] };
   view.drawnAs(held);
   const parts = () => ['.composer-waiting-back', '.later-into', '.side-answer-text'].map(view.find);
   const before = parts();
@@ -375,19 +376,50 @@ for (const [agent, live, controls] of offered) {
 
 test('One that waits says how it stands: refused, it can be sent again; on its way, it cannot be taken back', (t) => {
   const view = viewOf(t);
-  view.drawnAs({ waiting: [{ ...prompt, id: 'p1', isGoing: true }, { ...prompt, id: 'p2' }, { ...prompt, id: 'p3', refused: 'The session is no longer running.' }] });
+  view.drawnAs({
+    waiting: [
+      { ...inLine, id: 'p1', isGoing: true },
+      { ...inLine, id: 'p2', after: 'p1' },
+      { ...inLine, id: 'p3', refused: 'The session is no longer running.' },
+      { ...inLine, id: 'p4', after: 'p0' },
+      { ...inLine, id: 'p5', told: { lastInFeed: undefined } },
+    ],
+  });
 
   const rows = [...window.document.querySelectorAll('.composer-waiting-row')].map((row) => {
-    const [again, back] = [row.querySelector('.composer-waiting-again'), row.querySelector('.composer-waiting-back')];
-    assert.ok(again instanceof window.HTMLButtonElement && back instanceof window.HTMLButtonElement);
-    return [row.querySelector('.composer-waiting-state')?.textContent, !again.hidden, !back.disabled, row.classList.contains('refused')];
+    const canPress = [...row.querySelectorAll('button')].filter(({ hidden, disabled }) => !hidden && !disabled);
+    return [row.querySelector('.composer-waiting-state')?.textContent, canPress.map(({ textContent }) => textContent), row.classList.contains('refused')];
   });
 
   assert.deepEqual(rows, [
-    ['Goes now…', false, false, false],
-    ['Waits to be sent', false, true, false],
-    ['The session is no longer running.', true, true, true],
+    ['Goes now…', [], false],
+    ['Goes after the one before it', ['Back to the box'], false],
+    ['The session is no longer running.', ['Send again', 'Back to the box'], true],
+    ['Waits to be sent', ['Back to the box'], false],
+    ['Sent, and not answered yet', ['Back to the box'], false],
   ]);
+  assert.equal(view.find('.composer-waiting').hidden, false);
+});
+
+test('A prompt that waits is told with its images; one whose images did not all come can be sent without them, if it has words', (t) => {
+  const view = viewOf(t);
+  view.drawnAs({
+    waiting: [
+      { ...inLine, id: 'p1', uploads: ['one.png'] },
+      { ...inLine, id: 'p2', text: '', uploads: ['one.png', 'two.png'], refused: 'Not now.' },
+      { ...inLine, id: 'p3', picturesToCome: true },
+      { ...inLine, id: 'p4', text: '', picturesToCome: true },
+    ],
+  });
+
+  const rows = [...window.document.querySelectorAll('.composer-waiting-row')].map((row) => {
+    const again = row.querySelector('.composer-waiting-again');
+    assert.ok(again instanceof window.HTMLButtonElement);
+    return [...['.composer-waiting-text', '.composer-waiting-state'].map((part) => row.querySelector(part)?.textContent), !again.hidden];
+  });
+
+  const notAll = 'Its images are not all with the viewer: they go up from another page, or went with it.';
+  assert.deepEqual(rows, [['Then commit · 1 image', 'Waits to be sent', false], ['2 images', 'Not now.', true], ['Then commit', notAll, true], ['Images', notAll, false]]);
 });
 
 test('The button that sends tells how a prompt goes, on hover too', (t) => {
@@ -411,7 +443,7 @@ test('Pictures being read, or going up, are told in the row of the buttons, one 
   const pill = view.find('.composer-upload');
   const upload = { done: 1, total: 2, percent: 50, loadedBytes: 3, totalBytes: 6, bytesPerSec: 0 };
 
-  const seen = [{}, { reading: { done: 0, total: 1 } }, { reading: { done: 1, total: 4 } }, { sending: { text: '', images: [], upload } }].map((held) => {
+  const seen = [{}, { reading: { done: 0, total: 1 } }, { reading: { done: 1, total: 4 } }, { sending: { id: 'p1', text: '', images: [], upload } }].map((held) => {
     view.drawnAs(held);
     const bar = pill.querySelector('progress');
     return pill.hidden ? 'nothing' : [pill.querySelector('.composer-upload-label')?.textContent, bar?.value, view.find('.composer-upload-cancel').hidden];
@@ -561,7 +593,7 @@ test('What cannot be done now cannot be pressed', (t) => {
   const held = { text: 'Run the tests', queued: ['Then commit'] };
   const seen = [];
 
-  for (const change of [{}, { wasCut: true, sending: { text: 'Go on', images: [], upload: undefined } }, { sideQuestion: { question: 'Which clock?', answer: undefined } }, { isStopping: true }]) {
+  for (const change of [{}, { wasCut: true, sending: { id: 'p1', text: 'Go on', images: [], upload: undefined } }, { sideQuestion: { question: 'Which clock?', answer: undefined } }, { isStopping: true }]) {
     view.drawnAs({ ...held, ...change }, busy);
     seen.push(disabled());
   }

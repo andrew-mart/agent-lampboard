@@ -86,6 +86,6 @@ test('composer_Should_OfferToResumeHereOrInNewTab_When_ItsTabWentOnWithAnotherCo
     claude: { where: 'Its tab went on with Coupon codes', goTo: `#/${runningNow}`, buttons: ['Resume here', 'New tab'] },
     codex: { where: 'Its tab went on with Coupon codes', goTo: `#/${runningNow}`, buttons: ['New tab'] },
     codexNow: ['New tab'],
-    posted: [{ path: '/api/send', body: { session: runningNow, id: resumed.body.id, text: `/resume ${sessionId}` } }],
+    posted: [{ path: '/api/send', body: { session: runningNow, id: resumed.body.id, text: `/resume ${sessionId}`, refusalStands: true } }],
   });
 });

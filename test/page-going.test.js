@@ -19,6 +19,13 @@ const pressing = (names) => async (page) => {
 /** A tab closed, one of a conversation. @param {Page} page */
 const closeTab = pressing(['tests', 'Close this tab', 'Close']);
 
+/** Codex is asked aside. @param {Page} page */
+const asksAside = async (page) => {
+  page.viewer.answers('POST /api/btw', { ok: true, side: aside.id });
+  await page.type('/btw Which clock?');
+  await page.key('Enter');
+};
+
 /** What the page goes to once it is there: what it is asked for with, from where, and the request that takes its time. */
 const ahead = [
   {
@@ -58,6 +65,7 @@ const ahead = [
     },
     request: 'POST /api/herdr/reopenSession',
   },
+  { what: 'the side conversation that Codex answers a question in', from: thread, ask: (/** @type {Page} */ page) => asksAside(page), request: 'POST /api/btw' },
   {
     what: 'the thread of a side conversation archived',
     from: aside,
@@ -79,6 +87,18 @@ for (const { what, from, ask, request } of ahead) {
     assert.deepEqual([page.address(), page.box().text], [`#/${icons.id}`, 'Larger, and in one colour']);
   });
 }
+
+test('The page stays with a reader who writes their next prompt while Codex opens the side conversation that it answers in', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${thread.id}` });
+  page.viewer.hold('POST /api/btw');
+  await asksAside(page);
+  await page.type('Then ');
+
+  await page.viewer.release('POST /api/btw');
+  await page.type('commit');
+
+  assert.deepEqual([page.address(), page.box().text], [`#/${thread.id}`, 'Then commit']);
+});
 
 test('The page stays with a reader who writes on, or slides the list in, while an agent told to quit does', async (t) => {
   const exit = pressing(['Show session details', 'Exit to the terminal', 'Press again to exit']);

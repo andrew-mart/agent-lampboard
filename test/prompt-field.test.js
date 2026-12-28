@@ -136,6 +136,17 @@ test('A prompt changed in its middle while it is on its way is the words of the 
   assert.equal(input.selectionStart, 'Run them too, '.length);
 });
 
+test('Words typed among those of a prompt on its way are not taken for more of it, though they begin as the rest of it does', () => {
+  const { input, holds, type, box } = fieldOver();
+  type('Fix the total');
+  holds({ text: '', sending: { text: 'Fix the total' } });
+
+  input.setSelectionRange(8, 8);
+  type('totals and the ');
+
+  assert.equal(box().text, 'Fix the totals and the total');
+});
+
 test('The cursor of a reader who changed a prompt on its way stays at the end of the words, if it is there', () => {
   const { input, holds, type } = fieldOver();
   type('Run the tests');
@@ -148,6 +159,28 @@ test('The cursor of a reader who changed a prompt on its way stays at the end of
   holds({ sending: undefined });
 
   assert.deepEqual([input.selectionStart, input.selectionEnd], [input.value.length, input.value.length]);
+});
+
+test('The cursor stays where it is among the words typed since a prompt was sent, after it or before it, as that is taken or comes back', () => {
+  const seen = [];
+  for (const isBefore of [false, true]) {
+    for (const comesBack of [false, true]) {
+      const { input, holds, type, box } = fieldOver();
+      type('Run the tests');
+      holds({ text: '', sending: { text: 'Run the tests' } });
+      if (isBefore) input.setSelectionRange(0, 0);
+      type('Then comit ');
+      const mended = input.value.indexOf('it ');
+      input.setSelectionRange(mended, mended);
+
+      holds({ sending: undefined, text: `${comesBack ? 'Run the tests\n\n' : ''}${box().text}` });
+      type('m');
+      seen.push(input.value);
+    }
+  }
+
+  const [taken, back] = ['Then commit ', 'Run the tests\n\nThen commit '];
+  assert.deepEqual(seen, [taken, back, taken, back]);
 });
 
 test('A prompt that comes back refused is in the field once, before what was typed meanwhile', () => {

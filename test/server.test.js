@@ -457,6 +457,55 @@ test('send_Should_TypePromptOnce_When_SentAgainUnderItsId', async (t) => {
   );
 });
 
+// A page takes a prompt back into its box: from then on it may be sent from there, so nothing is typed under the id it went by,
+// a request for it that was long on its way, or another tab's, notwithstanding
+test('A prompt taken back is not typed any more under its id, whether it was told before or not; one that was typed is told as it went', async (t) => {
+  const { port, calls } = await withServer(t, { refused: 'Drop it all' });
+  /** @param {string} address @param {object} told */
+  const tell = async (address, told) => JSON.parse((await post(port, address, pageHeaders(port), JSON.stringify({ session: sessionId, ...told }))).body);
+
+  const typed = await tell('/api/send', { id: 'p-1', text: 'Go on' });
+  const backs = [await tell('/api/send/back', { id: 'p-1' }), await tell('/api/send/back', { id: 'p-2' })];
+  const late = [await tell('/api/send', { id: 'p-2', text: 'Never mind' }), await tell('/api/send/back', { id: 'p-2' })];
+  const refused = await tell('/api/send', { id: 'p-3', text: 'Drop it all', refusalStands: true });
+  const again = await tell('/api/send', { id: 'p-3', text: 'Go on then' });
+  const unnamed = await post(port, '/api/send/back', pageHeaders(port), JSON.stringify({ session: sessionId }));
+
+  const isBack = { ok: true, isBack: true };
+  assert.deepEqual([backs, late], [[typed, isBack], [isBack, isBack]]);
+  assert.deepEqual([refused, again], [{ ok: false, error: 'not-typed' }, isBack]);
+  assert.deepEqual(calls, [['send', sessionId, 'Go on'], ['send', sessionId, 'Drop it all']]);
+  assert.equal(unnamed.status, 400);
+});
+
+test('A prompt taken back while it is being typed is told as it went; refused just then, it is not typed any more', async (t) => {
+  /** @type {readonly import('../server/composer.js').SendOutcome[]} */
+  const outcomes = [{ ok: true, pane: 'w3D:p1' }, { ok: false, error: 'not-typed' }];
+  for (const outcome of outcomes) {
+    let typed = 0;
+    /** @type {() => void} */
+    let isTyped = () => undefined;
+    const typing = new Promise((done) => (isTyped = () => done(undefined)));
+    const send = async () => {
+      typed += 1;
+      await typing;
+      return outcome;
+    };
+    const { port } = await withServer(t, { terminal: { send } });
+    /** @param {string} address */
+    const tell = async (address) => JSON.parse((await post(port, address, pageHeaders(port), JSON.stringify({ session: sessionId, id: 'p-1', text: 'Go on' }))).body);
+
+    const sending = tell('/api/send');
+    while (typed === 0) await new Promise((done) => setImmediate(done));
+    const takingBack = tell('/api/send/back');
+    isTyped();
+    const told = [await sending, await takingBack];
+    await tell('/api/send');
+
+    assert.deepEqual([told[1], typed], [outcome.ok ? told[0] : { ok: true, isBack: true }, 1]);
+  }
+});
+
 // Sent now — Ctrl+Enter on the page while Claude works — the text and what waits in the queue go at once, an empty box
 // sending the queue alone
 test('send_Should_SendNow_WhenPageAsks', async (t) => {
@@ -1366,9 +1415,25 @@ test('send_Should_StopClaudeAndHoldThePromptWhole_When_ClaudeCodeWritesItDownCut
   await appendFile(file, promptLine('u2', [first, third].join('\n')));
   const held = await cutHeldSoon(base, sessionId);
   const stopped = calls.filter(([call]) => call === 'interrupt').length;
-  const taken = await post(port, '/api/cut-taken', pageHeaders(port), JSON.stringify({ session: sessionId }));
+  const { id } = held;
+  const another = await post(port, '/api/cut-taken', pageHeaders(port), JSON.stringify({ session: sessionId, id: 'another' }));
+  const isHeldStill = (await cutHeld(base, sessionId)) !== undefined;
+  const taken = await post(port, '/api/cut-taken', pageHeaders(port), JSON.stringify({ session: sessionId, id }));
 
-  assert.deepEqual({ held, stopped, taken: taken.status, after: await cutHeld(base, sessionId) }, { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1, taken: 200, after: undefined });
+  assert.deepEqual({ held, stopped }, { held: { id, text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 });
+  assert.deepEqual([another.status, isHeldStill, taken.status, await cutHeld(base, sessionId)], [200, true, 200, undefined]);
+});
+
+test('A page of an older version, which does not say which prompt cut short it took, took the one it was told of', async (t) => {
+  const { base, port, file } = await withServer(t);
+  const [first, second, third] = longLines;
+  await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: [first, second, third].join('\n') }));
+  await appendFile(file, promptLine('u2', [first, third].join('\n')));
+  await cutHeldSoon(base, sessionId);
+
+  await post(port, '/api/cut-taken', pageHeaders(port), JSON.stringify({ session: sessionId }));
+
+  assert.equal(await cutHeld(base, sessionId), undefined);
 });
 
 /** Makes the line of a prompt that Claude Code writes down now. @param {string} uuid @param {string} text */
@@ -1386,7 +1451,7 @@ test('send_Should_StopClaudeAndHoldThePromptWhole_When_ItIsTheSessionsFirst', as
   await writeFile(join(root, 'D--dev-x', `${fresh}.jsonl`), promptWrittenNow('f1', [first, third].join('\n')));
   const held = await cutHeldSoon(base, fresh);
 
-  assert.deepEqual({ held, stopped: calls.filter(([call, session]) => call === 'interrupt' && session === fresh).length }, { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 });
+  assert.deepEqual({ held, stopped: calls.filter(([call, session]) => call === 'interrupt' && session === fresh).length }, { held: { id: held.id, text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 });
 });
 
 // A fork's transcript is made with its first prompt, and begins with its parent's conversation. An old prompt there may be a
@@ -1436,7 +1501,7 @@ test('send_Should_StopAgyAndHoldThePromptWhole_When_AgyWritesItDownCutShort', as
 
   assert.deepEqual(
     { held, stopped: calls.filter(([call, session]) => call === 'interrupt' && session === id).length },
-    { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 },
+    { held: { id: held.id, text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 },
   );
 });
 

@@ -72,9 +72,9 @@ export const unsavedEvent = 'viewer:unsaved';
  * @typedef {object} ViewerStore
  * @property {() => string | undefined} name — that of the list the session has, as the viewer told it last
  * @property {() => Value} now — as it shows
- * @property {(change: Change, how?: { name?: string | undefined }) => Promise<ChangeOutcome>} change — made on what shows, and
- *   told to the viewer; how it went, once the viewer has answered. name: that of the list to change, if it is not the
- *   session's any more
+ * @property {(change: Change, how?: { name?: string | undefined, id?: string }) => Promise<ChangeOutcome>} change — made on what
+ *   shows, and told to the viewer; how it went, once the viewer has answered. name: that of the list to change, if it is not the
+ *   session's any more; id: the one it was told under before, by a page that is gone
  * @property {(name?: string) => Promise<boolean>} flush — what waits told at once: whether the viewer has all of it, or
  *   something waits on. What is to come after the changes made here waits for this. name: as for change
  * @property {(name?: string) => void} reload — read anew: it was changed in some other way. An answer to what was asked for or
@@ -264,7 +264,7 @@ function createHolder(key, kept) {
   const holder = {
     name: () => list.name,
     now: () => list.now(),
-    change: (change, { name } = {}) => (name === undefined ? list : listNamed(name)).change(change, holder),
+    change: (change, { name, id } = {}) => (name === undefined ? list : listNamed(name)).change(change, holder, id),
     flush: (name) => (name === undefined ? list : listNamed(name)).flush(),
     reload(name) {
       namedTurn = takeTurn();
@@ -322,8 +322,8 @@ function createHolder(key, kept) {
  * @property {string | undefined} name
  * @property {() => Value} now
  * @property {() => boolean} isTold — whether it shows what the viewer told, or what was changed here
- * @property {(change: Change, holder: Holder<Value, Change>) => Promise<ChangeOutcome>} change — holder: the session it is told
- *   as
+ * @property {(change: Change, holder: Holder<Value, Change>, id?: string) => Promise<ChangeOutcome>} change — holder: the session it
+ *   is told as; id: as in ViewerStore
  * @property {() => Promise<boolean>} flush
  * @property {(answered: Answered) => boolean} take — what the viewer answered takes the place of what it told before: whether
  *   it does, for it may come too late
@@ -352,16 +352,17 @@ function createHolder(key, kept) {
  * @template Value, Change
  * @param {Change} change
  * @param {Holder<Value, Change>} holder
+ * @param {string} [id]
  * @returns {Waiting<Value, Change>}
  */
-function waitingOf(change, holder) {
+function waitingOf(change, holder, id = newId()) {
   /** @type {(outcome: ChangeOutcome) => void} */
   let answered = () => undefined;
   /** @type {Promise<ChangeOutcome>} */
   const outcome = new Promise((resolve) => {
     answered = resolve;
   });
-  return { id: newId(), holder, change, outcome, answered };
+  return { id, holder, change, outcome, answered };
 }
 
 /**
@@ -487,11 +488,11 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
     name,
     now: () => value,
     isTold: () => value !== untold,
-    change(change, holder) {
+    change(change, holder, id) {
       // the first was told, and may be made already
       const last = waiting.length > 1 ? waiting.at(-1) : undefined;
       const joined = last?.holder === holder ? join?.(last.change, change) : undefined;
-      const next = last && joined ? { ...last, change: joined, before: last } : waitingOf(change, holder);
+      const next = last && joined ? { ...last, change: joined, before: last } : waitingOf(change, holder, id);
       waiting = [...(joined ? waiting.slice(0, -1) : waiting), next];
       holdOn();
       show();

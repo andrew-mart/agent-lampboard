@@ -29,6 +29,7 @@ const cases = /** @type {[string, Partial<Held>, string][]} */ ([
   ['words, a side question refused', { terminal: idle, text: 'Run it', sideQuestion: { question: 'Which clock?', answer: undefined, refused: 'Not now.' } }, 'type send sendQueue attach paste setAside drive'],
   ['words, a side question answered', { terminal: idle, text: 'Run it', sideQuestion: { question: 'Which clock?', answer: 'This one.' } }, 'type send sendQueue attach paste setAside drive'],
   ['words, pictures being read', { terminal: idle, text: 'Run it', reading: { done: 0, total: 1 } }, 'type attach paste setAside drive'],
+  ['words, the clipboard to come', { terminal: idle, text: 'Run it', pasting: 1 }, 'type attach paste drive'],
   ['words, the agent asking something', { terminal: asks, text: 'Run it' }, ''],
   ['words, the session not running', { terminal: ended, text: 'Run it' }, ''],
   ['words, the viewer out of reach: they wait', { terminal: outOfReach, text: 'Run it' }, 'type send sendQueue paste'],

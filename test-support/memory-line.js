@@ -14,8 +14,9 @@ const turnsAtMost = 8;
 export const pingEveryMs = 15_000;
 
 /**
- * @typedef {{ request: string, query: Readonly<Record<string, string>>, body: Readonly<Record<string, unknown>> }} Asked — what
- *   the page asked the viewer; request: its method and path, "GET /api/sessions"
+ * @typedef {{ request: string, query: Readonly<Record<string, string>>, body: Readonly<Record<string, unknown>>, changeId?: string }} Asked —
+ *   what the page asked the viewer; request: its method and path, "GET /api/sessions"; changeId: of a change, the id that it is
+ *   made once under
  * @typedef {(asked: Asked) => unknown} Reply — what the viewer answers: JSON or a refusal; nothing where it cannot read
  *   what it is asked, which the server refuses in plain words (server/app.js)
  */
@@ -229,11 +230,13 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
       const ask = async (address, { method = 'GET', body, headers, signal }) => {
         const url = new URL(address, origin);
         const isTaken = method === 'GET' || isFromThePage(new Headers(headers));
+        const changeId = new Headers(headers).get('X-Viewer-Change');
         /** @type {Asked} */
         const one = {
           request: `${method} ${pathOf(url)}`,
           query: Object.fromEntries(url.searchParams),
           body: body === undefined ? {} : JSON.parse(String(body)),
+          ...(changeId === null ? {} : { changeId }),
         };
         if (isInReach && isTaken) asked.push(one);
         await onItsWay();

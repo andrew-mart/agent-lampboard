@@ -321,54 +321,6 @@ test('composer_Should_ShowUploadProgressInItsRowOfButtons', async (t) => {
   assert.deepEqual({ shown: shown !== null, inRow: shown?.closest('.composer-box .composer-bar') instanceof window.HTMLElement }, { shown: true, inRow: true });
 });
 
-test('composer_Should_ReuploadMissingFilesOnce_When_SendReturns409MissingUploads', async (t) => {
-  let sendCount = 0;
-  let uploadCount = 0;
-  /** @type {number[]} */
-  const uploadedSizes = [];
-  /** @type {unknown[]} */
-  const sendBodies = [];
-
-  const { composer, cleanup } = await mountComposer(async (path, init) => {
-    if (path === '/api/upload') {
-      uploadCount++;
-      const body = init?.body;
-      const size = body instanceof window.Blob ? body.size : body instanceof Blob ? body.size : 0;
-      uploadedSizes.push(size);
-      return new Response(JSON.stringify({ ok: true, name: `20261126_135000-r${uploadCount}s${size}.png` }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    }
-    if (path === '/api/send') {
-      sendCount++;
-      const body = JSON.parse(String(init?.body));
-      sendBodies.push(body);
-      if (sendCount === 1) {
-        return new Response(JSON.stringify({ ok: false, error: 'missing-uploads', missing: [body.uploads[0]] }), { status: 409, headers: { 'Content-Type': 'application/json' } });
-      }
-      return new Response(JSON.stringify({ ok: true, pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    }
-    return new Response('{}', { status: 200 });
-  });
-  t.after(cleanup);
-
-  attachFiles(composer.element, makeFiles(2));
-  await settle(40);
-  const sendBtn = composer.element.querySelector('.composer-send');
-  assert.ok(sendBtn instanceof window.HTMLButtonElement);
-  sendBtn.click();
-  await waitUntil(() => sendBodies.length === 2);
-  await settle(20);
-
-  // 2 initial uploads + 1 re-upload for the missing first file = 3 uploads total
-  assert.equal(uploadedSizes.length, 3);
-  assert.equal(uploadedSizes[2], 64);
-  assert.equal(sendBodies.length, 2);
-  const secondUploads = /** @type {Record<string, unknown>} */ (sendBodies[1]).uploads;
-  const firstUploads = /** @type {Record<string, unknown>} */ (sendBodies[0]).uploads;
-  assert.ok(Array.isArray(secondUploads) && Array.isArray(firstUploads));
-  assert.notEqual(secondUploads[0], firstUploads[0]);
-  assert.equal(secondUploads[1], firstUploads[1]);
-});
-
 test('composer_Should_ReportByteProgressThroughXmlHttpRequest_When_AvailableInBrowser', async (t) => {
   /** @type {number[]} */
   const seenPercents = [];

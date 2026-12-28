@@ -8,14 +8,13 @@ import { isRecord } from '../model/narrow.js';
 import { newId } from '../model/new-id.js';
 import { redraw } from '../model/terminal.js';
 import { refusalIn, tellViewer, viewerBackEvent, whyPartIsMissing } from './ask-viewer.js';
+import { readClipboard } from './clipboard.js';
 import { h } from './dom.js';
 import { createKeyBar } from './key-bar.js';
 import { createRetry } from './retry.js';
 
 /** How long the viewer is waited for to take keys: a phone may lose the request under way, and nothing comes of it. */
 const keysTakenMs = 10_000;
-/** How long the browser is waited for to hand the clipboard over: it may ask its reader first. */
-const clipboardMs = 60_000;
 /** How long the keys pressed after Paste wait for it: as long as they do for a command of the page's (server/terminal.js). */
 const behindPasteMs = 1000;
 /** An EventSource's readyState once the browser has let go of it for good. */
@@ -330,7 +329,7 @@ function createKeySender(pane) {
       isBegun = true;
       if (areLost) return;
       // asked for now, not in its turn: Safari and Firefox let a page read it only right after a press
-      add(readClipboard().then((words) => ({ words, at: performance.now() })));
+      add(clipboardWords().then((words) => ({ words, at: performance.now() })));
     },
     watchLoss(onLost) {
       tellLoss = onLost;
@@ -345,14 +344,7 @@ function createKeySender(pane) {
  * The words the clipboard holds, as a terminal takes them pasted: its lines end as Enter ends one.
  * @returns {Promise<string | undefined>} — undefined: there are none, or the browser keeps them from the page
  */
-async function readClipboard() {
-  /** @type {Promise<undefined>} */
-  const tooLate = new Promise((resolve) => setTimeout(() => resolve(undefined), clipboardMs));
-  try {
-    const words = await Promise.race([navigator.clipboard.readText(), tooLate]);
-    return words === '' ? undefined : words?.replace(/\r?\n/g, '\r');
-  } catch {
-    // refused; and a page that is not secure has no clipboard
-    return undefined;
-  }
+async function clipboardWords() {
+  const { words } = await readClipboard().catch(() => ({ words: undefined }));
+  return words?.replace(/\r?\n/g, '\r');
 }

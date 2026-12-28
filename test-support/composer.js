@@ -4,14 +4,12 @@ import { createPhraseCount } from '../public/model/phrases.js';
 import { createComposer } from '../public/view/composer-view.js';
 import { createPromptBoxes } from '../public/view/prompt-box.js';
 import { createVoiceDock } from '../public/view/voice.js';
-import { createBrowserLocks } from './browser-locks.js';
 
 /** @typedef {import('../public/view/composer-view.js').ComposerParts} ComposerParts */
 
 const nothing = () => undefined;
 // Node's give no address to a picture of jsdom's
 Object.assign(URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: nothing });
-Object.defineProperty(navigator, 'locks', { configurable: true, value: createBrowserLocks() });
 
 /** The row of the phrases sent most, turned off. */
 const noPhrases = { count: createPhraseCount(async () => []), shown: () => false, watch: () => nothing };
@@ -20,7 +18,7 @@ const noPhrases = { count: createPhraseCount(async () => []), shown: () => false
  * The boxes of a page: they are gone with it, and a page opened anew has others.
  * @param {{ onSent?: (text: string) => void }} [page] - onSent: a prompt the terminal took
  */
-export const boxesOfPage = ({ onSent = nothing } = {}) => createPromptBoxes({ onTaken: (_session, text) => onSent(text), onSideOpened: nothing });
+export const boxesOfPage = ({ onSent = nothing } = {}) => createPromptBoxes({ onTaken: (_session, text) => onSent(text), lastInFeed: nothing, willLead: () => () => false });
 
 /**
  * The box of a session shown: Claude Code's unless told, on a page of its own unless its boxes are given.

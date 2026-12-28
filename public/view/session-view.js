@@ -17,6 +17,7 @@ import { modelName } from '../model/session-facts.js';
 import { parseSessionStatus } from '../model/session-status.js';
 import { keptEntries, lastActivityOf } from '../model/offline.js';
 import { queueAfter, waitingPrompts } from '../model/queue.js';
+import { lookFor, nothingSent, spaced } from '../model/sent-prompts.js';
 import { sentBubble, waitingBubble } from './waiting-bubble.js';
 import { createToolRow } from './tool-view.js';
 
@@ -89,8 +90,9 @@ import { createToolRow } from './tool-view.js';
  * @property {() => readonly HTMLElement[]} promptElements
  * @property {() => boolean} hasEarlier — the session opened with its latest part, the rest is not loaded
  * @property {() => Promise<void>} loadEarlier — more of it
- * @property {(text: string, sentAt: number) => void} expectPrompt — a prompt sent from the page, and when, ms: shown, as sent, until
- *   Claude Code writes it down
+ * @property {(text: string, lastInFeed: string | undefined) => void} expectPrompt — a prompt sent from the page: shown, as sent,
+ *   until Claude Code writes it down, which it may have done by now; lastInFeed: what lastPrompt gave before it could be typed
+ * @property {() => string | undefined} lastPrompt — the id of the prompt written down last, if one is
  * @property {() => void} forgetSent — those not written down let go of: the session's tab went on with another session — /clear, /new,
  *   /resume — they never will be
  * @property {() => void} forgetSentCommands — the slash commands among them, a dialog having opened in the terminal
@@ -127,10 +129,6 @@ const quickTails = { wide: 50, narrow: 20 };
  * tablet stood still for over a second at it, every fifteen seconds while an agent wrote.
  */
 const keepDelayMs = 120_000;
-/** The prompts written down that the page may yet be told it sent: so many, the latest. */
-const unheardOfKept = 20;
-/** The clocks of the reader's device and of the agent's computer are so far apart at most. */
-const clocksApartMs = 60_000;
 
 /**
  * @param {FeedToMount} options
@@ -367,9 +365,11 @@ export function mountSession({
     next.on('cursor', (data) => {
       // the copy held is not what the viewer says it sent, whatever went wrong: read anew
       if (copy.take('cursor', data) === 'out-of-step') readAnew();
+      else feed.allIn();
     });
     next.on('ready', () => {
       ready = true;
+      feed.allIn();
       empty.hidden = thread.childElementCount > 0;
       if (shown) {
         updating.hidden = true;
@@ -670,6 +670,7 @@ export function mountSession({
     hasEarlier: () => !earlier.hidden,
     loadEarlier,
     expectPrompt: feed.expect,
+    lastPrompt: feed.lastPrompt,
     forgetSent() {
       feed.forgetSent();
     },
@@ -863,26 +864,25 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
   });
   /** @type {import('../model/queue.js').Queue} */
   let queue = [];
-  /** Prompts sent from the page that Claude Code has not written down yet: each goes once it does. */
-  /** @type {string[]} */
-  const sent = [];
-  /**
-   * The latest it wrote down that the page had not said were sent, and when: it may hear only now that the terminal took one,
-   * the answer to a page before it having been lost.
-   * @type {{ text: string, at: number }[]}
-   */
-  const unheardOf = [];
+  /** The prompts sent from the page: those that Claude Code has not written down yet show as sent. */
+  let sent = nothingSent;
+  /** The prompts written down, as they stand in the feed. @type {import('../model/sent-prompts.js').WrittenPrompt[]} */
+  const prompts = [];
+  /** The one written down last, known while the feed is laid out anew too. @type {string | undefined} */
+  let lastPrompt;
+  /** The feed has all that it goes back to: it comes in parts, and a prompt sent is looked for in the whole of it. */
+  let isWhole = false;
   /** The waiting prompts on screen, to redraw them only when they change — entries come every few seconds. */
   let shownWaiting = '[]';
   const showWaiting = () => {
     const waiting = waitingPrompts(queue);
     // a sent one Claude Code queued shows as queued
     const queued = waiting.map(spaced);
-    const unwritten = sent.filter((text) => {
+    const unwritten = sent.unwritten.flatMap(({ text }) => {
       const at = queued.indexOf(spaced(text));
-      if (at === -1) return true;
+      if (at === -1) return [text];
       queued.splice(at, 1);
-      return false;
+      return [];
     });
     const key = JSON.stringify([waiting, unwritten]);
     if (key === shownWaiting) return;
@@ -890,25 +890,14 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
     waitingBox.replaceChildren(...waiting.map((prompt) => waitingBubble(prompt, hooks.queue)), ...unwritten.map((text) => sentBubble(text, hooks.program)));
     waitingBox.hidden = waiting.length + unwritten.length === 0;
   };
-  /** The prompts written down, by their ids — kept as the feed is laid out anew: a prompt coming again is no new one. */
-  /** @type {Set<string>} */
-  const writtenIds = new Set();
-  /**
-   * A prompt written down: the one sent as it was goes from the sent ones. A new one in their place — a sent one edited
-   * in the terminal before it went, Esc having brought it back to the box — lets them all go: they will not come as
-   * they were sent.
-   * @param {{ text: string, id: string, at: string }} prompt
-   */
-  const written = ({ text, id, at }) => {
-    const isNew = !writtenIds.has(id);
-    writtenIds.add(id);
-    const place = sent.findIndex((one) => spaced(one) === spaced(text));
-    if (place !== -1) sent.splice(place, 1);
-    else if (isNew) {
-      sent.length = 0;
-      unheardOf.push({ text: spaced(text), at: Date.parse(at) });
-      unheardOf.splice(0, unheardOf.length - unheardOfKept);
-    }
+  const lookForSent = () => {
+    if (isWhole) sent = lookFor(sent, prompts);
+    showWaiting();
+  };
+  /** @param {import('../model/sent-prompts.js').WrittenPrompt} prompt */
+  const written = ({ id, text }) => {
+    prompts.push({ id, text });
+    lastPrompt = id;
   };
   /** A call row and the group it sits in: the result arrives later and changes the group layout. */
   /** @type {Map<string, { row: import('./tool-view.js').ToolRow, group: ActivityGroup }>} */
@@ -1104,8 +1093,13 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       }
       for (const group of changed) group.refresh();
       changed.clear();
-      showWaiting();
+      lookForSent();
       return meta;
+    },
+    /** The feed has all that it goes back to: what comes from now on is written down after it. */
+    allIn() {
+      isWhole = true;
+      lookForSent();
     },
     /** The action display mode changed — rebuild the layout of every group. */
     relayout() {
@@ -1115,6 +1109,8 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       rowsLife.abort();
       rowsLife = new AbortController();
       thread.replaceChildren();
+      prompts.length = 0;
+      isWhole = false;
       tools.clear();
       groups.length = 0;
       changed.clear();
@@ -1130,17 +1126,19 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
     dispose: () => rowsLife.abort(),
     isWorking: () => working,
     lastActivity: () => lastActivity,
-    /** A prompt sent from the page, shown until Claude Code writes it down. @param {string} text @param {number} sentAt — ms */
-    expect(text, sentAt) {
-      const place = unheardOf.findIndex((one) => one.text === spaced(text) && one.at > sentAt - clocksApartMs);
-      // written down since it was sent: it stands in the feed
-      if (place !== -1) unheardOf.splice(place, 1);
-      else sent.push(text);
-      showWaiting();
+    /**
+     * A prompt sent from the page, shown until Claude Code writes it down: it may have by now.
+     * @param {string} text
+     * @param {string | undefined} lastInFeed — the prompt that stood last in the feed before it could be typed, by its id
+     */
+    expect(text, lastInFeed) {
+      sent = { ...sent, unwritten: [...sent.unwritten, { text, lastInFeed }] };
+      lookForSent();
     },
+    lastPrompt: () => lastPrompt,
     /** The prompts sent from the page and not written down, let go of: they never will be. */
     forgetSent() {
-      sent.length = 0;
+      sent = { ...sent, unwritten: [] };
       showWaiting();
     },
     /**
@@ -1148,8 +1146,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
      * them opened — /mcp, /model — and which writes it down only once it does something, if ever.
      */
     forgetSentCommands() {
-      const prompts = sent.filter((one) => !one.startsWith('/'));
-      sent.splice(0, sent.length, ...prompts);
+      sent = { ...sent, unwritten: sent.unwritten.filter(({ text }) => !text.startsWith('/')) };
       showWaiting();
     },
     /** The calls still waiting shown cut short while the agent is at its prompt, as waiting again once it works. @param {boolean} on */
@@ -1157,15 +1154,6 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       for (const { row } of tools.values()) row.cutShort(on);
     },
   };
-}
-
-/**
- * A prompt's text as it is compared: its spaces and line breaks as one space, none at its ends — and one after a shell
- * command's "!", which the terminal writes down whether it was typed or not.
- * @param {string} text
- */
-function spaced(text) {
-  return text.replace(/\s+/g, ' ').trim().replace(/^! ?/, '! ');
 }
 
 /**

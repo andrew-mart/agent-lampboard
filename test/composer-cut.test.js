@@ -30,7 +30,7 @@ test('composer_Should_PutThePromptClaudeGotCutShortBackWhole_Once', async (t) =>
         held = false;
         return new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
-      const live = { state: 'live', status: 'idle', pane: 'w1:p1', queued: [], ...(held ? { cut: { text: sent, lost: 28, after: 'month. 2. Round the' } } : {}) };
+      const live = { state: 'live', status: 'idle', pane: 'w1:p1', queued: [], ...(held ? { cut: { id: 'c1', text: sent, lost: 28, after: 'month. 2. Round the' } } : {}) };
       return new Response(JSON.stringify(live), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
@@ -52,7 +52,7 @@ test('composer_Should_PutThePromptClaudeGotCutShortBackWhole_Once', async (t) =>
     {
       box: `${sent}\n\nAnd archive it`,
       said: 'Claude Code got the message without 28 characters after “month. 2. Round the”. The whole message is back in the box.',
-      taken: [{ session: sessionId }],
+      taken: [{ session: sessionId, id: 'c1' }],
     },
   );
 });
@@ -76,7 +76,7 @@ test('composer_Should_SendThePromptThroughAFile_When_AskedAfterItCameCutShort', 
         sends.push(JSON.parse(init?.body ?? '{}'));
         return new Response('{"ok":true,"pane":"w1:p1"}', { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
-      const live = { state: 'live', status: 'idle', pane: 'w1:p1', queued: [], ...(held ? { cut: { text: sent, lost: 28, after: 'month. 2. Round the' } } : {}) };
+      const live = { state: 'live', status: 'idle', pane: 'w1:p1', queued: [], ...(held ? { cut: { id: 'c1', text: sent, lost: 28, after: 'month. 2. Round the' } } : {}) };
       return new Response(JSON.stringify(live), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
