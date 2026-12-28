@@ -1,7 +1,7 @@
 import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createComposer } from '../server/composer.js';
+import { composerOver as createComposer } from '../test-support/agents.js';
 import { pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
 import { deafAfter, losingItsFirstEnter, showing, simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';

@@ -83,3 +83,14 @@ test('acceptTrust_Should_AnswerYes_When_ClaudeAsksToTrustFolder', async () => {
 
   assert.deepEqual({ outcomes, asked: asked.keys, trusted: trusted.keys }, { outcomes: ['trusted', 'not-asked'], asked: ['down', 'enter'], trusted: [] });
 });
+
+// An agent that neither asks nor tells that it is at work is watched for half a minute. A viewer closed meanwhile ends at once
+test('Watching a pane for the question keeps no process running', async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+  const before = timers();
+
+  void acceptTrust(paneShowing(['ann@box:~$ claude-fast']).run, 'w1:p2', { looks: 2, stepMs: 50 });
+  await new Promise(setImmediate);
+
+  assert.equal(timers(), before);
+});

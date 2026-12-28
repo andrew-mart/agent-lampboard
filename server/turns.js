@@ -17,6 +17,8 @@ export function createTurns() {
   };
 }
 
+/** @typedef {ReturnType<typeof createTurnsByPlace>} TurnsByPlace */
+
 /** Such a queue for each place, whatever a place is named by. */
 export function createTurnsByPlace() {
   /** The queues with work in them, and how much. @type {Map<string, { inTurn: ReturnType<typeof createTurns>, left: number }>} */

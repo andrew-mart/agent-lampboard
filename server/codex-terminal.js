@@ -27,19 +27,18 @@ const win32CtrlSlash = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
 const stopTries = 3;
 
 /**
- * @param {{ find: import('./composer.js').Find, sideToggle?: SideToggle | undefined }} deps — find: where a session runs now;
- *   sideToggle: this computer's own, unless told
+ * @param {SideToggle} [sideToggle] - this computer's own, unless told
  * @returns {import('./composer.js').ComposedAgent}
  */
-export function codexSessions({ find, sideToggle = process.platform === 'win32' ? 'win32' : 'keys' }) {
+export function codexSessions(sideToggle = process.platform === 'win32' ? 'win32' : 'keys') {
   const prompts = createCodexPrompts();
-  /** The side conversation open beside a thread by now. @param {string} session */
-  const sideOf = async (session) => {
-    const place = await find(session);
-    return place.kind === 'pane' ? place.side : undefined;
-  };
 
-  return (pane, { session, status, column: ofSide }) => {
+  return (pane, { session, status, column: ofSide }, find) => {
+    /** The side conversation open beside the thread by now. */
+    const sideNow = async () => {
+      const place = await find(session);
+      return place.kind === 'pane' ? place.side : undefined;
+    };
     const column = ofSide ?? 'main';
     const working = status === 'busy';
     const terminal = columnTerminal(pane, column, sideToggle);
@@ -61,7 +60,7 @@ export function codexSessions({ find, sideToggle = process.platform === 'win32' 
       async btw(question) {
         // one side conversation at a time, and none in another
         if (column === 'side' || (await terminal.columns())?.side !== undefined) return { ok: false, error: 'side-open' };
-        return focused(terminal, 'screen-unreadable', () => driveCodexBtw(terminal, { question, beside: () => sideOf(session) }));
+        return focused(terminal, 'screen-unreadable', () => driveCodexBtw(terminal, { question, beside: sideNow }));
       },
       answer: (answer) => focused(terminal, 'no-dialog', () => answerDialog(terminal, answer)),
       ...(column === 'side' ? { archiveSide: () => focused(terminal, 'asking', () => archiveSide(terminal)) } : {}),

@@ -1,15 +1,11 @@
 // @ts-check
 // Prompts from the web page into a live session — Claude Code's, Codex's or Antigravity CLI's (agy) — and the page's other
 // commands in its terminal. Here a session's terminal is given one command at a time, and the prompts the page sent are
-// remembered. Where the session runs is told by session-panes.js; how a command is carried out is each agent's own:
-// claude-terminal.js, codex-terminal.js, agy-terminal.js.
+// remembered. Where the session runs is told by session-panes.js; how a command is carried out is each agent's own
+// (agents.js): claude-terminal.js, codex-terminal.js, agy-terminal.js.
 import { paneTerminal } from './agent-terminal.js';
-import { agySessions } from './agy-terminal.js';
-import { claudeSession } from './claude-terminal.js';
-import { codexSessions } from './codex-terminal.js';
 import { toldOf } from './dialog-answer.js';
 import { toTerminalInput } from './herdr.js';
-import { createTurnsByPlace } from './turns.js';
 
 /**
  * @typedef {{ ok: true, json: unknown, text: string } | { ok: false, error: string, missing: boolean }} HerdrReply — text:
@@ -33,8 +29,8 @@ import { createTurnsByPlace } from './turns.js';
 
 /**
  * An agent as the composer drives its sessions: the page's commands for one, over its pane's terminal. There is one adapter
- * for each agent, and all that is that agent's own is in it.
- * @typedef {(terminal: import('./agent-terminal.js').PaneTerminal, place: import('./session-panes.js').SessionPlace) => PaneSession} ComposedAgent
+ * for each agent, and all that is that agent's own is in it. A command that takes a while may find the place anew.
+ * @typedef {(terminal: import('./agent-terminal.js').PaneTerminal, place: import('./session-panes.js').SessionPlace, find: Find) => PaneSession} ComposedAgent
  */
 
 /**
@@ -84,19 +80,14 @@ const keptPrompts = 5;
  * @typedef {object} ComposerDeps
  * @property {RunHerdr} herdr — runs the herdr CLI with arguments
  * @property {Find} find — where a session runs now
- * @property {import('./codex-terminal.js').SideToggle} [codexSideToggle] - this computer's own, unless told
- * @property {() => Promise<import('./agy-terminal.js').QueuedMode>} [agyQueuedMode]
- * @property {ReturnType<typeof createTurnsByPlace>} [turns] - shared with what ends the sessions, or starts them again (herdr-view.js)
+ * @property {Readonly<Record<import('../public/model/composer.js').Agent, { inPane: ComposedAgent }>>} agents
+ * @property {import('./turns.js').TurnsByPlace} turns — shared with what ends the sessions, or starts them again (herdr-view.js)
  */
 
+/** @typedef {ReturnType<typeof createComposer>} Composer */
+
 /** @param {ComposerDeps} deps */
-export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode, turns = createTurnsByPlace() }) {
-  /** @type {Readonly<Record<import('../public/model/composer.js').Agent, ComposedAgent>>} */
-  const agents = {
-    claude: claudeSession,
-    codex: codexSessions({ find, sideToggle: codexSideToggle }),
-    agy: agySessions({ queuedMode: agyQueuedMode }),
-  };
+export function createComposer({ herdr, find, agents, turns }) {
   /** Prompts the page typed into each session, newest last. */
   /** @type {Map<string, readonly string[]>} */
   const sentPrompts = new Map();
@@ -117,7 +108,7 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode, tu
       const now = await find(sessionId);
       return now.kind === 'pane' ? now.status : undefined;
     };
-    return { kind: 'live', session: agents[place.agent](paneTerminal(herdr, place.pane, statusNow), place) };
+    return { kind: 'live', session: agents[place.agent].inPane(paneTerminal(herdr, place.pane, statusNow), place, find) };
   }
 
   /**

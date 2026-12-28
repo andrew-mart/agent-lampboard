@@ -11,10 +11,10 @@
 
 /**
  * @template {{ ok: boolean }} Outcome
- * @param {number} limit — how many are kept, the oldest let go past it
+ * @param {number} [limit] - how many are kept, the oldest let go past it
  * @returns {ToldOnce<Outcome>}
  */
-export function createToldOnce(limit) {
+export function createToldOnce(limit = 500) {
   /** @type {Map<string, Promise<Outcome>>} */
   const kept = new Map();
   /** @param {string} key */

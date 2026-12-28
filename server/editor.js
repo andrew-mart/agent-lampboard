@@ -11,6 +11,7 @@ import { bringForward } from './window-front.js';
  * @typedef {{ ok: true, program: string, args: readonly string[] } | { ok: false, error: 'not-a-file' | 'no-project' }} EditorLaunch
  * @typedef {{ ok: true } | { ok: false, error: 'not-a-file' | 'no-project' | 'not-started' | 'runs-it' }} EditorOutcome — runs-it:
  *   the program set for the file's kind would run it (system-editor.js)
+ * @typedef {(path: string, line: number) => Promise<EditorOutcome>} OpenEditor
  */
 
 /** A folder with one of these is a project: a .NET solution, or a git repository (.git is a file in a worktree). */

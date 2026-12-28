@@ -18,6 +18,15 @@ export async function readBranch(dir) {
 }
 
 /**
+ * Whether a text is how git names a commit, the whole of its hash. A diff or a message is asked for by nothing else: it could
+ * be an order to git.
+ * @param {string} text
+ */
+export function isCommit(text) {
+  return /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(text);
+}
+
+/**
  * The repository's work tree a folder is in: this folder or the nearest one above with .git — a folder, or a file in a
  * worktree or a submodule.
  * @param {string} dir

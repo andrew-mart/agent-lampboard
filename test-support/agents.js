@@ -1,0 +1,88 @@
+// herdr's view and the composer over the agents as the viewer has them (server/agents.js), but for what a test tells of the
+// agents itself: which sessions they have open, what starts them.
+import { agyInTabs } from '../server/agy-tabs.js';
+import { agySessions } from '../server/agy-terminal.js';
+import { claudeInTabs } from '../server/claude-tabs.js';
+import { claudeSession } from '../server/claude-terminal.js';
+import { codexInTabs } from '../server/codex-tabs.js';
+import { codexSessions } from '../server/codex-terminal.js';
+import { createComposer } from '../server/composer.js';
+import { createHerdrView } from '../server/herdr-view.js';
+import { acceptTrust } from '../server/trust.js';
+import { createTurnsByPlace } from '../server/turns.js';
+
+/**
+ * What a test tells of herdr and the agents in its tabs. An agent that nothing is told of has no session open.
+ * @typedef {object} ToldOfTabs
+ * @property {import('../server/composer.js').RunHerdr} herdr
+ * @property {import('../server/viewer-state.js').ViewerState} state
+ * @property {import('../server/herdr-view.js').KnownSessions} sessions
+ * @property {number} [refreshMs] - herdr is asked at every look, unless told
+ * @property {() => Promise<readonly unknown[]>} [readRecords] - what ~/.claude/sessions/*.json hold
+ * @property {() => Promise<readonly import('../server/codex-live.js').LiveThread[]>} [codexThreads] - those Codex has open
+ * @property {import('../server/codex-live.js').CodexPrompts} [codexPrompts] - what was said in them: nothing, unless told
+ * @property {() => Promise<readonly import('../server/agy-live.js').AgyRun[]>} [agyRuns] - agy's processes that are alive
+ * @property {(pids: readonly number[]) => void} [agySeen] - is told the processes that herdr names agy
+ * @property {string} [claudeCommand]
+ * @property {string} [claudeGptCommand] - starts Claude Code through GPT, which is offered only when it is told
+ * @property {string} [codexCommand]
+ * @property {string | undefined} [agyCommand] - starts agy, which is offered only when it is told
+ * @property {(session: string) => Promise<import('../server/claude-model.js').LastAnswer | undefined>} [claudeModelOf] - a
+ *   session's last answer, for the model that it came from
+ * @property {(session: string) => Promise<boolean>} [hasTranscript] - whether a Claude Code session has one to go on with
+ * @property {{ looks: number, stepMs: number }} [trust] - how long the question whether to trust a folder is waited for
+ * @property {import('../server/herdr-view.js').Restarting} [restart] - no agent can be ended, unless told
+ * @property {import('../server/turns.js').TurnsByPlace} [turns] - those of a composer over the same tabs, where a test has one
+ */
+
+/** @param {ToldOfTabs} told */
+export function herdrViewOver({
+  herdr,
+  state,
+  sessions,
+  refreshMs = 0,
+  readRecords = async () => [],
+  codexThreads = async () => [],
+  codexPrompts = { last: async () => undefined, has: async () => false },
+  agyRuns = async () => [],
+  agySeen = () => undefined,
+  claudeCommand = 'claude',
+  claudeGptCommand,
+  codexCommand = 'codex',
+  agyCommand,
+  claudeModelOf = async () => undefined,
+  hasTranscript = async () => true,
+  trust = { looks: 1, stepMs: 1 },
+  restart = { env: [], shell: 'posix', endProcess: async () => false },
+  turns = createTurnsByPlace(),
+}) {
+  /** @type {import('../server/sessions.js').SessionIndex['find']} */
+  const find = async (session) => ((await hasTranscript(session)) ? { agent: 'claude', parts: [{ path: `${session}.jsonl`, end: undefined }] } : undefined);
+  /** @param {string} pane */
+  const trustFolder = (pane) => void acceptTrust(herdr, pane, trust).catch(() => undefined);
+  const shared = { herdr, state, sessions: { find, claudeModelOf, codexPrompts }, restart, trustFolder };
+  const claude = claudeInTabs({ command: claudeCommand, gptCommand: claudeGptCommand, readRecords }, shared);
+  const agy = agyInTabs({ command: agyCommand, runs: agyRuns, seen: agySeen }, shared);
+  const codex = codexInTabs({ command: codexCommand, threads: codexThreads }, shared);
+  const agents = { claude: { inTabs: claude }, agy: { inTabs: agy }, codex: { inTabs: codex } };
+  return { ...createHerdrView({ herdr, agents, state, sessions, refreshMs, restart, turns }), forkedFrom: claude.forkedFrom };
+}
+
+/**
+ * @typedef {object} ToldOfPanes
+ * @property {import('../server/composer.js').RunHerdr} herdr
+ * @property {import('../server/composer.js').Find} find
+ * @property {import('../server/codex-terminal.js').SideToggle} [codexSideToggle] - this computer's own, unless told
+ * @property {() => Promise<import('../server/agy-terminal.js').QueuedMode>} [agyQueuedMode] - agy's own, unless told
+ * @property {import('../server/turns.js').TurnsByPlace} [turns] - those of a view of the same tabs, where a test has one
+ */
+
+/** @param {ToldOfPanes} told */
+export function composerOver({ herdr, find, codexSideToggle, agyQueuedMode = async () => 'queue', turns = createTurnsByPlace() }) {
+  const agents = {
+    claude: { inPane: claudeSession },
+    agy: { inPane: agySessions(agyQueuedMode) },
+    codex: { inPane: codexSessions(codexSideToggle) },
+  };
+  return createComposer({ herdr, find, agents, turns });
+}

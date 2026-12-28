@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
 import { createDeskFiles, deskPathIn } from '../server/desk-files.js';
 import { createDesks } from '../server/desks.js';
-import { moveToDesks } from '../server/desk-migration.js';
+import { moveNotesOntoDesks, moveToDesks } from '../server/desk-migration.js';
 
 /** @param {string} id @param {string} text */
 const note = (id, text) => ({ id, text, at: '2026-10-20T09:00:00.000Z', shown: 'inline' });
@@ -54,7 +54,7 @@ async function before() {
   const desks = createDesks({ registry: join(state, 'desks.json'), files: deskFiles, limit: 200, place: async (id) => places[id] });
   /** One run of the move, as the viewer does it on starting. */
   const move = () => moveToDesks({ ...files, report: join(state, 'desks-moved.json'), orphans: join(state, 'orphaned'), files: deskFiles, desks, sessions, workspaceOf: (id) => workspaces[id] });
-  return { root, state, shop, blog, goneKey, files, kept, desks, deskFiles, move };
+  return { root, state, shop, blog, goneKey, files, kept, desks, deskFiles, sessions, move };
 }
 
 // Every folder's notes, their history and the files pinned to it go onto a desk in that very folder — a Codex session's
@@ -132,4 +132,24 @@ test('Nothing is moved onto desks while one of the old files is broken, and all 
     const desk = await deskFiles.read(deskPathIn(shop, 'shop'));
     assert.deepEqual({ left, moved: [desk?.notes.length, desk?.history.length, desk?.pins.length] }, { left: { report: false, desk: undefined }, moved: [2, 1, 1] }, broken);
   }
+});
+
+// The list of sessions tells the folder of each by and by. A note is lost to view if its folder is taken for unknown
+test('A viewer that starts has every session told before it moves the notes, and moves them once', async (t) => {
+  t.mock.method(console, 'log', () => undefined);
+  const { state, shop, deskFiles, desks, sessions } = await before();
+  let asked = 0;
+  const list = async () => {
+    asked += 1;
+    return sessions.map((session, at) => (at < asked * 2 ? session : { ...session, cwd: undefined, startedIn: undefined }));
+  };
+  const start = () =>
+    moveNotesOntoDesks((name) => join(state, name), { sessions: { list }, herdrView: { workspacesOf: async () => ({ herdr: false, sessions: {}, icons: {} }) }, files: deskFiles, desks });
+
+  await start();
+  const askedOnce = asked;
+  await start();
+
+  assert.equal((await deskFiles.read(deskPathIn(shop, 'shop')))?.notes.length, 2);
+  assert.deepEqual([askedOnce > 1, asked], [true, askedOnce]);
 });

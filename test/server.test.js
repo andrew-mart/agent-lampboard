@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { readdirSync, readlinkSync } from 'node:fs';
 import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
@@ -13,17 +17,17 @@ import {execFileSync} from 'node:child_process';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { gitRepo } from '../test-support/git-repo.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
+import { folderAddress } from '../public/model/folder-address.js';
 import { readReply } from '../public/model/herdr-commands.js';
 import { isRecord } from '../public/model/narrow.js';
 import { palettes } from '../public/model/palettes.js';
 import { startServer } from '../server/app.js';
 import { createSessionIndex } from '../server/sessions.js';
+import { createTranscripts } from '../server/transcripts.js';
+import { readCodexUsage } from '../server/usage.js';
 import { createDeskFiles } from '../server/desk-files.js';
 import { createDesks } from '../server/desks.js';
-import { createDiagnosticsLog } from '../server/diagnostics.js';
-import { createUploads } from '../server/uploads.js';
 import { openViewerState } from '../server/viewer-state.js';
-import { createPromptFiles } from '../server/prompt-files.js';
 import { createVsCode } from '../server/vscode.js';
 import { createOtherViewer } from '../server/other-viewer.js';
 import net from 'node:net';
@@ -186,23 +190,22 @@ const withPane = (tab, pane) => ({ ...webWorkspace, tabs: webWorkspace.tabs.map(
  * @property {'set' | 'none'} [editor] Whether the viewer opens files in an editor. The files it is asked to open are
  *   recorded.
  * @property {import('../server/vscode.js').VsCode | undefined} [vscode] VS Code's web server behind /vscode/.
- * @property {import('../server/language-servers.js').LanguageServers | undefined} [languageServers] It looks names up in
- *   files.
- * @property {readonly string[] | undefined} [browse] The folders whose files open by their path.
+ * @property {import('../server/language-servers.js').LanguageServers} [languageServers] It looks names up in files.
+ * @property {readonly string[]} [browse] The folders whose files open by their path.
  * @property {readonly import('../server/other-viewer.js').Computer[]} [computers] The other computers whose files open here.
  * @property {string | undefined} [codexRoot] Codex's sessions folder.
  * @property {boolean} [codexInUse] Codex has a thread open.
  * @property {import('../public/model/usage.js').Usage | undefined} [chatgptUsage]
  * @property {import('../public/model/usage.js').Usage | undefined} [agyUsage]
  * @property {readonly import('../public/model/codex-models.js').CodexChoice[]} [codexModels]
- * @property {readonly import('../public/model/agy-models.js').AgyModel[] | undefined} [agyModels]
+ * @property {readonly import('../public/model/agy-models.js').AgyModel[]} [agyModels]
  * @property {string | undefined} [agy] agy's home.
  * @property {{ conversation: string, step: number, at: number } | undefined} [agyRewound] agy's latest rewind, from its
  *   run's log.
  * @property {import('../public/model/session-status.js').SessionStatus | undefined} [sessionStatus]
  * @property {Promise<unknown>} [statusRead] The session's status is read once this settles: a slow read.
- * @property {import('../server/app.js').Power} [power]
- * @property {(() => WebSocket) | undefined} [connectVoice]
+ * @property {import('../server/api/computer.js').Power} [power]
+ * @property {() => WebSocket} [connectVoice]
  * @property {string | undefined} [paneFolder] The folder of w1:p1's tab in herdr.
  * @property {string | undefined} [resting] The session in w1:p1, whose agent is at rest there.
  * @property {readonly import('../server/sessions.js').StartedSession[]} [started] The sessions that are open, whether their
@@ -217,7 +220,7 @@ async function withServer(
   t,
   {
     power,
-    connectVoice,
+    connectVoice = () => assert.fail('No voice in this test'),
     takenBack,
     refused,
     terminal = {},
@@ -226,15 +229,15 @@ async function withServer(
     sessionRunning = true,
     editor = 'set',
     vscode = undefined,
-    languageServers = undefined,
-    browse = undefined,
+    languageServers = { lookUp: async () => ({ ok: false, error: 'no-server' }), close: () => undefined },
+    browse = [],
     computers = [],
     codexRoot = undefined,
     codexInUse = false,
     chatgptUsage = undefined,
     agyUsage = undefined,
     codexModels = [],
-    agyModels = undefined,
+    agyModels = [],
     agy = undefined,
     agyRewound = undefined,
     sessionStatus = undefined,
@@ -276,12 +279,17 @@ async function withServer(
     if (paneFolder !== undefined) return withPane({ folder: paneFolder }, { agent: 'codex', session: emptyThread });
     return resting === undefined ? webWorkspace : withPane({}, { status: 'done', session: resting });
   };
-  /** @type {import('../server/app.js').HerdrView} */
+  let looks = 0;
+  /** The workspace that the sessions are in. */
+  let workspace = 'web';
+  /** @type {import('../server/app.js').ServerParts['herdrView']} */
   const herdrView = {
-    forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
-    workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
-    layout: async () => ({ herdr: true, workspaces: [workspaceShown()] }),
-    history: async () => ({ [sessionId]: closedPlace }),
+    workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, workspace])), icons: {} }),
+    layout: async () => {
+      looks += 1;
+      return { herdr: true, workspaces: [workspaceShown()] };
+    },
+    history: async () => ({ [sessionId]: { ...closedPlace, workspace } }),
     carryOut: async (name, parts) => {
       carriedOut.push([name, parts]);
       return readReply(name, { ok: true, target: '#/pane/w1:p2' });
@@ -304,7 +312,7 @@ async function withServer(
   // the editor opens what is asked; a file named missing.cs is not there
   /** @type {(string | number)[][]} */
   const opened = [];
-  /** @type {import('../server/app.js').OpenEditor} */
+  /** @type {import('../server/editor.js').OpenEditor} */
   const openEditor = async (path, line) => {
     if (path.endsWith('missing.cs')) return { ok: false, error: 'not-a-file' };
     opened.push([path, line]);
@@ -313,66 +321,74 @@ async function withServer(
   // the file manager opens what is asked
   /** @type {import('../server/file-manager.js').FileManagerTarget[]} */
   const shownInFileManager = [];
-  const index = createSessionIndex(root, {
+  const sessions = createSessionIndex(root, {
     summaryBudgetMs: 1500,
     missRetryMs: 0,
     codexRoot,
     started: async () => started,
     agy: agy === undefined ? undefined : createAgyConversations(agy),
   });
+  /** @param {string} agent @returns {import('../server/agents.js').Agent['commands']} */
+  const commandsOf = (agent) => async (folder) => [{ name: `/${agent}`, hint: '', about: folder ?? 'nowhere', source: 'built-in' }];
+  /** @type {import('../server/app.js').ServerParts['agents']} */
+  const agents = {
+    claude: {
+      holds: async (id) => sessionRunning && id === sessionId,
+      statusOf: async (id) => {
+        await statusRead;
+        return id === sessionId ? sessionStatus : undefined;
+      },
+      commands: commandsOf('claude'),
+      usage: async () => accountUsage,
+    },
+    agy: { holds: async () => false, commands: commandsOf('agy'), usage: async () => agyUsage, models: async () => agyModels },
+    codex: {
+      holds: async () => false,
+      commands: commandsOf('codex'),
+      usage: () => readCodexUsage({ account: async () => chatgptUsage, isInUse: async () => codexInUse, written: sessions.codexUsage }),
+      models: async () => codexModels,
+    },
+  };
   const state = openViewerState(root);
   const server = await startServer({
-    power,
-    connectVoice,
-    meetingFile: connectVoice ? join(root, 'meetings.sqlite') : undefined,
-    index,
     host: '127.0.0.1',
     port: 0,
+    publicAddresses,
+    palette,
+    about: { name: 'claude-code-webview', version: '9.9.9' },
+    sessions,
+    agents,
+    transcripts: createTranscripts({
+      index: sessions,
+      forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
+      agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined),
+    }),
+    herdrView,
+    composer: { ...composer, ...terminal },
+    terminals,
+    tabMemory: async (tabs) => Object.fromEntries(tabs.map(({ id, panes }) => [id, panes.length * 1024])),
+    state,
+    desks,
+    computer: {
+      system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) },
+      processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] },
+      openInFileManager: async (target) => (shownInFileManager.push(target), true),
+      openInEditor: editor === 'set' ? openEditor : undefined,
+      vscode,
+      power,
+    },
+    browse,
+    computers,
+    languageServers,
+    connectCodex: connectVoice,
     pollMs: 30,
     changesEveryMs: 40,
-    composer: { ...composer, ...terminal },
-    bookmarks: state.bookmarks,
-    checks: state.checks,
-    later: state.later,
-    desks,
-    pins: state.pins,
-    seen: state.seen,
-    kept: state.kept,
-    diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }),
-    uploads: createUploads(join(root, 'uploads')),
-    promptFiles: createPromptFiles(join(root, 'prompts')),
-    about: { name: 'claude-code-webview', version: '9.9.9' },
-    palette,
-    publicAddresses,
-    herdrView,
-    tabMemory: async (tabs) => Object.fromEntries(tabs.map(({ id, panes }) => [id, panes.length * 1024])),
-    terminals,
-    usage: async () => accountUsage,
-    system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) },
-    processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] },
-    isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId,
-    editor: editor === 'set' ? openEditor : undefined,
-    fileManager: async (target) => (shownInFileManager.push(target), true),
-    commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }],
-    vscode,
-    languageServers,
-    ...(browse === undefined ? {} : { browse }),
-    computers,
-    codexInUse: async () => codexInUse,
-    chatgptUsage: async () => chatgptUsage,
-    agyUsage: async () => agyUsage,
-    codexModels: async () => codexModels,
-    ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }),
-    phrases: state.phrases,
-    agyCompact: state.agyCompact,
-    agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined),
-    sessionStatus: async (id) => {
-      await statusRead;
-      return id === sessionId ? sessionStatus : undefined;
-    },
   });
-  t.after(() => server.close());
-  return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, carriedOut, opened, shownInFileManager, deskLookups };
+  t.after(() => {
+    server.close();
+    state.close();
+  });
+  return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, carriedOut, opened, shownInFileManager, deskLookups, looksAtHerdr: () => looks, moveSessionsTo: (/** @type {string} */ name) => (workspace = name) };
 }
 
 /**
@@ -446,6 +462,21 @@ test('btw_Should_PassSideQuestionFromViewerPage_And_GiveAnswerBack', async (t) =
 
   assert.deepEqual({ status: response.status, body: JSON.parse(response.body) }, { status: 200, body: { ok: true, answer: 'In src/config.ts.' } });
   assert.deepEqual(calls, [['btw', sessionId, 'Where is the retry limit?']]);
+});
+
+// Claude may think over it for minutes, and what stands between gives up on a reply of which nothing comes
+test('The reply to a side question shows that it is coming until the answer is there', async (t) => {
+  /** @type {((reply: import('../server/composer.js').BtwReply) => void) | undefined} */
+  let answer;
+  const { port } = await withServer(t, { terminal: { btw: () => new Promise((resolve) => (answer = resolve)) } });
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const reply = post(port, '/api/btw', pageHeaders(port), JSON.stringify({ session: sessionId, question: 'Which limit?' }));
+  while (answer === undefined) await new Promise((resolve) => setTimeout(resolve, 5));
+
+  t.mock.timers.tick(30_000);
+  answer({ ok: true, answer: '60 a minute' });
+
+  assert.equal((await reply).body, '  {"ok":true,"answer":"60 a minute"}');
 });
 
 // The page asking again for its side question — its request lost — gets the answer of the one asked, not a question
@@ -896,6 +927,16 @@ test('feeds_Should_FollowSessionsOverOneStream_EachMarked_UntilLetGo', async (t)
   );
 });
 
+test('A feed asked for wrongly is refused, whatever of it is wrong', async (t) => {
+  const { port } = await withServer(t);
+  /** @param {object} asked */
+  const watch = async (asked) => (await post(port, '/api/feeds/watch', pageHeaders(port), JSON.stringify({ page: 'p1', feed: 'a', session: sessionId, ...asked }))).status;
+  const wrong = [{ page: 'p 1' }, { feed: '' }, { session: 'none' }, { agent: '../x' }, { agent: null }, { tail: 0 }, { tail: '5' }, { from: '' }, { from: 'x'.repeat(401) }];
+
+  // this page has no stream open, which is told to one that asks rightly
+  assert.deepEqual([await Promise.all(wrong.map(watch)), await watch({ agent: 'a1', tail: 5, from: 'x' })], [wrong.map(() => 400), 404]);
+});
+
 test('feeds identify the session snapshot that pages can request after a change', async (t) => {
   const { base, file } = await withServer(t);
   const first = await (await fetch(base + '/api/sessions?since=')).json();
@@ -920,7 +961,7 @@ test('feeds identify the session snapshot that pages can request after a change'
 // looks at itself and tells each page over its stream what changed: an answer seen on another device, and the page
 // hears the answers seen changed, to ask for them then
 test('feeds_Should_TellEveryPageWhatChanged_AnAnswerSeenElsewhere', async (t) => {
-  const { base, port } = await withServer(t);
+  const { base, port, moveSessionsTo } = await withServer(t);
   const controller = new AbortController();
   t.after(() => controller.abort());
   const response = await fetch(`${base}/api/feeds?page=p1`, { signal: controller.signal });
@@ -929,9 +970,28 @@ test('feeds_Should_TellEveryPageWhatChanged_AnAnswerSeenElsewhere', async (t) =>
   // the viewer has looked once since the page came: what each is, noted
   await new Promise((resolve) => setTimeout(resolve, 300));
 
-  await post(port, '/api/seen', pageHeaders(port), JSON.stringify({ pane: 'w1:p1', count: 3 }));
+  for (const topic of ['seen', 'kept']) {
+    await post(port, `/api/${topic}`, pageHeaders(port), JSON.stringify({ pane: 'w1:p1', count: 3 }));
+    assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: [topic] } });
+  }
+  moveSessionsTo('shed');
+  assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: ['workspaces', 'history'] } });
+});
 
-  assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: ['seen'] } });
+test('What every page shows is looked at while a page is open, and left alone otherwise', async (t) => {
+  const { base, looksAtHerdr } = await withServer(t);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const alone = looksAtHerdr();
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+
+  await fetch(`${base}/api/feeds?page=p1`, { signal: controller.signal });
+
+  assert.equal(alone, 0);
+  for (let tries = 0; looksAtHerdr() < 2; tries++) {
+    assert.ok(tries < 200, 'herdr is not looked at');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 });
 
 // Firefox tells its page that a stream is open once the first byte of it is there: a feed waited for the first ping
@@ -1058,18 +1118,54 @@ test('fileImage_Should_SendTiffScanAsPicture', async (t) => {
   assert.deepEqual(sent, scans.map(() => ({ status: 200, type: 'image/tiff', bytes: tiff })));
 });
 
-test('server_Should_RejectRequestForForeignHost', async (t) => {
+test('The viewer answers at this computer\'s names alone, and at no foreign host', async (t) => {
   const { port } = await withServer(t);
-
-  const status = await new Promise((resolve, reject) => {
-    const request = http.get({ host: '127.0.0.1', port, path: '/api/sessions', headers: { host: 'evil.example:80' } }, (response) => {
-      response.resume();
-      resolve(response.statusCode);
+  /** @param {string} host - the page is opened at @returns {Promise<number | undefined>} */
+  const statusAt = (host) =>
+    new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: '/api/sessions', headers: { host } }, (reply) => resolve(reply.resume().statusCode)).on('error', reject);
     });
-    request.on('error', reject);
-  });
 
-  assert.equal(status, 403);
+  assert.deepEqual(await Promise.all([`127.0.0.1:${port}`, `localhost:${port}`, 'evil.example:80'].map(statusAt)), [200, 200, 403]);
+});
+
+// The thread runs in no pane, which is told only to who may ask
+test('A socket is refused at a host that is not the viewer\'s, though it says that it comes from its page', async (t) => {
+  const { base, port } = await withServer(t);
+  const asked = { Origin: base, Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' };
+  /** @param {string} host @returns {Promise<number | undefined>} */
+  const statusAt = (host) => new Promise((done) => http.get(`${base}/api/voice?session=${emptyThread}`, { headers: { ...asked, Host: host } }, (reply) => done(reply.resume().statusCode)));
+
+  assert.deepEqual([await statusAt(`127.0.0.1:${port}`), await statusAt('evil.example:80')], [404, 403]);
+});
+
+// A browser lets go of its connections so when the page that opened them is left. That of another site could end the viewer
+test('A socket asked for and let go of ends nothing but itself', async (t) => {
+  const { base, port } = await withServer(t);
+  /** @param {string} path @param {string} origin */
+  const letGoAt = (path, origin) =>
+    new Promise((done) => {
+      const socket = net.connect(port, '127.0.0.1');
+      socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+      socket.once('data', () => socket.resetAndDestroy()).once('close', done);
+    });
+
+  for (const path of ['/', '/api/voice', '/vscode/socket']) for (const origin of [base, 'https://evil.example']) await letGoAt(path, origin);
+
+  assert.equal((await fetch(`${base}/api/health`)).status, 200);
+});
+
+// Any site's page may name an address of the viewer's in a <script>, and read what the script leaves behind. What lies beside a
+// document is asked for by a page of no origin, the document in its sandbox
+test('A page of another site is handed nothing of the viewer\'s to run or to show, but what lies beside a document', async (t) => {
+  const { base, root } = await withServer(t);
+  const path = join(root, 'config.js');
+  await writeFile(path, 'module.exports = {};\n');
+  const addresses = ['/', '/app.js', '/api/sessions', `/api/file?path=${encodeURIComponent(path)}`, `/api/file/download?path=${encodeURIComponent(path)}`, '/api/file/image?path=/none.png', `/api/folder/download?path=${encodeURIComponent(root)}`, folderAddress(path, 'off')];
+
+  const policies = await Promise.all(addresses.map(async (address) => (await fetch(base + address)).headers.get('cross-origin-resource-policy')));
+
+  assert.deepEqual(policies, [...addresses.slice(0, -1).map(() => 'same-origin'), null]);
 });
 
 // Behind a tunnel (Cloudflare Tunnel, say) the page is opened at a public address: its requests carry that Host and Origin
@@ -1325,6 +1421,20 @@ test('notes_Should_BeSharedBySessionsOfOneFolder_AndRefuseChangeOfUnknownShape',
   assert.deepEqual({ added: [added.status, added.body], listed, refused: refused.status }, { added: [200, JSON.stringify([note])], listed: [JSON.stringify([note]), '[]'], refused: 400 });
 });
 
+test('What goes on a desk is refused for a session that no folder is known of', async (t) => {
+  const { port } = await withServer(t);
+  const nowhere = 'aaaaaaaa-0000-4000-8000-000000000000';
+  /** @param {string} address @param {object} told */
+  const tell = (address, told) => post(port, address, pageHeaders(port), JSON.stringify({ session: nowhere, ...told }));
+
+  const refused = [
+    await tell('/api/notes', { change: { action: 'add', note } }),
+    await tell('/api/pins', { scope: 'folder', change: { action: 'add', pin: { path: fileURLToPath(import.meta.url), at } } }),
+  ];
+
+  assert.deepEqual(refused, [0, 1].map(() => ({ status: 404, body: 'No folder known for the session to keep its desk in' })));
+});
+
 /** The page's changes of what the viewer keeps, by where they are told: one made, one that takes it back, and what is kept after. */
 const thisFile = fileURLToPath(import.meta.url);
 /** @type {[address: string, made: Record<string, unknown>, takenBack: Record<string, unknown>, after: unknown][]} */
@@ -1363,6 +1473,20 @@ test('A change refused and told again under its id is looked at anew, though it 
 
   assert.deepEqual(refused.map(({ status }) => status), Array(5).fill(404));
   assert.deepEqual([pinned.status, JSON.parse(pinned.body).session.length], [200, 1]);
+});
+
+// Two tabs tell the same change, which one of them had kept waiting: the second one waits for what becomes of the first
+test('A change that is refused is refused as well to who tells it meanwhile', async (t) => {
+  const pc = await viewerOnPc(t, (_, response) => {
+    const gone = JSON.stringify({ ok: false, error: 'not-found' });
+    setTimeout(() => response.writeHead(200, { 'content-type': 'application/json' }).end(gone), 100);
+  });
+  const { port } = await withServer(t, { computers: [pc.computer] });
+  const pin = () => post(port, '/api/pins', { ...pageHeaders(port), 'x-viewer-change': 'c1' }, JSON.stringify({ session: sessionId, scope: 'session', change: { action: 'add', pin: { path: 'Q:/gone.md', at: note.at } } }));
+
+  const replies = await Promise.all([pin(), pin()]);
+
+  assert.deepEqual(replies.map(({ status }) => status), [404, 404]);
 });
 
 // The page tells its reader why a change was not kept, in the viewer's words, and goes on over the same connection: over a slow
@@ -1470,6 +1594,19 @@ test('desk_Should_TellSessionsDesk_TakeUpOneMadeOrChosen_AndMoveItOrANote', asyn
     },
   );
   assert.equal(onNext.ok, true);
+});
+
+test('A desk is not put into a folder that is not there, nor where another has its name', async (t) => {
+  const { port, work } = await withServer(t);
+  const act = async (/** @type {Record<string, unknown>} */ told) => {
+    const { status, body } = await post(port, '/api/desk', pageHeaders(port), JSON.stringify({ session: sessionId, ...told }));
+    return [status, JSON.parse(body).error];
+  };
+  await act({ action: 'create', name: 'Release' });
+  await mkdir(join(work, 'y', '.desks'));
+  await writeFile(join(work, 'y', '.desks', 'Release.json'), '{}');
+
+  assert.deepEqual([await act({ action: 'move', folder: join(work, 'z') }), await act({ action: 'move', folder: join(work, 'y') })], [[404, 'not-found'], [409, 'exists']]);
 });
 
 /** The start of a PNG file: the bytes do not have to form a whole picture, only to come back unchanged. */
@@ -1724,6 +1861,19 @@ test('send_Should_SaveAttachedImageAndSendItsPathAfterText', async (t) => {
   const served = await fetch(`${base}/api/upload/${basename(path)}`);
   assert.equal(served.headers.get('content-type'), 'image/png');
   assert.deepEqual(Buffer.from(await served.arrayBuffer()), pngBytes);
+});
+
+test('A picture that came with a prompt is kept only if the terminal took the prompt', async (t) => {
+  const { port, root } = await withServer(t, { refused: (prompt) => prompt.startsWith('Look') });
+  // larger than anything else a page tells
+  const picture = { mediaType: 'image/png', data: Buffer.concat([pngBytes, Buffer.alloc(300 * 1024)]).toString('base64') };
+  /** @param {string} text */
+  const kept = async (text) => {
+    await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text, images: [picture] }));
+    return (await readdir(join(root, 'uploads'))).length;
+  };
+
+  assert.deepEqual([await kept('Look at the legend'), await kept('Mend the legend')], [0, 1]);
 });
 
 test('send_Should_RefuseImagesItCannotSafelyShowAndSaveNothing', async (t) => {
@@ -1995,6 +2145,34 @@ test('stream_Should_ShowOnlyActiveBranchOfRewoundConversation', async (t) => {
   const next = await openStream(base, t);
 
   assert.deepEqual(uuids(await next()), ['u1', 'a1', 'p3']);
+});
+
+// The README tells of this address, for whoever follows one session alone
+test('A stream asked for with the token of a copy goes on from it', async (t) => {
+  const { file, base } = await withServer(t);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const { body } = await fetch(`${base}/api/stream?session=${sessionId}`, { signal: controller.signal });
+  assert.ok(body);
+  const copied = sseEvents(body, 'read');
+  const [entries, cursor] = [await copied(), await copied()];
+  await appendFile(file, promptLine('u2', 'Second question'));
+
+  const next = await openStream(base, t, `&from=${encodeURIComponent(cursor.data.token)}`);
+
+  assert.deepEqual([uuids(entries), uuids(await next())], [['u1'], ['u2']]);
+});
+
+// Its status line tells of the session. A subagent may be at another model
+test("The feed of a subagent does not tell its session's model", async (t) => {
+  const { file, base } = await withServer(t, { sessionStatus: { at: 1000, model: 'claude-opus-5-5' } });
+  const folder = join(file.replace(/[.]jsonl$/, ''), 'subagents');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'agent-a1.jsonl'), promptLine('s1', 'Look for the limit'));
+
+  const [ofSession, ofSubagent] = [await openStream(base, t), await openStream(base, t, '&agent=a1')];
+
+  assert.deepEqual([(await ofSession()).event, (await ofSubagent()).event], ['session-status', 'entries']);
 });
 
 // A session started just now has no transcript until its first message: it is ready, with nothing in it — waiting for
@@ -2476,19 +2654,26 @@ test('changes_Should_GiveBranchChangesInSessionFolder_AndFileDiff_RefusingBaseTh
   const git = (/** @type {string[]} */ ...args) => promisify(execFile)('git', ['-c', 'user.name=Ann', '-c', 'user.email=ann@example.com', ...args], { cwd: repo });
   await git('init', '-q', '-b', 'main');
   await writeFile(join(repo, 'a.txt'), 'one\n');
+  await writeFile(join(repo, 'b.txt'), 'three\n');
   await git('add', '-A');
   await git('commit', '-q', '-m', 'start');
+  await git('branch', 'next');
   await git('checkout', '-q', '-b', 'feat');
   await writeFile(join(repo, 'a.txt'), 'one\ntwo\n');
+  await git('mv', 'b.txt', 'c.txt');
   await appendFile(file, `${JSON.stringify({ type: 'user', uuid: 'u2', timestamp: at, cwd: repo, message: { role: 'user', content: 'Next' } })}\n`);
 
   const changes = await (await fetch(`${base}/api/changes?session=${sessionId}`)).json();
   const diff = await (await fetch(`${base}/api/changes/file?session=${sessionId}&base=${changes.base.sha}&path=a.txt&status=modified`)).json();
   const refused = await fetch(`${base}/api/changes/file?session=${sessionId}&base=--output=x&path=a.txt&status=modified`);
+  const toNext = await (await fetch(`${base}/api/changes?session=${sessionId}&base=next`)).json();
+  const renamed = await (await fetch(`${base}/api/changes/file?session=${sessionId}&base=${changes.base.sha}&path=c.txt&old=b.txt&status=renamed`)).json();
 
+  // compared with the branch that the page picks, and a file with what it was before it was renamed
+  assert.deepEqual([toNext.base.name, renamed.rows], ['next', []]);
   assert.deepEqual(
     { branch: changes.branch, base: changes.base.name, files: changes.files.map((/** @type {{ path: string }} */ one) => one.path), diff: diff.rows.map((/** @type {{ kind: string, text: string }} */ row) => `${row.kind} ${row.text}`), refused: refused.status },
-    { branch: 'feat', base: 'main', files: ['a.txt'], diff: ['ctx one', 'add two'], refused: 400 },
+    { branch: 'feat', base: 'main', files: ['a.txt', 'c.txt'], diff: ['ctx one', 'add two'], refused: 400 },
   );
 });
 
@@ -2740,6 +2925,23 @@ test('page_Should_GetEmojiPickerAndItsData_FromTheViewer', async (t) => {
   );
 });
 
+// The emoji picker asks so for the tag of the emoji it keeps, to learn whether there are others by now. What the viewer answers
+// itself, at an address of its own, is told whole or not at all
+test('A file of the page tells its headers alone to who asks for them alone', async (t) => {
+  const { base } = await withServer(t);
+  /** @param {string} path @param {string} method */
+  const told = async (path, method) => {
+    const reply = await fetch(base + path, { method });
+    const [type, tag, cache] = ['content-type', 'etag', 'cache-control'].map((name) => reply.headers.get(name));
+    return { status: reply.status, type, tag, cache, bytes: (await reply.arrayBuffer()).byteLength };
+  };
+
+  for (const path of ['/vendor/emoji-picker/data.json', '/app.js', '/', '/vendor/file-icons/theme.json', '/none.js']) {
+    assert.deepEqual(await told(path, 'HEAD'), { ...(await told(path, 'GET')), bytes: 0 }, path);
+  }
+  assert.equal((await told('/api/health', 'HEAD')).status, 405);
+});
+
 // A page with its scripts on is out of the panel's reach, so it is sent with a script of the viewer's at its end that
 // tells the panel its height and its scroll: the sheet on a phone grows the page's frame by it and scrolls it. A page
 // with its scripts off, and what a page loads beside it, come as they are
@@ -2809,6 +3011,31 @@ test('folderFile_Should_SendDocumentOfFolderNamedFromHome', async (t) => {
 
 // The file panel's views come with what they load as they go — the bundle, pdf.js's character maps and decoders, the
 // decoders as WebAssembly; nothing above their folders is given
+// Its modules name what they load as they go from where they are: ../vendor/…
+test('All that the page names is there: what its document links, what its modules load, what its styles do', async (t) => {
+  const { base } = await withServer(t);
+  const view = fileURLToPath(new URL('../public/view', import.meta.url));
+  /** @param {string} source @param {RegExp} name */
+  const namesIn = (source, name) => [...source.matchAll(name)].flatMap(([, address]) => address ?? []);
+  const modules = await Promise.all((await readdir(view)).map((file) => readFile(join(view, file), 'utf8')));
+  const linked = namesIn(await (await fetch(base)).text(), /"(\/b\/[^"]+)"/g);
+  const loaded = modules.flatMap((source) => namesIn(source, /'\.\.(\/vendor\/[^']*\w)'/g));
+
+  const missing = [];
+  // the styles' own are added as they are read
+  const named = new Set([...linked, ...loaded]);
+  for (const address of named) {
+    const reply = await fetch(base + address);
+    if (reply.status !== 200) missing.push(address);
+    if (!address.endsWith('.css')) continue;
+    for (const path of namesIn(await reply.text(), /url\(["']?(?!data:)([^"')]+)["']?\)/g)) named.add(new URL(path, base + address).pathname);
+  }
+
+  assert.deepEqual(missing, []);
+  const fonts = [...named].filter((address) => address.endsWith('.woff2'));
+  assert.ok(loaded.length > 3 && fonts.length > 10, `${loaded.length} loaded by the modules, ${fonts.length} fonts`);
+});
+
 test('vendor_Should_ServeFileViewsAssets_And_NothingAboveThem', async (t) => {
   const { base } = await withServer(t);
 
@@ -2821,6 +3048,114 @@ test('vendor_Should_ServeFileViewsAssets_And_NothingAboveThem', async (t) => {
     { bundle: [bundle.status, bundle.headers.get('content-type')], map: map.status, decoder: [decoder.status, decoder.headers.get('content-type')], above: above.status },
     { bundle: [200, 'text/javascript; charset=utf-8'], map: 200, decoder: [200, 'application/wasm'], above: 404 },
   );
+});
+
+// Its files are read as it is sent: one that is gone by then leaves nothing to tell the browser with but the connection
+test('The zip of a folder that cannot be read to its end breaks off, and is not passed off whole', async (t) => {
+  const { base, root } = await withServer(t);
+  const folder = join(root, 'photos');
+  await mkdir(folder);
+  // more than waits between the two on its way, and nothing in it to make smaller
+  await writeFile(join(folder, 'a.jpg'), randomBytes(16 * 1024 * 1024));
+  await writeFile(join(folder, 'b.jpg'), 'beans');
+  /** @type {http.IncomingMessage} */
+  const reply = await new Promise((done) => http.get(`${base}/api/folder/download?path=${encodeURIComponent(folder)}`, done));
+
+  await rm(join(folder, 'b.jpg'));
+  reply.on('error', () => undefined).resume();
+  await new Promise((done) => reply.once('close', done));
+
+  assert.deepEqual({ status: reply.statusCode, isWhole: reply.complete }, { status: 200, isWhole: false });
+});
+
+// A tab is closed, a connection breaks. The system tells which files a process has open on Linux alone
+test('A file is let go of when whoever asked for it leaves in the middle, or before it begins', { skip: process.platform !== 'linux' }, async (t) => {
+  const { base, root } = await withServer(t);
+  const path = join(root, 'scan.pdf');
+  // more than waits between the two on its way
+  await writeFile(path, Buffer.alloc(50 * 1024 * 1024));
+  const timesOpen = () => readdirSync('/proc/self/fd').filter((name) => {
+    try {
+      return readlinkSync(`/proc/self/fd/${name}`) === path;
+    } catch {
+      return false; // closed meanwhile, as that of the folder just read
+    }
+  }).length;
+
+  for (const address of [folderAddress(path, 'off'), `/api/file/download?path=${encodeURIComponent(path)}`]) {
+    /** @type {http.IncomingMessage} */
+    const reply = await new Promise((done) => http.get(base + address, done));
+    assert.equal(timesOpen(), 1, address);
+    reply.destroy();
+    for (let times = 0; times < 20; times++) {
+      const asked = http.get(base + address).on('error', () => undefined);
+      asked.once('finish', () => asked.destroy());
+      await new Promise((done) => asked.once('close', done));
+    }
+    for (let looks = 0; looks < 100 && timesOpen() > 0; looks++) await delay(20);
+    assert.equal(timesOpen(), 0, address);
+  }
+});
+
+test('VS Code is let go of when whoever asks it leaves in the middle of what they send, or are sent', { timeout: 5000 }, async (t) => {
+  /** The connections to it, each once it is over. @type {Promise<unknown>[]} */
+  const over = [];
+  // it answers with the first half, and waits for the rest of what it is sent
+  const code = http.createServer((request, response) => {
+    over.push(new Promise((done) => request.socket.once('close', done)));
+    response.write('half');
+  });
+  await new Promise((done) => code.listen(0, '127.0.0.1', () => done(undefined)));
+  t.after(() => {
+    code.closeAllConnections();
+    code.close();
+  });
+  const address = code.address();
+  const target = { port: typeof address === 'object' && address !== null ? address.port : 0, token: 'token' };
+  const { base } = await withServer(t, { vscode: { target: async () => target, openDesktop: async () => false, close: () => undefined } });
+
+  for (const [method, headers, sent] of /** @type {const} */ ([['GET', {}, ''], ['POST', { 'Content-Length': '1000' }, 'half']])) {
+    const asked = http.request(`${base}/vscode/files`, { method, headers });
+    asked.write(sent);
+    if (method === 'GET') asked.end();
+    const [reply] = await once(asked, 'response');
+    reply.destroy();
+  }
+
+  await Promise.all(over);
+  assert.equal(over.length, 2);
+});
+
+// The first page to ask starts it, which takes seconds
+test('VS Code is not asked for a page that has left while it started', async (t) => {
+  let asked = 0;
+  const code = net.createServer((socket) => {
+    asked++;
+    socket.destroy();
+  });
+  await new Promise((done) => code.listen(0, '127.0.0.1', () => done(undefined)));
+  t.after(() => code.close());
+  const address = code.address();
+  const target = { port: typeof address === 'object' && address !== null ? address.port : 0, token: 'token' };
+  /** @type {(target: import('../server/vscode.js').VsCodeTarget) => void} */
+  let start = () => undefined;
+  /** @type {Promise<import('../server/vscode.js').VsCodeTarget>} */
+  const started = new Promise((done) => (start = done));
+  const { base, port } = await withServer(t, { vscode: { target: () => started, openDesktop: async () => false, close: () => undefined } });
+
+  for (const upgrade of ['', 'Connection: Upgrade\r\nUpgrade: websocket\r\n']) {
+    for (const leave of /** @type {const} */ (['destroy', 'resetAndDestroy'])) {
+      const socket = net.connect(port, '127.0.0.1');
+      socket.write(`GET /vscode/files HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${base}\r\n${upgrade}\r\n`);
+      await delay(50);
+      socket[leave]();
+    }
+  }
+  await delay(50);
+  start(target);
+  await delay(200);
+
+  assert.equal(asked, 0);
 });
 
 /**
@@ -2908,8 +3243,13 @@ test('vscode_Should_TurnAwayAnotherSite_And_AnswerNotFoundWithoutVsCode', async 
   const socket = await upgradeAt(port, 'https://evil.example');
   const noOrigin = await upgradeAt(port, undefined);
   const none = await fetch(`${plain.base}/vscode/`);
+  // its address typed, or a bookmark of it
+  const typed = await fetch(`${base}/vscode/`, { headers: { 'Sec-Fetch-Site': 'none' } });
 
-  assert.deepEqual({ embedded: embedded.status, form: form.status, socket: socket.echoed, noOrigin: noOrigin.echoed, none: none.status }, { embedded: 403, form: 403, socket: false, noOrigin: false, none: 404 });
+  assert.deepEqual(
+    { embedded: embedded.status, form: form.status, socket: socket.echoed, noOrigin: noOrigin.echoed, none: none.status, typed: typed.status },
+    { embedded: 403, form: 403, socket: false, noOrigin: false, none: 404, typed: 200 },
+  );
 });
 
 // A browser on the viewer's computer has the computer's own VS Code opened: at a session's folder, or at a file's
@@ -2921,6 +3261,8 @@ test('vscode_Should_OpenComputersOwnVsCode_AtFolderOrAtFilesProject', async (t) 
   t.after(() => delete process.env.FAKE_VSCODE_OPENED);
   const { port } = await withVsCode(t);
   const plain = await withServer(t);
+  const offered = await Promise.all([port, plain.port].map(async (at) => (await (await fetch(`http://127.0.0.1:${at}/api/machine`)).json()).vscode));
+  assert.deepEqual(offered, [true, false]);
   const shop = join(tempDir('csv-vscode-shop-'), 'shop');
   await mkdir(join(shop, '.git'), { recursive: true });
   await mkdir(join(shop, 'src'), { recursive: true });
@@ -3117,11 +3459,12 @@ test('createFile_Should_WriteNoteToNewFileFromViewerPage_AndReplaceOnlyWhenTold'
   const elsewhere = await post(port, '/api/file/create', { ...pageHeaders(port), origin: 'https://evil.example' }, JSON.stringify({ path, content: 'pwned', replace: false }));
   const made = await post(port, '/api/file/create', pageHeaders(port), JSON.stringify({ path, content: '# Plan\n', replace: false }));
   const there = await post(port, '/api/file/create', pageHeaders(port), JSON.stringify({ path, content: '# Plan, again\n', replace: false }));
-  const replaced = await post(port, '/api/file/create', pageHeaders(port), JSON.stringify({ path, content: '# Plan, again\n', replace: true }));
+  const long = '# Plan, again\n'.repeat(20_000);
+  const replaced = await post(port, '/api/file/create', pageHeaders(port), JSON.stringify({ path, content: long, replace: true }));
 
   assert.deepEqual(
-    { elsewhere: elsewhere.status, made: [made.status, JSON.parse(made.body)], there: [there.status, JSON.parse(there.body)], replaced: replaced.status, file: await readFile(path, 'utf8') },
-    { elsewhere: 403, made: [200, { ok: true, path }], there: [409, { ok: false, error: 'exists' }], replaced: 200, file: '# Plan, again\n' },
+    { elsewhere: elsewhere.status, made: [made.status, JSON.parse(made.body)], there: [there.status, JSON.parse(there.body)], replaced: replaced.status, file: (await readFile(path, 'utf8')) === long },
+    { elsewhere: 403, made: [200, { ok: true, path }], there: [409, { ok: false, error: 'exists' }], replaced: 200, file: true },
   );
 });
 
@@ -3181,7 +3524,7 @@ test('project_Should_ListFolder_And_SearchText', async (t) => {
   const { base, root } = await withServer(t);
   const project = join(root, 'shop');
   await mkdir(join(project, 'src'), { recursive: true });
-  await writeFile(join(project, 'src', 'limits.ts'), 'export const perSecond = 10;\n');
+  await writeFile(join(project, 'src', 'limits.ts'), 'export const perSecond = 10;\nexport const perSecondAtNight = 2;\n');
   await writeFile(join(project, 'README.md'), '# Shop\n');
   await writeFile(join(project, 'NOTES.md'), '- prices\n');
   await utimes(join(project, 'NOTES.md'), new Date('2026-01-01'), new Date('2026-01-01'));
@@ -3670,6 +4013,17 @@ async function voiceViewer(t, {meeting = false, trigger = 'manual', frames = fal
   const loseDaemon = () => { for (const client of daemon.clients) client.terminate(); };
   return { call, stopped, methods, base, images, loseDaemon, watchUrl: base.replace('http:', 'ws:') + '/api/voice?session=' + emptyThread + '&watch=1' };
 }
+
+// There is no call to follow, so it is closed at once; what it had sent by then is more than the line takes
+test('A reader of a voice call that is turned away ends nothing but itself', { timeout: 5000 }, async (t) => {
+  const { base } = await withServer(t, { paneFolder: 'D:/shop' });
+  const reader = new WebSocket(`${base.replace('http:', 'ws:')}/api/voice?session=${emptyThread}&watch=1`, { origin: base });
+  reader.on('open', () => reader.send('x'.repeat(70 * 1024)));
+
+  await new Promise((done) => reader.on('close', done));
+
+  assert.equal((await fetch(`${base}/api/health`)).status, 200);
+});
 
 test('Voice readers follow existing captions without owning the microphone or stopping its call', { timeout: 5000 }, async (t) => {
   const viewer = await voiceViewer(t);

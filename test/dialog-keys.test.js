@@ -4,7 +4,7 @@ import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { createComposer } from '../server/composer.js';
+import { composerOver as createComposer } from '../test-support/agents.js';
 import { parseLiveState } from '../public/model/composer.js';
 import { parseDialogAnswer, parseDialogReply } from '../public/model/dialog.js';
 import { overTheWire } from '../test-support/dialogs.js';

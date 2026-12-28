@@ -38,7 +38,7 @@ export const forWorkspace = ({ recent, lucideTags }) => ({ title: 'Icon of the w
 
 /** How tall the icon picker grows with all it holds: placed where there is room for it. */
 const pickerHeight = 480;
-/** Every emoji to pick an icon from (emoji-picker-element), from the viewer itself (server/app.js: vendor). */
+/** Every emoji to pick an icon from (emoji-picker-element), from the viewer itself (server/page-files.js: vendor). */
 const everyEmoji = { picker: new URL('../vendor/emoji-picker/picker.js', import.meta.url).href, data: new URL('../vendor/emoji-picker/data.json', import.meta.url).href };
 
 /**

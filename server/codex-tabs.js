@@ -12,26 +12,19 @@ import { paneShell, shellLooks, shellStepMs } from './pane-shell.js';
  * @typedef {import('./codex-live.js').LiveThread} LiveThread
  */
 
-/**
- * @typedef {object} CodexTabsDeps
- * @property {import('./composer.js').RunHerdr} herdr
- * @property {() => Promise<readonly LiveThread[]>} threads — those Codex has open now
- * @property {import('./codex-live.js').CodexPrompts} prompts
- * @property {string} command
- * @property {() => Promise<import('../public/model/history.js').History>} history
- * @property {import('./herdr-view.js').Restarting} restart
- */
-
 const program = 'codex';
 
 /** How much of a terminal is read for its last prompt: all that herdr gives. */
 const mostLines = 1000;
 
 /**
- * @param {CodexTabsDeps} deps
+ * @param {object} codex
+ * @param {string} codex.command
+ * @param {() => Promise<readonly LiveThread[]>} codex.threads — those it has open now
+ * @param {import('./herdr-view.js').TabAgentDeps} deps
  * @returns {import('./herdr-view.js').TabAgent}
  */
-export function codexInTabs({ herdr, threads, prompts, command, history, restart }) {
+export function codexInTabs({ command, threads }, { herdr, state, sessions: { codexPrompts }, restart }) {
   /**
    * When the page started Codex in a terminal, ms: before its first message Codex's thread names no folder, and the pane runs
    * the first one made after it started (codex-live.js).
@@ -69,14 +62,14 @@ export function codexInTabs({ herdr, threads, prompts, command, history, restart
    */
   async function threadsIn(panes) {
     const open = await threads();
-    const known = { started: last.started, resumed: last.resumed, history: await history() };
+    const known = { started: last.started, resumed: last.resumed, history: await state.history.all() };
     const { sessions, doubtful } = codexPanes(panes, open, known);
     if (doubtful.length === 0) return { open, sessions };
     /** @type {Map<string, string>} */
     const inFront = new Map();
     await Promise.all(doubtful.map(async ({ pane, threads: possible }) => {
       const lately = await herdr(['pane', 'read', pane.paneId, '--source', 'recent', '--lines', String(mostLines), '--format', 'text']);
-      const shown = lately.ok ? await threadInFront(lately.text, possible, prompts) : undefined;
+      const shown = lately.ok ? await threadInFront(lately.text, possible, codexPrompts) : undefined;
       if (shown !== undefined) inFront.set(pane.paneId, shown);
     }));
     return { open, sessions: codexPanes(panes, open, { ...known, inFront }).sessions };

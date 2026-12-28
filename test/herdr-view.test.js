@@ -11,8 +11,8 @@ import { answersSeen, groupLamp, paneLamp, withMark } from '../public/model/lamp
 import { createCodexThreads } from '../server/codex-live.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { agyStartedId } from '../server/agy-live.js';
-import { createHerdrView } from '../server/herdr-view.js';
 import { openViewerState } from '../server/viewer-state.js';
+import { herdrViewOver } from '../test-support/agents.js';
 
 const running = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -65,7 +65,7 @@ const runningRecord = { pid: 101, sessionId: running, kind: 'interactive', statu
  */
 const stateIn = (folder, workspaceIcons = { iconsOf: async () => new Map(), setIcon: async () => undefined }) => ({ ...openViewerState(folder), workspaceIcons });
 
-/** @typedef {import('../server/herdr-view.js').HerdrViewParts} HerdrViewParts */
+/** @typedef {import('../test-support/agents.js').ToldOfTabs} ToldOfTabs */
 
 /**
  * The sessions listed: Claude Code's, in D:/shop, but for what is told of each.
@@ -81,21 +81,11 @@ const sessionsOf = (...known) => {
 /**
  * A view of a herdr, as most tests need it: nothing runs in its panes but what they give, no session is listed, herdr is
  * asked at every look, and what the viewer keeps is in a new folder.
- * @param {Pick<HerdrViewParts, 'herdr'> & Partial<HerdrViewParts> & { records?: readonly unknown[], dir?: string }} varied
+ * @param {Pick<ToldOfTabs, 'herdr'> & Partial<ToldOfTabs> & { records?: readonly unknown[], dir?: string }} varied
  *   records: what Claude Code tells of its sessions that run; dir: the folder with what the viewer keeps
  */
 const viewOf = ({ records = [], dir = tempDir('ccw-herdr-view-'), ...parts }) =>
-  createHerdrView({
-    readRecords: async () => records,
-    codexThreads: async () => [],
-    sessions: sessionsOf(),
-    state: stateIn(dir),
-    refreshMs: 0,
-    trust: { looks: 3, stepMs: 1 },
-    claudeCommand: 'claude',
-    codexCommand: 'codex',
-    ...parts,
-  });
+  herdrViewOver({ readRecords: async () => records, sessions: sessionsOf(), state: stateIn(dir), trust: { looks: 3, stepMs: 1 }, ...parts });
 
 test('layout_Should_SkipSessionTitlesWhenOnlyTerminalTitlesAreUsed', async () => {
   const view = viewOf({ herdr: fakeHerdr(tripPlans), records: [runningRecord] });
@@ -578,6 +568,7 @@ test('createTab_Should_StartClaudeGptSeparatelyFromOrdinaryClaude', async () => 
     outcomes: [{ ok: true, target: '#/pane/w2:p3' }, { ok: true, target: '#/pane/w2:p4' }],
     commands: ['pane send-text w2:p3 claude-via-gpt', 'pane send-text w2:p4 claude-normal'],
   });
+  assert.equal((await view.layout()).claudeGpt, true);
 });
 
 // Antigravity CLI starts in a new tab by its command, and an agy conversation goes on — reopened from the page in a tab
@@ -1751,7 +1742,7 @@ test('restart_Should_LeaveSessionRunning_When_ViewerCannotStartItThroughGpt', as
  * A tab where Claude Code runs the session — or the agent told — until it is ended, and a view of it, asked anew each time.
  * @param {{ pane?: Partial<FakePane>, herdr?: (run: ReturnType<typeof fakeHerdr>) => ReturnType<typeof fakeHerdr> }} [tab] - herdr:
  *   changes what herdr answers
- * @param {Partial<HerdrViewParts> & { dir?: string }} [deps]
+ * @param {Partial<ToldOfTabs> & { dir?: string }} [deps]
  */
 function runningTab({ pane = {}, herdr: change = (run) => run } = {}, deps = {}) {
   const shellPid = 7;

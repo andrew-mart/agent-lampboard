@@ -52,7 +52,7 @@ export async function askViewer(address, query = {}, patience = {}) {
  *   those words its reason, { ok: false, error }, and so is that the viewer failed at it: its log says why
  */
 export async function tellViewer(address, what, { withinMs, changeId, ...how } = {}) {
-  // the viewer takes these from its own page alone, and knows it by the headers (server/app.js: handleWrite)
+  // the viewer takes these from its own page alone, and knows it by the headers (server/app.js: takeTold)
   const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1', ...(changeId === undefined ? {} : { 'X-Viewer-Change': changeId }) };
   const body = JSON.stringify(what);
   const inTime = withinMs === undefined ? {} : { withinMs: withinMs + body.length * msPerCharacter };

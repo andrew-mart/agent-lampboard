@@ -1,7 +1,7 @@
 import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createComposer } from '../server/composer.js';
+import { composerOver as createComposer } from '../test-support/agents.js';
 import { choiceDialog } from '../server/claude-dialog.js';
 import { toldOf } from '../server/dialog-answer.js';
 import { overTheWire, pressing } from '../test-support/dialogs.js';

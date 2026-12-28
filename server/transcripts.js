@@ -23,7 +23,7 @@ const keptRead = 8;
 /**
  * @typedef {import('./joined.js').TranscriptFile} TranscriptFile
  * @typedef {import('./transcript-cache.js').CachedEntry} CachedEntry
- * @typedef {ReturnType<typeof import('./sessions.js').createSessionIndex>} SessionIndex
+ * @typedef {import('./sessions.js').SessionIndex} SessionIndex
  *
  * What a transcript holds.
  * @typedef {object} Conversation
