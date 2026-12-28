@@ -8755,7 +8755,16 @@ a.file-link:hover {
   grid-template-columns: var(--sidebar-column) minmax(0, 1fr) var(--panel-width, clamp(380px, 42vw, 900px));
 }
 
-.layout.resizing {
+/* a document and what it opened side by side: room for both, and for the feed to be read and written in */
+@media (min-width: 1200px) {
+  .layout.with-panel.with-pair {
+    grid-template-columns:
+      var(--sidebar-column) minmax(0, 1fr)
+      var(--pair-width, max(560px, var(--panel-width, 0px), min(62vw, 100vw - var(--sidebar-column) - 340px)));
+  }
+}
+
+:is(.layout, .file-panel).resizing {
   cursor: col-resize;
   user-select: none;
 }
@@ -8866,14 +8875,106 @@ a.file-link:hover {
   }
 }
 
-/* the file — its head, its body; how wide it is tells whether the file's name has room beside the buttons */
+/* The leaves (panel-leaf.js): there are two while what a link opened lies over the document the link is in. They have one place
+   then, the document out of sight but laid out as it was: it stays where it was read, with all that was done in it */
+.panel-leaves {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  isolation: isolate;
+}
+
+/* a leaf — its head, its body; how wide it is tells whether the file's name has room beside the buttons */
 .panel-main {
   display: flex;
-  flex: 1;
+  grid-area: 1 / 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* nothing of the one under it shows through, whatever stands out in that */
+  z-index: 1;
+  background: var(--bg-elev);
+  isolation: isolate;
   container: panel-main / inline-size;
+}
+
+.panel-main.under {
+  z-index: 0;
+  visibility: hidden;
+}
+
+.panel-pair[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+/* The two side by side, once their reader wants so: the document on the left, what it opened on the right, the edge between them to
+   be dragged. A window, or a panel, too narrow for that has them as before, one over the other */
+.panel-resizer.of-pair,
+.leaf-resizer {
+  display: none;
+}
+
+@media (max-width: 1199px) {
+  .panel-pair {
+    display: none;
+  }
+}
+
+@media (min-width: 1200px) {
+  .file-panel.paired > .panel-resizer.of-one {
+    display: none;
+  }
+
+  .file-panel.paired > .panel-resizer.of-pair {
+    display: block;
+  }
+
+  @container file-panel (min-width: 560px) {
+    .file-panel.paired > .panel-leaves {
+      /* as wide as the document was by itself, if that leaves the other as much */
+      grid-template-columns: min(var(--under-width, min(50%, var(--panel-width, 50%))), 100% - 280px) minmax(0, 1fr);
+    }
+
+    .file-panel.paired .panel-main:not(.under) {
+      grid-column: 2;
+    }
+
+    .file-panel.paired .panel-main.under {
+      border-right: 1px solid var(--border);
+      visibility: visible;
+    }
+
+    /* the document is there: no way back to it needed */
+    .file-panel.paired .panel-leaves .panel-back.to-under:not([hidden]) {
+      display: none;
+    }
+
+    .file-panel.paired .leaf-resizer {
+      position: relative;
+      display: block;
+      grid-area: 1 / 1;
+      justify-self: end;
+      margin-right: -4px;
+    }
+
+    /* the button that hides the project's files stands next to them */
+    .file-panel.paired .panel-main:not(.under) .panel-tree {
+      display: none;
+    }
+
+    .file-panel.paired .panel-side {
+      width: clamp(150px, 18%, 240px);
+    }
+  }
+
+  /* no room for the project's files beside the two */
+  @container file-panel (max-width: 960px) {
+    .file-panel.paired :is(.panel-side, .panel-tree) {
+      display: none;
+    }
+  }
 }
 
 /* the project's files on the left of the file opened from them */
@@ -16033,6 +16134,15 @@ div.blame-run {
   /* a swipe past the document's end stays in the sheet: the session behind does not scroll */
   .file-panel .panel-body {
     overscroll-behavior: contain;
+  }
+
+  .file-panel .panel-main {
+    border-radius: 14px 14px 0 0;
+  }
+
+  /* what lies over a document is pulled off it, the document coming into sight */
+  .file-panel.leaf-pulled .panel-main.under {
+    visibility: visible;
   }
 
   .file-panel .panel-grip {

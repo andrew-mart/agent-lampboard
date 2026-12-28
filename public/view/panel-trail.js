@@ -1,9 +1,10 @@
 // @ts-check
 // The file panel's trail: the steps its reader went through, the last of them on the screen and the one before it where
-// Back leads. Nothing is kept beside the trail that could disagree with it: the list at the left of a file is the one
-// behind the file on the trail, and × closes for good the document the trail ends with. The module also keeps the
-// documents, which are the files and notes shown. The latest come first, they stay once the panel is put away, and the
-// browser keeps them over a reload.
+// Back leads. What a link in a document opened lies over that document, with all it led to by names and through lists: ×
+// closes it alone, and the document shows again. Nothing is kept beside the trail that could disagree with it: the list at
+// the left of a file is the one behind the file on the trail, what lies under it is the step the link was in, and × closes
+// for good the document the trail ends with. The module also keeps the documents, which are the files and notes shown. The
+// latest come first, they stay once the panel is put away, and the browser keeps them over a reload.
 import { count, isRecord, text } from '../model/narrow.js';
 
 /** @typedef {import('./file-links.js').FileTarget} FileTarget */
@@ -38,6 +39,18 @@ import { count, isRecord, text } from '../model/narrow.js';
  */
 
 /**
+ * A step as the trail has it. visit: it tells this coming to the step from any other, for as long as the step is on the trail,
+ * though how it was read is noted on it anew. isOver: a link in the step before led to it, and it lies over that one.
+ * @template List
+ * @typedef {Step<List> & { visit: number, isOver: boolean }} StepTaken
+ */
+
+/**
+ * How what is drawn is read now. There is no place while its text is edited.
+ * @typedef {{ place: ReadingPlace | undefined, isEdited: boolean, runsScripts: boolean }} Reading
+ */
+
+/**
  * A note the browser kept over a reload. Only its name is known, and the page has to open it again.
  * @typedef {{ kind: 'note', id: string, session: string, list: undefined, name: string, place?: ReadingPlace | undefined }} NoteKept
  */
@@ -59,33 +72,40 @@ import { count, isRecord, text } from '../model/narrow.js';
  * What the panel has to draw.
  * @template List
  * @typedef {object} PanelNow
- * @property {Step<List> | undefined} shown — what is on the screen: nothing while the panel is put away. It stays the same
- *   object until something else is shown.
+ * @property {StepTaken<List> | undefined} shown — what is on the screen: nothing while the panel is put away
+ * @property {StepTaken<List> | undefined} under — what it lies over: the document, or the list, with the link that led to it.
+ *   Nothing for what was opened from outside, or picked in a list opened so
  * @property {string | undefined} doc — the key of the document shown. A list has none.
+ * @property {readonly string[]} docs — the keys of those on the panel: the one shown, and the one under it
  * @property {List | undefined} beside — the list that stands at the left of the file shown
- * @property {readonly Step<List>[]} behind — the steps Back leads through, the nearest last
+ * @property {readonly StepTaken<List>[]} behind — the steps Back leads through, the nearest last
  */
 
 /**
- * The ways into the panel, on within it and out of it. Each of them notes where the reader is in what is shown, keeps the
- * documents, and tells the panel once.
+ * The ways into the panel, on within it and out of it. Each of them notes where the reader is in what is shown and in what
+ * lies under it, keeps the documents, and tells the panel once. Where a way is told a visit, it is that of the step it goes
+ * from: the one under what is shown, seen beside it, may be gone from too. What it led to before is left then. With none
+ * told it is the one shown.
  * @template List
  * @typedef {object} PanelTrail
  * @property {(step: Step<List>) => void} open — Shows something opened from outside the panel. The way back starts over,
  *   but a list that stands beside the file shown stays there for another file. A note opens where it was last read.
- * @property {(step: Step<List>) => void} follow — Follows a link in what is shown, and Back returns to it. A link to the
- *   very file shown is no step: that file is shown again.
- * @property {(step: Step<List>, line: number) => void} jump — Follows a name on `line` of the file shown. Back returns to
- *   that file; if its text was being edited, at `line`.
+ * @property {(step: Step<List>, from?: number) => void} follow — Follows a link: what it leads to lies over what the link is
+ *   in, and Back returns there. A link to the very file it is in is no step: that file is shown again.
+ * @property {(step: Step<List>, how?: { from?: number | undefined, line?: number | undefined }) => void} jump — Goes on from a
+ *   file by a name in it, or to a list of what has to do with it. It takes the file's place, and Back returns to the file; if
+ *   its text was being edited, at `line`.
  * @property {(step: Step<List>) => void} pick — Shows what was picked in a list, whether that list is shown or stands
  *   beside the file shown. Back returns to the list.
  * @property {(list: ListStep<List>) => void} instead — Shows a folder's files, because the file shown turned out to be that
  *   folder. The way back is the one the folder would have had, and the file is no document any more.
  * @property {() => void} back — Returns to the step before, where it was left.
- * @property {() => void} putAway — Shows nothing. The documents stay.
- * @property {() => void} closeForGood — Shows nothing and forgets the document that was shown. A list closed so takes no
+ * @property {(visit?: number) => void} putAway — Leaves what is shown, and shows what it lies over; nothing, if it lies over
+ *   nothing. Told the visit of what lies under, it leaves that, and what is shown stays. The documents are kept.
+ * @property {(visit?: number) => void} closeForGood — The same, and the document left is forgotten. A list closed so takes no
  *   document with it.
- * @property {(key: string) => void} forget — Forgets a document. If it is the one shown, the panel is put away.
+ * @property {() => void} clear — Shows nothing, whatever lies over what. The documents are kept.
+ * @property {(key: string) => void} forget — Forgets a document. If it is the one shown, it is left as by putAway.
  * @property {() => PanelNow<List>} now
  * @property {() => readonly (Doc<List> & { key: string, name: string })[]} docs — The documents, the latest first. A key is
  *   "file:" and a path, or "note:" and an id.
@@ -102,17 +122,20 @@ const mostBehind = 50;
  * @template {{ name: () => string, beside: boolean }} List — beside: whether it stays beside a file picked in it
  * @param {object} panel
  * @param {KeptDocs} panel.kept
- * @param {() => { place: ReadingPlace | undefined, isEdited: boolean, runsScripts: boolean }} panel.reader — how what
- *   is shown is read now. There is no place while it is not drawn, and while its text is edited.
+ * @param {(visit: number) => Reading | undefined} panel.reader — how a step is read now, none for one that is not drawn: what is
+ *   shown is, and what lies under it may be
  * @param {() => void} panel.changed — called when something else is to be shown, or the way back or the documents changed
  * @param {(list: List) => void} panel.gone — called with a list or a note once its reader can come to it no more
  * @returns {PanelTrail<List>}
  */
 export function createPanelTrail({ kept, reader, changed, gone }) {
-  /** @type {readonly Step<List>[]} */
+  /** @type {readonly StepTaken<List>[]} */
   let steps = [];
   /** @type {readonly Doc<List>[]} */
   let docs = docsKept(kept.read());
+  let visits = 0;
+  /** @param {Step<List>} step @param {{ isOver?: boolean | undefined }} [how] @returns {StepTaken<List>} */
+  const taken = (step, { isOver = false } = {}) => ({ ...step, visit: ++visits, isOver });
 
   /** The document shown. A list is none. */
   const documentShown = () => {
@@ -122,6 +145,11 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
   const keyShown = () => {
     const shown = documentShown();
     return shown === undefined ? undefined : keyOf(shown);
+  };
+  /** The documents on the panel: the one shown, and the one under it, if that is another. */
+  const documentsHere = () => {
+    const here = [steps.at(-1), underLast(steps)].flatMap((step) => (step === undefined || step.kind === 'list' ? [] : step));
+    return here.filter((step, at) => here.findIndex((one) => keyOf(one) === keyOf(step)) === at);
   };
   /** @param {string} key */
   const placeKept = (key) => docs.find((doc) => keyOf(doc) === key)?.place;
@@ -141,76 +169,89 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
     for (const list of left) gone(list);
   };
 
-  /** Notes how what is shown was read, on its step and with its document. */
+  /** Notes how what is drawn was read, on its step and with its document. */
   const leave = () => {
-    const shown = steps.at(-1);
-    if (shown === undefined) return;
-    const { place = shown.place, isEdited, runsScripts } = reader();
-    steps = [...steps.slice(0, -1), shown.kind === 'file' ? { ...shown, place, isEdited, runsScripts } : { ...shown, place }];
-    const key = keyShown();
-    if (key !== undefined && place !== shown.place) docs = docs.map((doc) => (keyOf(doc) === key ? { ...doc, place } : doc));
+    const drawn = [steps.at(-1), underLast(steps)];
+    steps = steps.map((step) => {
+      const read = drawn.includes(step) ? reader(step.visit) : undefined;
+      if (read === undefined) return step;
+      const { place = step.place, isEdited, runsScripts } = read;
+      const key = step.kind === 'list' ? undefined : keyOf(step);
+      if (key !== undefined && place !== step.place) docs = docs.map((doc) => (keyOf(doc) === key ? { ...doc, place } : doc));
+      return step.kind === 'file' ? { ...step, place, isEdited, runsScripts } : { ...step, place };
+    });
   };
-  /** @param {(steps: readonly Step<List>[]) => readonly Step<List>[]} next — makes the trail from now on out of the one so far */
-  const go = (next) => {
+  /**
+   * @param {(steps: readonly StepTaken<List>[]) => readonly StepTaken<List>[]} next — makes the trail from now on out of the one so far
+   * @param {string} [forgotten] - a document kept no more
+   */
+  const go = (next, forgotten) => {
     const before = docs;
     leave();
     steps = shortened(next(steps));
+    if (docs.some((doc) => keyOf(doc) === forgotten)) docs = docs.filter((doc) => keyOf(doc) !== forgotten);
     const shown = documentShown();
     if (shown !== undefined) {
-      const key = keyOf(shown);
-      docs = [asRead(shown), ...docs.filter((doc) => keyOf(doc) !== key)].slice(0, mostDocs);
+      const here = documentsHere();
+      const keys = here.map(keyOf);
+      docs = [...here.map(asRead), ...docs.filter((doc) => !keys.includes(keyOf(doc)))].slice(0, mostDocs);
     }
     if (docs !== before) kept.write(docs.map(toKeep));
     tell();
   };
-  /**
-   * Forgets a document, whose step is on the trail no more.
-   * @param {string | undefined} key
-   * @param {readonly Step<List>[]} trail — from now on
-   */
-  const letGo = (key, trail) => {
-    steps = trail;
-    docs = docs.filter((doc) => keyOf(doc) !== key);
-    kept.write(docs.map(toKeep));
-    tell();
-  };
-  const putAway = () => go(() => []);
+  /** The one gone from: the one shown, unless another is told. @param {number} [visit] */
+  const leaving = (visit) => steps.find((step) => step.visit === visit) ?? steps.at(-1);
 
   return {
     open: (step) =>
       go((left) => {
-        if (step.kind === 'note') return [{ ...step, place: placeKept(keyOf(step)) }];
+        if (step.kind === 'note') return [taken({ ...step, place: placeKept(keyOf(step)) })];
         const beside = step.kind === 'file' ? listBeside(left) : undefined;
-        return beside === undefined ? [step] : [beside, step];
+        return beside === undefined ? [taken(step)] : [beside, taken(step)];
       }),
-    follow: (step) => go((left) => [...(isSameFile(left.at(-1), step) ? left.slice(0, -1) : left), step]),
-    jump: (step, line) =>
+    follow: (step, from) =>
       go((left) => {
-        const from = left.at(-1);
-        if (from?.kind !== 'file' || !from.isEdited) return [...left, step];
-        return [...left.slice(0, -1), { ...from, target: { ...from.target, line, endLine: undefined } }, step];
+        const way = upTo(left, from);
+        const last = way.at(-1);
+        if (isSameFile(last, step)) return [...way.slice(0, -1), taken(step, { isOver: last?.isOver })];
+        return [...way, taken(step, { isOver: last !== undefined })];
       }),
-    pick: (step) => go((left) => [...left.slice(0, left.findLastIndex((one) => one.kind === 'list') + 1), step]),
-    instead(list) {
-      // a list opened from outside has no other beside it: the one here stood there for the file
-      const behind = steps.length === 2 && listBeside(steps) !== undefined ? [] : steps.slice(0, -1);
-      letGo(keyShown(), [...behind, list]);
-    },
+    jump: (step, { from, line } = {}) =>
+      go((left) => {
+        const way = upTo(left, from);
+        // from what lies under, beside the one shown: that stays there
+        const next = taken(step, { isOver: way.length < left.length });
+        const last = way.at(-1);
+        if (last?.kind !== 'file' || !last.isEdited || line === undefined) return [...way, next];
+        return [...way.slice(0, -1), { ...last, target: { ...last.target, line, endLine: undefined } }, next];
+      }),
+    pick: (step) => go((left) => [...left.slice(0, left.findLastIndex((one) => one.kind === 'list') + 1), taken(step)]),
+    instead: (list) =>
+      go((left) => {
+        // a list opened from outside has no other beside it: the one here stood there for the file
+        const behind = left.length === 2 && listBeside(left) !== undefined ? [] : left.slice(0, -1);
+        return [...behind, taken(list, { isOver: left.at(-1)?.isOver })];
+      }, keyShown()),
     back() {
       if (steps.length > 1) go((left) => left.slice(0, -1));
     },
-    putAway,
-    closeForGood() {
-      const key = keyShown();
-      if (key === undefined) putAway();
-      else letGo(key, []);
+    putAway: (visit) => go((left) => without(left, visit)),
+    closeForGood(visit) {
+      const step = leaving(visit);
+      go((left) => without(left, visit), step === undefined || step.kind === 'list' ? undefined : keyOf(step));
     },
+    clear: () => go(() => []),
     forget(key) {
-      // a file is still there once its card is closed, and Back may lead to it; a note may have been removed
-      const others = steps.filter((step) => step.kind !== 'note' || keyOf(step) !== key);
-      letGo(key, key === keyShown() ? [] : others);
+      const isShown = key === keyShown();
+      go((left) => {
+        const rest = isShown ? without(left) : left;
+        // a file is still there once its card is closed, and Back may lead to it; a note may have been removed
+        return rest.filter((step) => step.kind !== 'note' || keyOf(step) !== key);
+      }, key);
     },
-    now: () => ({ shown: steps.at(-1), doc: keyShown(), beside: listBeside(steps)?.list, behind: steps.slice(0, -1) }),
+    now() {
+      return { shown: steps.at(-1), under: underLast(steps), doc: keyShown(), docs: documentsHere().map(keyOf), beside: listBeside(steps)?.list, behind: steps.slice(0, -1) };
+    },
     docs: () => docs.map((doc) => ({ ...doc, key: keyOf(doc), name: docName(doc) })),
     lists,
   };
@@ -234,7 +275,8 @@ export function docName(doc) {
  * @returns {FileStep | NoteStep<List>}
  */
 function asRead(step) {
-  return step.kind === 'file' ? { kind: 'file', target: step.target, place: step.place } : step;
+  if (step.kind === 'file') return { kind: 'file', target: step.target, place: step.place };
+  return { kind: 'note', id: step.id, session: step.session, list: step.list, place: step.place };
 }
 
 /** @param {FileStep | { kind: 'note', id: string }} doc */
@@ -243,11 +285,58 @@ function keyOf(doc) {
 }
 
 /**
+ * Where on the trail stands what its last step lies over, -1 for nothing: the step before the last one that a link led to.
+ * @param {readonly StepTaken<{ beside: boolean }>[]} steps
+ */
+function placeUnderLast(steps) {
+  const at = steps.findLastIndex((step) => step.isOver) - 1;
+  const under = steps[at];
+  // with the document gone, a list that stands beside may be there: it has its place at the left, and nothing lies over it
+  return under === undefined || (under.kind === 'list' && under.list.beside) ? -1 : at;
+}
+
+/**
+ * @template {{ beside: boolean }} List
+ * @param {readonly StepTaken<List>[]} steps
+ * @returns {StepTaken<List> | undefined}
+ */
+function underLast(steps) {
+  return steps[placeUnderLast(steps)];
+}
+
+/**
+ * The trail as far as a step on it; the whole of it if none is told, or it is gone.
+ * @template List
+ * @param {readonly StepTaken<List>[]} steps
+ * @param {number | undefined} visit
+ */
+function upTo(steps, visit) {
+  const at = steps.findIndex((step) => step.visit === visit);
+  return at === -1 ? steps : steps.slice(0, at + 1);
+}
+
+/**
+ * The trail once what it ends with is left, with all that lies over the same: what is under it shows, or nothing. Or, once
+ * what is under it is left: what lay over that stays, and the list beside them.
+ * @template {{ beside: boolean }} List
+ * @param {readonly StepTaken<List>[]} steps
+ * @param {number} [visit] - of the one left
+ * @returns {readonly StepTaken<List>[]}
+ */
+function without(steps, visit) {
+  const at = placeUnderLast(steps);
+  if (at === -1 || steps[at]?.visit !== visit) return steps.slice(0, at + 1);
+  const beside = steps.slice(0, at).findLast((step) => step.kind !== 'file');
+  const over = steps.slice(at + 1).map((step, index) => (index === 0 ? { ...step, isOver: false } : step));
+  return beside?.kind === 'list' && beside.list.beside ? [beside, ...over] : over;
+}
+
+/**
  * The list that stands at the left of the file shown. It is the nearest one behind the file, however many links were
  * followed since, if that one stays beside its files.
  * @template {{ beside: boolean }} List
- * @param {readonly Step<List>[]} steps
- * @returns {ListStep<List> | undefined}
+ * @param {readonly StepTaken<List>[]} steps
+ * @returns {Extract<StepTaken<List>, { kind: 'list' }> | undefined}
  */
 function listBeside(steps) {
   if (steps.at(-1)?.kind !== 'file') return undefined;
@@ -259,7 +348,7 @@ function listBeside(steps) {
  * The trail without its earliest file once it is too long. The list that file was picked in stays, because the files after
  * it stand beside it; a list goes only when there are nothing but lists behind.
  * @template List
- * @param {readonly Step<List>[]} steps
+ * @param {readonly StepTaken<List>[]} steps
  */
 function shortened(steps) {
   const behind = steps.slice(0, -1);

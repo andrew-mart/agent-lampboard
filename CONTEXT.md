@@ -54,6 +54,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **check**: a green mark on a message that is dealt with. The viewer keeps checks, but `public/app.js` gives them to no feed, so the page shows none.
 - **outline**: the column to the right of the feed: notes, pins, bookmarks and prompts.
 - **side panel**: the panel at the right edge that shows a file, a note or a list, such as the changes of a branch. Its module is `public/view/file-panel.js`.
+- **leaf**: of the side panel: a file, a note or a list, and the head over it. What a link in a document opened is on a leaf of its own, over the document's or beside it.
 - **document put away**: a file or a note that the side panel has shown, kept as a card under the feed until it is closed.
 - **overlay**: what is open over the page: a menu, a small form, a question, a picture.
 
@@ -107,7 +108,7 @@ The rest is in `public/view/`:
 - **The feed**: `feed-column.js` shows one, `session-view.js` (`mountSession`) draws it, `tool-view.js` a tool call in it, `markdown.js` (`renderMarkdown`) a text.
 - **Around the feed**: `heads.js` chooses the buttons over it, `session-header.js` draws them. `outline-view.js` is the outline, `session-desk.js` the desk in it (`notes-store.js`, `pins-store.js`).
 - **The sidebar and the tabs**: `sidebar.js` shows one of two lists, `herdr-sidebar.js` or `session-list.js`. `tab-bar.js` has the tabs over the feed, `tab-switcher.js` is for Ctrl+Tab.
-- **The side panel**: `file-panel.js`, with `panel-trail.js` for what it shows and where Back leads. `shown-file.js`, `project-view.js`, `changes-view.js` and `note-panel.js` draw what is in it.
+- **The side panel**: `file-panel.js`, with `panel-trail.js` for what it shows, over what, and where Back leads. `panel-leaf.js` is what each step is shown on. `shown-file.js`, `project-view.js`, `changes-view.js` and `note-panel.js` draw what is in it.
 - **For all of them**: `overlays.js` (`open`, `close`), `page-address.js` (`go`, `willLead`), `settings.js`, `dom.js` (`h`, `byId`), `icons.js`, `remembered.js` (`recall`, `remember`).
 
 ### `test/` and `test-support/`

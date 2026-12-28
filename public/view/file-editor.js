@@ -47,56 +47,20 @@ import { unsavedEvent } from './viewer-store.js';
  * @property {Promise<void> | undefined} saving — until what was sent of it has been answered
  */
 
-/** A long text takes a while to be read from its editor: it is compared with the file's this long after the last key. */
-const compareAfterMs = 200;
+/** @typedef {ReturnType<typeof createEditedFiles>} EditedFiles */
 
-/** Why a save did not happen. */
-/** @type {Readonly<Record<string, string>>} */
-const saveRefusals = {
-  'not-utf8': 'Not saved: the file is not in UTF-8, and saving would change its letters.',
-  'read-only': 'Not saved: the viewer may not write this file.',
-  'too-large': 'Not saved: the text is larger than 20 MB.',
-  'not-found': 'Not saved: the file is gone — deleted or renamed.',
-  'viewer-failed': 'Not saved: the viewer could not write it, its log says why.',
-};
+/** Whether the file does not have all that was typed here: while a save is on its way nobody knows. @param {FileEdited} file */
+const isUnsaved = (file) => file.saving !== undefined || file.words.now() !== file.saved;
 
 /**
- * @param {{ makeEditor: MakeEditor, onName: OnName, notesEngine: NotesEngine }} deps — makeEditor:
- *   CodeMirror in the page, a stand-in in tests; onName: the name at the cursor looked up in the project; notesEngine:
- *   switched over a markdown file, the page makes it anew (remake)
- * @returns {{ element: HTMLElement, open: (target: FileTarget) => Promise<void>, leave: () => void, remake: () => Promise<void>, text: () => string | undefined }}
- *   — text: the text being edited, saved or not; none while no file is; remake: the markdown file being edited made anew
- *   in the notes' editor chosen now
+ * The files being edited, and those left with something unsaved in them, for all the editors of the panel: one left in the one is
+ * gone on with in another.
  */
-export function createFileEditor({ makeEditor, onName, notesEngine }) {
-  const save = h('button', { className: 'code-edit-save', text: 'Save', title: 'Save (Ctrl+S)', attrs: { type: 'button' } });
-  const undo = barButton('undo', 'Undo');
-  const redo = barButton('redo', 'Redo');
-  const find = barButton('search', 'Find and replace (Ctrl+F)');
-  const definition = barButton('definition', 'Go to definition (F12)');
-  const implementations = barButton('implementations', 'Go to implementations (Ctrl+F12)');
-  const uses = barButton('uses', 'Find uses (Shift+F12)');
-  // a markdown file's: the notes' editor switched — a live preview, or blocks
-  const notesSwitch = barButton('type', '');
-  notesSwitch.hidden = true;
-  const status = h('span', { className: 'code-edit-status', attrs: { role: 'status' } });
-  const note = h('div', { className: 'code-edit-note' });
-  note.hidden = true;
-  let host = h('div', { className: 'code-edit-host' });
-  const element = h('div', { className: 'code-edit' }, [h('div', { className: 'code-edit-bar' }, [save, undo, redo, find, definition, implementations, uses, notesSwitch, status]), note, host]);
-  /** The file in the editor. @type {FileEdited | undefined} */
-  let editing;
-  /** That one, and those left with something unsaved in them, by their paths. @type {Map<string, FileEdited>} */
+export function createEditedFiles() {
+  /** By their paths. @type {Map<string, FileEdited>} */
   const files = new Map();
-  /** The opens begun, and left: one overtaken by a later — or by leaving — shows nothing once its file is read. */
-  let opens = 0;
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let comparing;
   /** Whether the page says which files are not saved: once its user was asked over them, or left one unsaved unawares. */
   let isSaid = false;
-
-  /** Whether the file does not have all that was typed here: while a save is on its way nobody knows. @param {FileEdited} file */
-  const isUnsaved = (file) => file.saving !== undefined || file.words.now() !== file.saved;
   const sayUnsaved = () => {
     const names = [...files.values()].filter(isUnsaved).map(({ path }) => path.split(/[\\/]/).at(-1));
     isSaid = names.length > 0;
@@ -115,18 +79,79 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     event.preventDefault();
     sayUnsaved();
   };
+  return {
+    /** @param {string} path */
+    get: (path) => files.get(path),
+    /** @param {FileEdited} file */
+    add(file) {
+      window.addEventListener('beforeunload', askBeforeClosing);
+      files.set(file.path, file);
+    },
+    /** Something of them was typed or saved: what the page says of them, if it does, is as they are now. */
+    changed() {
+      if (isSaid) sayUnsaved();
+    },
+    sayUnsaved,
+    /** A file that is in no editor any more is let go of once all of it is saved. @param {FileEdited} file */
+    letGoOnceSaved(file) {
+      if (file.words.editor() === undefined && !isUnsaved(file)) files.delete(file.path);
+      if (isSaid) sayUnsaved();
+    },
+  };
+}
+
+/** A long text takes a while to be read from its editor: it is compared with the file's this long after the last key. */
+const compareAfterMs = 200;
+
+/** Why a save did not happen. */
+/** @type {Readonly<Record<string, string>>} */
+const saveRefusals = {
+  'not-utf8': 'Not saved: the file is not in UTF-8, and saving would change its letters.',
+  'read-only': 'Not saved: the viewer may not write this file.',
+  'too-large': 'Not saved: the text is larger than 20 MB.',
+  'not-found': 'Not saved: the file is gone — deleted or renamed.',
+  'viewer-failed': 'Not saved: the viewer could not write it, its log says why.',
+};
+
+/**
+ * @param {{ makeEditor: MakeEditor, onName: OnName, notesEngine: NotesEngine, files: EditedFiles }} deps — makeEditor:
+ *   CodeMirror in the page, a stand-in in tests; onName: the name at the cursor looked up in the project; notesEngine:
+ *   switched over a markdown file, the page makes it anew (remake)
+ * @returns {{ element: HTMLElement, open: (target: FileTarget) => Promise<void>, leave: () => void, remake: () => Promise<void>, text: () => string | undefined }}
+ *   — text: the text being edited, saved or not; none while no file is; remake: the markdown file being edited made anew
+ *   in the notes' editor chosen now
+ */
+export function createFileEditor({ makeEditor, onName, notesEngine, files }) {
+  const save = h('button', { className: 'code-edit-save', text: 'Save', title: 'Save (Ctrl+S)', attrs: { type: 'button' } });
+  const undo = barButton('undo', 'Undo');
+  const redo = barButton('redo', 'Redo');
+  const find = barButton('search', 'Find and replace (Ctrl+F)');
+  const definition = barButton('definition', 'Go to definition (F12)');
+  const implementations = barButton('implementations', 'Go to implementations (Ctrl+F12)');
+  const uses = barButton('uses', 'Find uses (Shift+F12)');
+  // a markdown file's: the notes' editor switched — a live preview, or blocks
+  const notesSwitch = barButton('type', '');
+  notesSwitch.hidden = true;
+  const status = h('span', { className: 'code-edit-status', attrs: { role: 'status' } });
+  const note = h('div', { className: 'code-edit-note' });
+  note.hidden = true;
+  let host = h('div', { className: 'code-edit-host' });
+  const element = h('div', { className: 'code-edit' }, [h('div', { className: 'code-edit-bar' }, [save, undo, redo, find, definition, implementations, uses, notesSwitch, status]), note, host]);
+  /** The file in the editor. @type {FileEdited | undefined} */
+  let editing;
+  /** The editor made for it here. It may have gone into another since, on the panel's other leaf. @type {CodeEditor | undefined} */
+  let made;
+  /** The opens begun, and left: one overtaken by a later — or by leaving — shows nothing once its file is read. */
+  let opens = 0;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let comparing;
 
   /** Whether there is something to save, as the text is by now. */
   const showChanged = () => {
     const isChanged = editing !== undefined && editing.words.now() !== editing.saved;
     save.disabled = !isChanged;
     if (isChanged) status.textContent = 'Unsaved changes';
-    if (isSaid) sayUnsaved();
-  };
-  /** A file that is not in the editor any more is let go of once all of it is saved. @param {FileEdited} file */
-  const letGoOnceSaved = (file) => {
-    if (file !== editing && !isUnsaved(file)) files.delete(file.path);
-    if (isSaid) sayUnsaved();
+    files.changed();
   };
   /** One more key: there is something to save, unless the typing stops at what the file says already. */
   const typed = () => {
@@ -158,14 +183,14 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     const file = editing;
     if (file === undefined) return;
     editing = undefined;
-    file.words.letGo();
-    letGoOnceSaved(file);
+    if (file.words.editor() === made) file.words.letGo();
+    made = undefined;
+    files.letGoOnceSaved(file);
     host.replaceChildren();
   };
 
   /** @param {FileTarget} target */
   const open = async (target) => {
-    window.addEventListener('beforeunload', askBeforeClosing);
     leave();
     const turn = opens;
     // looked for before the file is read: what is read may be older than what a save on its way makes of it
@@ -181,7 +206,7 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
       status.textContent = '';
       return;
     }
-    files.set(file.path, file);
+    files.add(file);
     editing = file;
     await edit(file, target.line);
   };
@@ -193,6 +218,7 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     const making = file.words.editIn((text) => makeEditor(place, { text, path: file.path, line, onChange: typed, onSave: () => void saveNow(), onLook: lookUp }));
     const editor = await making.catch(() => goOnWithout(file));
     if (editor === undefined) return;
+    made = editor;
     host.replaceWith(place);
     host = place;
     dressFor(editor);
@@ -242,7 +268,7 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     await saving;
     if (file.saving !== saving) return;
     file.saving = undefined;
-    letGoOnceSaved(file);
+    files.letGoOnceSaved(file);
   };
   /** @param {FileEdited} file @param {string} content */
   const write = async (file, content) => {
@@ -259,7 +285,7 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     }
     if (file !== editing) {
       // its reader has gone on, and takes it for saved
-      if (!reply.ok) sayUnsaved();
+      if (!reply.ok) files.sayUnsaved();
       return;
     }
     status.textContent = reply.ok ? 'Saved' : 'Not saved';

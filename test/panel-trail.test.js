@@ -32,6 +32,8 @@ function trailOf(kept) {
   const store = { docs: kept, writes: 0 };
   /** @type {{ place: ReadingPlace | undefined, isEdited: boolean, runsScripts: boolean }} */
   const reader = { place: undefined, isEdited: false, runsScripts: false };
+  /** And in what lies under it, while that is drawn as well. @type {{ now: typeof reader | undefined }} */
+  const underneath = { now: undefined };
   const drawn = { times: 0 };
   /** The lists and notes let go of, by their names. @type {string[]} */
   const gone = [];
@@ -44,7 +46,7 @@ function trailOf(kept) {
         store.writes++;
       },
     },
-    reader: () => reader,
+    reader: (visit) => (visit === trail.now().shown?.visit ? reader : underneath.now),
     changed: () => void drawn.times++,
     gone: (one) => void gone.push(one.name()),
   });
@@ -58,7 +60,7 @@ function trailOf(kept) {
   const readTo = (scrollTop) => {
     reader.place = { view: 'document', scrollTop };
   };
-  return { trail, path, documents, store, reader, readTo, drawn, gone };
+  return { trail, path, documents, store, reader, underneath, readTo, drawn, gone };
 }
 
 /** Where a walk leads: its steps taken one after another. @param {...(trail: Trail) => void} steps */
@@ -74,6 +76,8 @@ const follow = (step) => (/** @type {Trail} */ trail) => trail.follow(step);
 /** @param {Step} step */
 const pick = (step) => (/** @type {Trail} */ trail) => trail.pick(step);
 const back = (/** @type {Trail} */ trail) => trail.back();
+/** @param {Step} step */
+const jump = (step) => (/** @type {Trail} */ trail) => trail.jump(step);
 const putAway = (/** @type {Trail} */ trail) => trail.putAway();
 const closeForGood = (/** @type {Trail} */ trail) => trail.closeForGood();
 /** As many files as documents are kept: gone through, they leave no room for one before them. */
@@ -142,6 +146,138 @@ test('A link to the very file shown is no step further, however its path is writ
   assert.deepEqual([walk(open(file('D:/x/a.md')), follow(file('D:\\x\\a.md'))), walk(open(file('a.md')), follow(file('a.md', 7)))], ['D:\\x\\a.md', 'a.md › a.md']);
 });
 
+/** What the one shown lies over at the end of a walk, by its name. @param {...(trail: Trail) => void} steps */
+function lyingOver(...steps) {
+  const { trail } = trailOf();
+  for (const step of steps) step(trail);
+  const { under } = trail.now();
+  return under && named(under);
+}
+const [report, rules, code, clock] = [file('report.html'), file('rules.md'), file('code.js', 7), file('clock.js')];
+
+test('What a link opens lies over what the link is in, and so does all it leads to, by names and through lists', () => {
+  assert.deepEqual(
+    [
+      lyingOver(open(report)),
+      lyingOver(open(report), follow(code)),
+      lyingOver(open(note('n1')), follow(code)),
+      lyingOver(open(files), pick(report), follow(code)),
+      lyingOver(open(report), follow(code), jump(clock)),
+      lyingOver(open(report), follow(code), jump(uses), pick(clock)),
+      lyingOver(open(report), follow(files), pick(clock)),
+      // a document opened from a document lies over it, and under what it opens itself
+      lyingOver(open(report), follow(rules), follow(code)),
+      lyingOver(open(report), follow(rules), follow(code), back),
+    ],
+    [undefined, 'report.html', 'Note n1', 'report.html', 'report.html', 'report.html', 'report.html', 'rules.md', 'report.html'],
+  );
+});
+
+test('What was opened from outside, picked in a list or gone to by a name lies over nothing', () => {
+  assert.deepEqual([lyingOver(open(changes), pick(code)), lyingOver(open(files), pick(code), jump(clock)), lyingOver(open(report), follow(code), open(clock))], [undefined, undefined, undefined]);
+});
+
+test('A link to the very file that lies over a document leaves it lying there', () => {
+  assert.equal(lyingOver(open(report), follow(rules), follow(rules)), 'report.html');
+});
+
+test('Closed or put away is what lies over a document, with all it led to: the document shows again, and is the next to go', () => {
+  /** @param {...(trail: Trail) => void} steps */
+  const after = (...steps) => {
+    const { trail, path, documents } = trailOf();
+    for (const step of [open(files), pick(report), follow(code), jump(clock), ...steps]) step(trail);
+    return [path(), documents()];
+  };
+  const clear = (/** @type {Trail} */ trail) => trail.clear();
+
+  assert.deepEqual(
+    { closed: after(closeForGood), putAway: after(putAway), both: after(closeForGood, closeForGood), all: after(clear) },
+    {
+      closed: ['Files › report.html', ['file:report.html', 'file:code.js']],
+      putAway: ['Files › report.html', ['file:report.html', 'file:clock.js', 'file:code.js']],
+      both: ['', ['file:code.js']],
+      all: ['', ['file:clock.js', 'file:report.html', 'file:code.js']],
+    },
+  );
+});
+
+// The rules lead back to the report: closed there, it is on the panel still, where the rules were opened from it
+test('What lies under is among the documents as long as it does, once: though it was closed over that, or many were opened since', () => {
+  /** @param {...(trail: Trail) => void} steps */
+  const kept = (...steps) => {
+    const { trail, path, documents } = trailOf();
+    for (const step of steps) step(trail);
+    return [path(), documents().slice(0, 2)];
+  };
+
+  assert.deepEqual(
+    [kept(open(report), follow(rules), follow(report), closeForGood), kept(open(report), follow(code), ...eight.map(jump)), kept(open(report), follow(file('report.html', 7)))],
+    [['report.html › rules.md', ['file:rules.md', 'file:report.html']], [`report.html › code.js › ${eight.map(named).join(' › ')}`, ['file:8', 'file:report.html']], ['report.html › report.html', ['file:report.html']]],
+  );
+});
+
+/** A document with a file over it, beside the project's files, and what is done with the one under by its visit. */
+function reportWithCode() {
+  const told = trailOf();
+  for (const step of [open(files), pick(report), follow(code)]) step(told.trail);
+  const visit = told.trail.now().under?.visit;
+  assert.ok(visit !== undefined);
+  return { ...told, visit };
+}
+
+test('What a link, or a name, in the document under what is shown leads to takes the place of that', () => {
+  const byLink = reportWithCode();
+  byLink.trail.follow(clock, byLink.visit);
+  const byName = reportWithCode();
+  byName.trail.jump(clock, { from: byName.visit });
+
+  for (const { trail, path } of [byLink, byName]) {
+    const { under } = trail.now();
+    assert.deepEqual([path(), under && named(under)], ['Files › report.html › clock.js', 'report.html']);
+  }
+});
+
+test("A document that goes from under what it opened leaves that by itself, beside the project's files", () => {
+  const [closed, away] = [reportWithCode(), reportWithCode()];
+  closed.trail.closeForGood(closed.visit);
+  away.trail.putAway(away.visit);
+
+  assert.deepEqual(
+    [closed, away].map(({ trail, path, documents }) => [path(), trail.now().under, documents()]),
+    [
+      ['Files › code.js', undefined, ['file:code.js']],
+      ['Files › code.js', undefined, ['file:code.js', 'file:report.html']],
+    ],
+  );
+});
+
+test('A note removed from under what it opened leaves that by itself; one removed from over a document leaves the document', () => {
+  /** @param {...(trail: Trail) => void} steps */
+  const after = (...steps) => {
+    const { trail, path } = trailOf();
+    for (const step of steps) step(trail);
+    trail.forget('note:n1');
+    const { under } = trail.now();
+    return [path(), under && named(under)];
+  };
+
+  assert.deepEqual(
+    [after(open(note('n1')), follow(code)), after(open(files), pick(report), follow(note('n1')), follow(code)), after(open(report), follow(note('n1')))],
+    [['code.js', undefined], ['Files › report.html › code.js', 'report.html'], ['report.html', undefined]],
+  );
+});
+
+// Both are on the screen when they stand side by side, and the one under is read on as well
+test('What lies under is left where it was read to by then, for its card and for the way back', () => {
+  const { trail, underneath } = reportWithCode();
+  underneath.now = { place: { view: 'document', scrollTop: 900 }, isEdited: false, runsScripts: true };
+
+  trail.closeForGood();
+
+  const { shown } = trail.now();
+  assert.deepEqual([shown?.kind === 'file' && shown.runsScripts, place(trail), trail.docs()[0]?.place], [true, { view: 'document', scrollTop: 900 }, { view: 'document', scrollTop: 900 }]);
+});
+
 /** Where what is shown is to be shown from. @param {Trail} trail */
 const place = (trail) => trail.now().shown?.place;
 
@@ -204,7 +340,7 @@ test('A name leads a step further within its file too, though the file was opene
   const { trail, path } = trailOf();
   trail.open(file('a.js', 3));
 
-  trail.jump(file('a.js', 3), 40);
+  trail.jump(file('a.js', 3), { line: 40 });
 
   assert.equal(path(), 'a.js › a.js');
 });
@@ -224,7 +360,7 @@ test('A text left while it was edited is edited again on the way back, at the na
     return shown?.kind === 'file' ? [shown.isEdited, shown.target.line, shown.place?.scrollTop] : undefined;
   };
 
-  assert.deepEqual([comeBack(() => trail.follow(file('b.js'))), comeBack(() => trail.jump(uses, 12))], [[true, 3, 640], [true, 12, 640]]);
+  assert.deepEqual([comeBack(() => trail.follow(file('b.js'))), comeBack(() => trail.jump(uses, { line: 12 }))], [[true, 3, 640], [true, 12, 640]]);
 });
 
 test('A file left while its text was edited opens from its card as it was read', () => {
@@ -251,7 +387,7 @@ test('A file left by a name in its code, as it is read, is come back to where it
   trail.open(file('a.js'));
   readTo(640);
 
-  trail.jump(uses, 12);
+  trail.jump(uses, { line: 12 });
   trail.back();
 
   assert.deepEqual(place(trail), { view: 'document', scrollTop: 640 });
@@ -361,30 +497,33 @@ test('Put away, the panel shows nothing and keeps the documents; closed for good
 });
 
 // Closed from its card, a file is there still, and Back may lead to it; a note may have been removed
-test('A document forgotten puts the panel away if it is the one shown; a note leaves the way back too, a file stays on it', () => {
+test('A document forgotten is left if it is the one shown; a note leaves the way back too, a file stays on it', () => {
   const { trail, path, documents, store } = trailOf();
-  for (const step of [open(note('n1')), follow(file('a.md')), follow(file('b.md'))]) step(trail);
+  for (const step of [open(note('n1')), jump(file('a.md')), follow(file('b.md')), follow(file('c.md'))]) step(trail);
 
   trail.forget('note:n1');
   trail.forget('file:a.md');
   const others = { path: path(), documents: documents() };
+  trail.forget('file:c.md');
   trail.forget('file:b.md');
+  const shown = { path: path(), documents: documents() };
+  trail.forget('file:a.md');
 
   assert.deepEqual(
-    { others, shownForgotten: { path: path(), documents: documents() }, kept: store.docs },
-    { others: { path: 'a.md › b.md', documents: ['file:b.md'] }, shownForgotten: { path: '', documents: [] }, kept: [] },
+    { others, shown, last: { path: path(), documents: documents() }, kept: store.docs },
+    { others: { path: 'a.md › b.md › c.md', documents: ['file:c.md', 'file:b.md'] }, shown: { path: 'a.md', documents: ['file:a.md'] }, last: { path: '', documents: [] }, kept: [] },
   );
 });
 
 // The panel draws what it is told is shown: the same as before while only a document put away is forgotten, or a file
 // come to again, which is to be drawn from its line
-test('The panel is told once of each step, what is shown being the same object until another is come to', () => {
+test('The panel is told once of each step, what is shown being the same visit until another is come to', () => {
   const { trail, drawn } = trailOf();
   /** @param {() => void} step */
   const after = (step) => {
-    const [before, times] = [trail.now().shown, drawn.times];
+    const [before, times] = [trail.now().shown?.visit, drawn.times];
     step();
-    return { told: drawn.times - times, other: trail.now().shown !== before };
+    return { told: drawn.times - times, other: trail.now().shown?.visit !== before };
   };
 
   assert.deepEqual(

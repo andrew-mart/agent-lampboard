@@ -1,8 +1,8 @@
 // @ts-check
 // The documents the side panel showed — files, notes — put away under the feed, over the box, as cards, the latest
-// first, in whichever session is open: a card opens its document again, its × closes it for good. The one the side
-// panel shows has no card, the others stay to switch to; with none other kept there is no dock. Cards that do not fit are
-// leafed through sideways — by the mouse wheel too; on a phone by a finger.
+// first, in whichever session is open: a card opens its document again, its × closes it for good. Those the side panel has
+// now, the one shown and one under it, have no card, the others stay to switch to; with none other kept there is no dock.
+// Cards that do not fit are leafed through sideways — by the mouse wheel too; on a phone by a finger.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -10,8 +10,8 @@ import { icon } from './icons.js';
  * @param {{ docs: () => readonly import('./file-panel.js').DocShown[], open: (key: string) => void, close: (key: string) => void, iconOf: (name: string) => HTMLElement }} parts
  *   — docs: the side panel's, the latest first; open: one shown in the side panel again; close: one closed for good;
  *   iconOf: a file's icon by its name
- * @returns {{ element: HTMLElement, show: (shown: string | undefined) => void }} — show: drawn for the documents kept now,
- *   but the one the side panel shows — none while it shows none
+ * @returns {{ element: HTMLElement, show: (shown: readonly string[]) => void }} — show: drawn for the documents kept now, but
+ *   those the side panel has
  */
 export function createDocDock({ docs, open, close, iconOf }) {
   const element = h('nav', { className: 'doc-dock', attrs: { hidden: '', 'aria-label': 'Documents put away' } });
@@ -37,7 +37,7 @@ export function createDocDock({ docs, open, close, iconOf }) {
   return {
     element,
     show(shown) {
-      const kept = docs().filter((doc) => doc.key !== shown);
+      const kept = docs().filter((doc) => !shown.includes(doc.key));
       element.hidden = kept.length === 0;
       element.replaceChildren(...(element.hidden ? [] : kept.map(card)));
     },

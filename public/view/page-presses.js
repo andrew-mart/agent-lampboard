@@ -3,7 +3,7 @@
 // listens for them in the page. Safari calls no listener in such a page, the viewer's own neither (WebKit, 2026-12-28), but it
 // tells the viewer of changes in it. So there the words of each link are put into a <details>, which a press opens with no
 // script at all, and the panel watches for one that opens. A page with its scripts on tells of the press itself
-// (server/page-link-script.js).
+// (server/page-script.js).
 import { leadsToFile } from '../model/page-link.js';
 
 /** @typedef {Window & typeof globalThis} PageWindow */
@@ -29,8 +29,8 @@ export function onFileLinkPressed(page, onPress) {
   else watch(page, onPress);
 }
 
-/** @param {PageWindow} page */
-function callsListeners({ document, Event }) {
+/** Whether the browser tells the viewer's listeners what happens in the page. @param {PageWindow} page */
+export function callsListeners({ document, Event }) {
   const probe = 'agent-lampboard-probe';
   let isCalled = false;
   document.addEventListener(probe, () => (isCalled = true), { once: true });

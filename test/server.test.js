@@ -3584,6 +3584,36 @@ test('A page sent with its scripts on tells the panel of its links to files as t
   assert.deepEqual(told.map(pressedAddressTold).filter((address) => address !== undefined), ['file:///D:/dev/shop/limits.ts#L2']);
 });
 
+// Beside the code it links it has half of the panel, and the viewer's page cannot scroll it
+test('A page sent with its scripts on keeps its reader where they are as it is made narrower', async (t) => {
+  const { root, base } = await withServer(t);
+  await writeFile(join(root, 'page.html'), '<p>The word is read</p>');
+  const sent = await (await fetch(`${base}/api/folder/${Buffer.from(root).toString('base64url')}/page.html?scripts=1`)).text();
+  const { window } = new JSDOM('<iframe></iframe>', { url: base, runScripts: 'dangerously' });
+  t.after(() => window.close());
+  const page = window.document.querySelector('iframe')?.contentWindow;
+  assert.ok(page);
+  // jsdom has no layout: the word is so far down the view, and the page so wide
+  const layout = { width: 800, word: 500 };
+  /** @type {(() => void)[]} */
+  const observers = [];
+  /** @type {number[]} */
+  const scrolledBy = [];
+  Reflect.set(page, 'ResizeObserver', class { constructor(/** @type {() => void} */ told) { observers.push(told); } observe() {} });
+  Reflect.set(page, 'scrollBy', (/** @type {{ top: number }} */ { top }) => scrolledBy.push(top));
+  Object.defineProperty(page, 'scrollY', { value: 2000 });
+  Reflect.set(page.document, 'caretPositionFromPoint', () => ({ offsetNode: page.document.querySelector('p')?.firstChild, offset: 0 }));
+  const boxes = { Range: () => new window.DOMRect(0, layout.word, 8, 16), Element: () => new window.DOMRect(0, 0, layout.width, 9000) };
+  for (const [name, box] of Object.entries(boxes)) Object.assign(Reflect.get(page, name).prototype, { getBoundingClientRect: box });
+  page.document.write(sent);
+  page.document.close();
+
+  Object.assign(layout, { width: 600, word: 700 });
+  for (const told of observers) told();
+
+  assert.deepEqual(scrolledBy, [200]);
+});
+
 // A page drawn in the panel comes from its folder by the folder's name in the address, so what it loads beside it —
 // styles, pictures — comes from there too; it comes in a sandbox that runs no script unless asked, and then in an
 // origin of its own; nothing outside the folder is given

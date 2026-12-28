@@ -2,10 +2,10 @@
 // Things on the page are known by the names they show.
 
 /**
- * What a browser does not show: put away by its attribute, a dialog not open — or, a session's feed kept out of sight, by
- * the page's styles, which jsdom does not apply.
+ * What a browser does not show: put away by its attribute, a dialog not open — or, by the page's styles, which jsdom does not
+ * apply, a session's feed kept out of sight, and a document under what lies over it in the side panel.
  */
-const unseen = '[hidden], dialog:not([open]), .parked';
+const unseen = '[hidden], dialog:not([open]), .parked, .file-panel:not(.paired) .panel-main.under';
 /** What a session is shown in, and a terminal. */
 const partsOfPage = { feed: '.scroller', box: '.composer-input', outline: '.outline', terminal: '.terminal-pane' };
 /** What can be pressed. */

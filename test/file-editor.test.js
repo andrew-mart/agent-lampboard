@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
-const { createFileEditor } = await import('../public/view/file-editor.js');
+const { createEditedFiles, createFileEditor } = await import('../public/view/file-editor.js');
 const { nameAt } = await import('../public/model/code-name.js');
 
 /**
@@ -24,10 +24,10 @@ const switchTitles = { live: 'Edit notes as blocks, as Notion does (Milkdown)', 
  * notes' editor is the live preview until switched, as the page switches it: the choice changed, the file being edited
  * made anew.
  * @param {Record<string, string>} files
- * @param {{ tools?: 'code' | 'prose', isSlow?: boolean }} [kind] - isSlow: an editor is loaded only once the test lets it, by
- *   letIn
+ * @param {{ tools?: 'code' | 'prose', isSlow?: boolean, edited?: import('../public/view/file-editor.js').EditedFiles }} [kind] - isSlow:
+ *   an editor is loaded only once the test lets it, by letIn; edited: the files being edited in another of the panel's editors too
  */
-function editing(files, { tools = 'code', isSlow = false } = {}) {
+function editing(files, { tools = 'code', isSlow = false, edited = createEditedFiles() } = {}) {
   /** @type {'live' | 'blocks'} */
   let notes = 'live';
   /** The notes' editor each editor was made in, in turn. @type {('live' | 'blocks')[]} */
@@ -67,6 +67,7 @@ function editing(files, { tools = 'code', isSlow = false } = {}) {
     return reply({ ok: true, version: `v${file.version + 1}` });
   };
   const files_ = createFileEditor({
+    files: edited,
     onName: (intent, place) => named.push([intent, place]),
     notesEngine: {
       title: () => switchTitles[notes],
@@ -142,6 +143,23 @@ function editing(files, { tools = 'code', isSlow = false } = {}) {
   const inSight = () => [...files_.element.querySelectorAll('.editor-box')].map((box) => (box instanceof HTMLElement ? Number(box.dataset.nth) : undefined));
   return { files: files_, disk, saves, editor: () => editor, editors: () => madeEditors, madeIn, press, status, says, inSight, settle, letIn, lose, hold, named, cursorOn };
 }
+
+// The panel has two leaves, each with an editor of its own
+test('A file gone on with in another editor stays there as the one before is left, with what was typed in it', async () => {
+  const edited = createEditedFiles();
+  const target = { path: 'D:/dev/shop/notes.md', line: undefined, endLine: undefined };
+  const disk = { [target.path]: 'Buy milk' };
+  const [first, second] = [editing(disk, { edited }), editing(disk, { edited })];
+  await first.files.open(target);
+  first.editor()?.typed('Buy milk and bread');
+
+  await second.files.open(target);
+  const goneOnWith = second.editor()?.text;
+  first.files.leave();
+  second.editor()?.typed('Buy bread');
+
+  assert.deepEqual([goneOnWith, second.editors().map(({ disposed }) => disposed), second.files.text()], ['Buy milk and bread', [false], 'Buy bread']);
+});
 
 // A file opened for editing shows its text at the line asked for; what is typed is saved from the viewer's page with
 // the version read, and the next save goes on from the version saved

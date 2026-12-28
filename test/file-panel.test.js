@@ -15,7 +15,7 @@ const usualScreen = () => setScreen(() => false);
 usualScreen();
 // nor a layout: nothing is ever resized
 const noResizes = class { observe() {} disconnect() {} };
-Reflect.set(globalThis, 'ResizeObserver', noResizes);
+for (const page of [globalThis, window]) Reflect.set(page, 'ResizeObserver', noResizes);
 // and nothing scrolls
 const noScroll = () => undefined;
 window.Element.prototype.scrollIntoView = noScroll;
@@ -196,7 +196,7 @@ function standing({ panel, files }) {
     title: panel.hidden ? undefined : panel.querySelector('.panel-name')?.textContent,
     back: back?.hasAttribute('hidden') ? undefined : back?.textContent,
     beside: panel.querySelector('.panel-side:not([hidden]) .project') !== null,
-    document: files.shownDoc(),
+    document: files.shownDocs()[0],
     kept: files.docs().map((doc) => doc.key),
   };
 }
@@ -922,10 +922,12 @@ test('filePanel_Should_DrawPageInSandboxedFrame_And_RunScriptsOnlyWhenAsked', as
  * The page in the panel's frame, as a browser has loaded it: jsdom asks for no frame's address.
  * @param {HTMLElement} panel
  * @param {string} html
+ * @param {Readonly<Record<string, unknown>>} [ofBrowser] - what its window has that jsdom's has not
  */
-async function loadedPage(panel, html) {
+async function loadedPage(panel, html, ofBrowser = { ResizeObserver: noResizes }) {
   const frame = panel.querySelector('.panel-body iframe');
   assert.ok(frame instanceof window.HTMLIFrameElement && frame.contentDocument !== null, 'a page in the panel');
+  Object.assign(frame.contentWindow ?? {}, ofBrowser);
   frame.contentDocument.write(html);
   frame.contentDocument.close();
   frame.dispatchEvent(new window.Event('load'));
@@ -1030,15 +1032,36 @@ test('A link to a file in a page with its scripts on opens the file, and Back le
   await tellOfLink(panel, '../src/limits.ts#L2', window.document.body.appendChild(window.document.createElement('iframe')).contentWindow);
   const toldByAnother = shown();
   await tellOfLink(panel, '../src/limits.ts#L2');
-  const opened = shown();
+  const { scripts: _, ...opened } = shown();
   await press(panel, '.panel-back');
 
   const page = { path: 'D:/dev/shop/docs/report.html', line: '', scripts: true };
   assert.deepEqual({ toldByAnother, opened, back: shown() }, {
     toldByAnother: page,
-    opened: { path: 'D:/dev/shop/src/limits.ts', line: 'line 2', scripts: undefined },
+    opened: { path: 'D:/dev/shop/src/limits.ts', line: 'line 2' },
     back: page,
   });
+});
+
+// Safari tells of no scrolling in a page whose scripts are off, but does tell of its size: led back to where it was read as it
+// was opened, the page would jump there
+test('A page in which the browser calls no listener is scrolled nowhere as it is made narrower', async () => {
+  serveTexts({});
+  const scrolled = [];
+  for (const isHeard of [true, false]) {
+    const { panel, open } = filePanel();
+    open('D:/dev/shop/docs/report.html');
+    await settled();
+    const [frame] = panel.querySelectorAll('iframe');
+    const page = frame?.contentWindow;
+    assert.ok(frame && page);
+    if (!isHeard) Object.assign(page.document, { addEventListener: () => undefined });
+    let observed = 0;
+    await loadedPage(panel, '<p>The word is read</p>', { ResizeObserver: class { observe() { observed += 1; } disconnect() {} } });
+    scrolled.push(observed);
+  }
+
+  assert.deepEqual(scrolled, [1, 0], 'what is laid out anew is watched where its reader can be followed alone');
 });
 
 // A page that runs its scripts could otherwise take its reader from file to file
@@ -1054,6 +1077,234 @@ test("A page's script leads to no file unless its reader has pressed something",
   await tellOfLink(panel, '../src/limits.ts');
 
   assert.equal(panel.querySelector('.panel-path')?.textContent, 'D:/dev/shop/docs/report.html');
+});
+
+/** The leaves of the panel: what each shows, the one on top first, and whether another lies over it. @param {HTMLElement} panel */
+function leavesOf(panel) {
+  if (panel.hidden) return [];
+  const isPaired = panel.classList.contains('paired');
+  return [...panel.querySelectorAll('.panel-main')].map((leaf) => {
+    const name = leaf.querySelector('.panel-name')?.textContent;
+    return leaf.classList.contains('under') && !isPaired ? `(${name})` : name;
+  });
+}
+/** A button of the leaf that shows a file of this name. @param {HTMLElement} panel @param {string} name @param {string} selector */
+async function pressOn(panel, name, selector) {
+  const leaf = [...panel.querySelectorAll('.panel-main')].find((one) => one.querySelector('.panel-name')?.textContent === name);
+  assert.ok(leaf instanceof window.HTMLElement, `no leaf shows ${name}`);
+  await press(leaf, selector);
+}
+const review = {
+  'D:/dev/shop/review.md': '# Review\n\n[limits](src/limits.ts#L2), [clock](src/clock.ts), [rules](rules.md)\n',
+  'D:/dev/shop/rules.md': '# Rules\n\n[clock](src/clock.ts)\n',
+  'D:/dev/shop/src/limits.ts': "import { now } from './clock';\nexport const rate = 10;\n",
+  'D:/dev/shop/src/clock.ts': 'export const now = () => 0;\n',
+};
+/** A review open in the panel, and a press on a link in it. @param {Partial<PanelPage>} [page] */
+async function reviewOpen(page) {
+  serveTexts(review);
+  const shown = filePanel(page);
+  shown.open('D:/dev/shop/review.md');
+  await settled();
+  const { panel } = shown;
+  /** @param {string} label @param {string} [of] - the name of the document it is in */
+  const link = async (label, of = 'review.md') => {
+    const leaf = [...panel.querySelectorAll('.panel-main')].find((one) => one.querySelector('.panel-name')?.textContent === of);
+    const found = [...(leaf?.querySelectorAll('a.file-link') ?? [])].find((one) => one.textContent === label);
+    assert.ok(found, `no link "${label}" in ${of}`);
+    found.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await settled();
+  };
+  return { ...shown, link };
+}
+
+// Its reader is in the midst of a review, some lines of it folded out, and looks at the code it tells of
+test('Code opened from a document lies over it, and × closes the code alone: the document is there as it was left', async () => {
+  const { panel, files, link } = await reviewOpen();
+  const document = panel.querySelector('.fv-markdown');
+  bodyOf(panel).scrollTop = 310;
+
+  await link('limits');
+  const opened = leavesOf(panel);
+  await press(panel, '.panel-close');
+  const closed = { leaves: leavesOf(panel), isTheSame: panel.querySelector('.fv-markdown') === document, readTo: bodyOf(panel).scrollTop, kept: files.docs().map((doc) => doc.name) };
+  await press(panel, '.panel-close');
+
+  assert.deepEqual(opened, ['limits.ts', '(review.md)']);
+  assert.deepEqual(closed, { leaves: ['review.md'], isTheSame: true, readTo: 310, kept: ['review.md'] });
+  assert.deepEqual([leavesOf(panel), files.docs()], [[], []]);
+});
+
+// Loaded anew it would come with its theme, its filters, all that its reader pressed in it, as at first
+test('A page stays loaded under the code opened from it, its scripts running', async () => {
+  serveTexts({ 'D:/dev/shop/src/limits.ts': 'export const rate = 10;\n' });
+  const { panel, open } = filePanel();
+  open('D:/dev/shop/docs/report.html');
+  await settled();
+  await press(panel, '.panel-scripts');
+  const frame = panel.querySelector('iframe');
+
+  await tellOfLink(panel, '../src/limits.ts');
+  const under = panel.querySelector('iframe');
+  await press(panel, '.panel-close');
+  const shown = panel.querySelector('iframe');
+  await press(panel, '.panel-close');
+
+  assert.deepEqual([frame !== null, under === frame, shown === frame], [true, true, true]);
+  assert.equal(panel.querySelector('iframe'), null, 'a page closed runs on out of sight');
+});
+
+test('What the code led to, by a name in it and by its links, lies over the document as well, and goes with one ×', async (t) => {
+  t.after(() => void (languageServer.says = { ok: false, error: 'no-server' }));
+  const { panel, link } = await reviewOpen();
+  await link('limits');
+
+  await press(panel, '.panel-links');
+  const links = leavesOf(panel);
+  await press(panel, '.links-row');
+  const imported = leavesOf(panel);
+  await press(panel, '.panel-close');
+
+  assert.deepEqual([links, imported, leavesOf(panel)], [['Links', '(review.md)'], ['clock.ts', '(review.md)'], ['review.md']]);
+});
+
+test('Put away, the code goes under the feed and the document shows; the next time the document goes, too', async () => {
+  const { panel, files, link } = await reviewOpen();
+  await link('limits');
+  const cards = () => files.docs().map((doc) => doc.name).filter((name) => !leavesOf(panel).includes(name));
+
+  await press(panel, '.panel-put-away');
+  const once = [leavesOf(panel), cards()];
+  files.putAway();
+  const twice = [leavesOf(panel), cards()];
+  files.showDoc('file:D:/dev/shop/review.md');
+  await settled();
+  await link('limits');
+  files.close();
+
+  assert.deepEqual([once, twice, leavesOf(panel)], [[['review.md'], ['limits.ts']], [[], ['review.md', 'limits.ts']], []]);
+});
+
+test('A document and the code opened from it stand side by side once their reader wants so, and for the next one too', async () => {
+  const { panel, files, link } = await reviewOpen();
+  const document = panel.querySelector('.fv-markdown');
+  await link('limits');
+
+  await press(panel, '.panel-pair');
+  const paired = [leavesOf(panel), files.shownDocs()];
+  await link('clock');
+  const next = leavesOf(panel);
+  await press(panel, '.panel-close');
+  const closed = leavesOf(panel);
+  await link('limits');
+  const again = leavesOf(panel);
+  await press(panel, '.panel-pair');
+
+  const [reviewKey, limitsKey] = ['file:D:/dev/shop/review.md', 'file:D:/dev/shop/src/limits.ts'];
+  assert.deepEqual([paired, next, closed, again, leavesOf(panel)], [[['limits.ts', 'review.md'], [limitsKey, reviewKey]], ['clock.ts', 'review.md'], ['review.md'], ['limits.ts', 'review.md'], ['limits.ts', '(review.md)']]);
+  assert.equal(panel.querySelector('.fv-markdown'), document, 'the document was drawn anew');
+});
+
+test('A document opened from a document stands beside it, and beside what it opens itself in its turn', async () => {
+  const { panel, link } = await reviewOpen();
+  await link('rules');
+  await press(panel, '.panel-pair');
+  const rules = leavesOf(panel);
+
+  await link('clock', 'rules.md');
+  const code = leavesOf(panel);
+  await press(panel, '.panel-close');
+  const back = leavesOf(panel);
+  await press(panel, '.panel-close');
+
+  assert.deepEqual([rules, code, back, leavesOf(panel)], [['rules.md', 'review.md'], ['clock.ts', 'rules.md'], ['rules.md', 'review.md'], ['review.md']]);
+});
+
+test('The document closed beside the code leaves the code alone; put away, it is kept', async () => {
+  const kept = [];
+  for (const button of ['.panel-close', '.panel-put-away']) {
+    window.localStorage.clear();
+    const { panel, files, link } = await reviewOpen();
+    await link('limits');
+    await press(panel, '.panel-pair');
+
+    await pressOn(panel, 'review.md', button);
+
+    assert.deepEqual([leavesOf(panel), panel.querySelector('.panel-back')?.hasAttribute('hidden')], [['limits.ts'], true]);
+    kept.push(files.docs().map((doc) => doc.name));
+  }
+  assert.deepEqual(kept, [['limits.ts'], ['limits.ts', 'review.md']]);
+});
+
+test('The way to stand side by side is offered over what lies over something alone', async () => {
+  const { panel, open, link } = await reviewOpen();
+  const offered = () => panel.querySelector('.panel-pair')?.hasAttribute('hidden') === false;
+  const overNothing = offered();
+  await link('limits');
+  const overDocument = offered();
+  open('D:/dev/shop/src/clock.ts');
+  await settled();
+
+  assert.deepEqual([overNothing, overDocument, offered()], [false, true, false]);
+});
+
+// Typed in a document, words not saved yet are nowhere but in its editor
+test('A document left in its editor by a link stays in it under what the link opened, its words not saved yet', async () => {
+  let made = 0;
+  const editor = editorAt('Review');
+  const { panel, files } = await reviewOpen({ markdownEditor: async (host, options) => ((made += 1), { ...(await editor.make(host, options)), text: () => '# Review, half written' }) });
+  await press(panel, '.panel-edit');
+
+  files.follow(at('D:/dev/shop/src/limits.ts'));
+  await settled();
+  const over = leavesOf(panel);
+  await press(panel, '.panel-close');
+
+  assert.deepEqual([over, leavesOf(panel), made, panel.querySelector('.code-edit-status')?.textContent], [['limits.ts', '(review.md)'], ['review.md'], 1, 'Unsaved changes']);
+});
+
+// Edited over a document it was on the one leaf, opened by itself it is on the other
+test('A file left with words not saved has them wherever on the panel it is edited again', async () => {
+  /** @type {string[]} */
+  const texts = [];
+  /** @type {import('../public/view/file-editor.js').MakeEditor} */
+  const markdownEditor = async (host, options) => {
+    texts.push(options.text);
+    return { ...(await editorAt('Rules').make(host, options)), text: () => `${options.text}more` };
+  };
+  const { panel, open, link } = await reviewOpen({ markdownEditor });
+  await link('rules');
+  await press(panel, '.panel-edit');
+  await press(panel, '.panel-put-away');
+  await press(panel, '.panel-close');
+
+  open('D:/dev/shop/rules.md');
+  await settled();
+  await press(panel, '.panel-edit');
+
+  const text = review['D:/dev/shop/rules.md'];
+  assert.deepEqual(texts, [text, `${text}more`]);
+});
+
+// Esc and the keys that scroll go where the cursor is, and a page in a frame would keep them
+test('The cursor goes from a document to what a link in it opened, and is left where it is as anything else opens', async () => {
+  const { panel, open, link } = await reviewOpen();
+  const box = window.document.body.appendChild(window.document.createElement('textarea'));
+  box.focus();
+  await link('limits');
+  const typing = window.document.activeElement === box;
+  await press(panel, '.panel-close');
+
+  const inDocument = panel.querySelector('.panel-body a.file-link');
+  assert.ok(inDocument instanceof window.HTMLElement);
+  inDocument.focus();
+  await link('limits');
+  const followed = window.document.activeElement === bodyOf(panel);
+  box.focus();
+  open('D:/dev/shop/src/clock.ts');
+  await settled();
+
+  assert.deepEqual([typing, followed, window.document.activeElement === box], [true, true, true]);
 });
 
 // Taken for a file, an address of a site that the page was saved from would open as one that is not there
@@ -1865,16 +2116,16 @@ test('filePanel_Should_PutDocumentAwayByItsButton_KeptToOpenAgain_CrossClosingIt
   };
   const docs = () => files.docs().map((doc) => doc.key);
   files.open({ path: 'D:/dev/shop/src/limits.ts', line: undefined, endLine: undefined });
-  const open = { offered: !putAway().hidden, shown: files.shownDoc() };
+  const open = { offered: !putAway().hidden, shown: files.shownDocs()[0] };
 
   const room = () => panel.parentElement?.classList.contains('with-panel');
   const roomWhileOpen = room();
   putAway().click();
-  const away = { hidden: panel.hidden, room: room(), docs: docs(), shown: files.shownDoc() };
+  const away = { hidden: panel.hidden, room: room(), docs: docs(), shown: files.shownDocs()[0] };
   files.showHistory({ element: window.document.createElement('div'), reload: async () => undefined, summary: () => undefined });
-  const list = { offered: !putAway().hidden, shown: files.shownDoc() };
+  const list = { offered: !putAway().hidden, shown: files.shownDocs()[0] };
   files.showDoc('file:D:/dev/shop/src/limits.ts');
-  const again = files.shownDoc();
+  const again = files.shownDocs()[0];
   panel.querySelector('.panel-close')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
   assert.deepEqual(
@@ -2056,7 +2307,7 @@ test('filePanel_Should_ReturnToNote_When_FollowingLinkFromNote_UnlessForgotten',
     name: panel.querySelector('.panel-name')?.textContent,
     sameElement: panel.querySelector('.panel-body > .note-panel') === noteElement,
     hasAction: panel.querySelector('.panel-list-actions .note-panel-edit') !== null,
-    shownDoc: files.shownDoc(),
+    shownDoc: files.shownDocs()[0],
     backHidden: backButton().hidden,
   };
 
@@ -2130,54 +2381,28 @@ test('filePanel_Should_ReturnToDocument_When_FollowingLinkToFolder', async (t) =
   );
 });
 
-// Going back restores how the previous document was shown (document or source) and where it was scrolled
+// Two documents further on, one is let go of, to be drawn anew once Back leads to it: as a document or as its source, where
+// it was scrolled to
 test('filePanel_Should_RestoreViewModeAndScroll_When_GoingBackToDocument', async () => {
-  serveTexts({
-    'D:/dev/x/notes.md': '# Notes\n\nSee [other](other.md).\n',
-    'D:/dev/x/other.md': '# Other\n',
-  });
+  serveTexts({ 'D:/dev/x/notes.md': '# Notes\n', 'D:/dev/x/other.md': '# Other\n', 'D:/dev/x/third.md': '# Third\n' });
   const { panel, open, files } = filePanel();
-  const body = panel.querySelector('.panel-body');
-  assert.ok(body instanceof window.HTMLElement);
-  const backButton = () => {
-    const button = panel.querySelector('.panel-back');
-    assert.ok(button instanceof window.HTMLButtonElement);
-    return button;
+  /** Two links on from notes.md, read to there, and back again. @param {number} readTo */
+  const thereAndBack = async (readTo) => {
+    bodyOf(panel).scrollTop = readTo;
+    for (const path of ['D:/dev/x/other.md', 'D:/dev/x/third.md']) {
+      files.follow({ path, line: undefined, endLine: undefined });
+      await settled();
+    }
+    for (const _step of [1, 2]) await press(panel, '.panel-back');
+    const body = bodyOf(panel);
+    return { document: body.querySelector('.fv-markdown') !== null, source: body.querySelector('.fv-code') !== null, scrollTop: body.scrollTop };
   };
-
-  // Document mode + scroll restored
   open('D:/dev/x/notes.md');
   await settled();
-  body.scrollTop = 310;
-  const link = body.querySelector('a.file-link');
-  assert.ok(link instanceof window.HTMLAnchorElement);
-  link.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  await settled();
-  body.scrollTop = 0;
-  backButton().click();
-  await settled();
-  const backToDoc = {
-    document: body.querySelector('.fv-markdown') !== null,
-    source: body.querySelector('.fv-code') !== null,
-    scrollTop: body.scrollTop,
-  };
 
-  // Source mode + scroll restored
-  const sourceButton = panel.querySelector('.panel-view-toggle');
-  assert.ok(sourceButton instanceof window.HTMLButtonElement);
-  sourceButton.click();
-  await settled();
-  body.scrollTop = 240;
-  files.follow({ path: 'D:/dev/x/other.md', line: undefined, endLine: undefined });
-  await settled();
-  body.scrollTop = 0;
-  backButton().click();
-  await settled();
-  const backToSource = {
-    document: body.querySelector('.fv-markdown') !== null,
-    source: body.querySelector('.fv-code') !== null,
-    scrollTop: body.scrollTop,
-  };
+  const backToDoc = await thereAndBack(310);
+  await press(panel, '.panel-view-toggle');
+  const backToSource = await thereAndBack(240);
 
   assert.deepEqual(
     { backToDoc, backToSource },
@@ -2278,7 +2503,7 @@ test('A list gone back to is what the panel shows, the file opened from it put a
   serveTexts({ 'D:/dev/shop/README.md': '# Shop\n' });
   /** What the dock was told is shown, the latest last. @type {string[]} */
   const told = [];
-  const shown = filePanel({ onDocs: () => void told.push(shown.files.shownDoc() ?? 'no document') });
+  const shown = filePanel({ onDocs: () => void told.push(shown.files.shownDocs()[0] ?? 'no document') });
   const { panel, files } = shown;
   files.showProject(shop);
   await settled();
@@ -2496,15 +2721,18 @@ test("A file opened from the feed comes beside the project's files in place of t
 test('↻ pressed before a file is drawn draws it as it was opened: at its line, or as it was left', async () => {
   serveTexts({ 'D:/dev/x/page.html': '<p>\nhi\n</p>\n' });
   const linked = filePanel();
+  /** @param {HTMLElement} panel */
+  const drawnAs = (panel) => [panel.querySelector('.panel-body iframe'), panel.querySelector('.panel-body .fv-code') !== null];
   linked.files.open(at('D:/dev/x/page.html', 2));
   await press(linked.panel, '.panel-reload');
+  const atLine = drawnAs(linked.panel);
   linked.files.close();
   // the page loaded anew, the file opened from its card
   const again = filePanel();
   again.files.reopen();
   await press(again.panel, '.panel-reload');
 
-  assert.deepEqual([linked, again].map(({ panel }) => [panel.querySelector('.panel-body iframe'), panel.querySelector('.panel-body .fv-code') !== null]), [[null, true], [null, true]]);
+  assert.deepEqual([atLine, drawnAs(again.panel)], [[null, true], [null, true]]);
 });
 
 test('↻ reads again what is shown, a list or a file', async () => {

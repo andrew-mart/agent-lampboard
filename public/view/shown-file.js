@@ -14,7 +14,8 @@ import { createFileEditor } from './file-editor.js';
 import { linkFileRefs, linkRelativeRefs, markFileLink, pageLinkTarget } from './file-links.js';
 import { wrapFileLines } from './file-wrap.js';
 import { icon } from './icons.js';
-import { onFileLinkPressed } from './page-presses.js';
+import { keepPlace } from './keep-place.js';
+import { callsListeners, onFileLinkPressed } from './page-presses.js';
 import { panelButton } from './panel-button.js';
 import { readFile } from './read-file.js';
 import { recall, remember } from './remembered.js';
@@ -37,8 +38,8 @@ import { recall, remember } from './remembered.js';
  * @property {(step: FileStep) => void} show — as it was left; with no place to show it from, from its line or its beginning
  * @property {() => void} reload — read and drawn again
  * @property {() => void} leave — let go of, before the panel shows something else
- * @property {() => { place: ReadingPlace | undefined, isEdited: boolean, runsScripts: boolean }} reader — how it is read now:
- *   there is no place while it is not drawn, and while its text is edited
+ * @property {() => import('./panel-trail.js').Reading} reader — how it is read now: there is no place while it is not drawn, and
+ *   while its text is edited
  * @property {() => void} remakeEditor — a markdown file being edited made anew in the notes' editor chosen now, its text
  *   kept
  */
@@ -49,6 +50,7 @@ import { recall, remember } from './remembered.js';
  * @property {import('file-views').FileView | undefined} fileView
  * @property {(() => ReadingPlace) | undefined} place — where the reader is in the file, once it is drawn
  * @property {(() => void) | undefined} unwrap
+ * @property {(() => void) | undefined} letGoOfPlace — the reader's place in a document is kept, however wide it is made, until then
  */
 
 /** Why there is no blame beside the code. */
@@ -85,10 +87,11 @@ const coloursKeys = { pdf: 'viewer.pdfColours', docx: 'viewer.docxColours' };
  *   shows: isText: not a picture, a PDF, a Word document
  * @param {import('./file-editor.js').MakeEditor} parts.markdownEditor
  * @param {import('./file-editor.js').NotesEngine} parts.notesEngine
+ * @param {import('./file-editor.js').EditedFiles} parts.edited — the files being edited, here or on the panel's other leaf
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {ShownFile}
  */
-export function createShownFile({ body, say, onFolder, onLink, onName, onDress, markdownEditor, notesEngine }, overlays) {
+export function createShownFile({ body, say, onFolder, onLink, onName, onDress, markdownEditor, notesEngine, edited }, overlays) {
   // a document drawn, or its text: one button, showing and named for the view it switches to
   const viewButton = panelButton('file-code', 'Show the source', 'panel-view-toggle');
   // a page's scripts: off until asked
@@ -212,6 +215,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
     },
     onName,
     notesEngine,
+    files: edited,
   });
 
   /**
@@ -285,6 +289,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
   /** What was drawn let go of: what still comes for it is for no one. */
   const release = () => {
     drawing.unwrap?.();
+    drawing.letGoOfPlace?.();
     drawing.fileView?.dispose();
     drawing = nothingDrawn();
     blameBeside.leave();
@@ -353,6 +358,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
           pressBlame(false);
           if (isCode && recall(blameKey) === 'on') void showBlame(target);
           if (isCode && isWrapped) mine.unwrap = wrapFileLines(body, target);
+          if (kind === 'markdown' && view === 'document') mine.letGoOfPlace = keepPlace(window, body);
           if (scrollTop === undefined) return;
           if (scroll) scroll.set(scrollTop);
           else body.scrollTop = scrollTop;
@@ -363,7 +369,10 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
         void mine.fileView.document.then((page) => {
           if (page) ready(page.scroll);
           const inPage = page?.keys?.document.defaultView ?? undefined;
-          if (inPage !== undefined) onFileLinkPressed(inPage, followAddress);
+          if (inPage === undefined) return;
+          onFileLinkPressed(inPage, followAddress);
+          // where its reader goes in it must be heard of: led back to where they were before, they would lose their place
+          if (callsListeners(inPage)) mine.letGoOfPlace = keepPlace(inPage);
         });
       },
       () => {
@@ -439,7 +448,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
 
 /** @returns {Drawing} */
 function nothingDrawn() {
-  return { fileView: undefined, place: undefined, unwrap: undefined };
+  return { fileView: undefined, place: undefined, unwrap: undefined, letGoOfPlace: undefined };
 }
 
 /**

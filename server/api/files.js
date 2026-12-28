@@ -21,7 +21,7 @@ import { createTextFile, fileAt, readImageFile, readTextFile, saveTextFile, whol
 import { isCommit } from '../git.js';
 import { fieldsOf, refuse, refuseStranger, sendJson, sendPicture } from '../http.js';
 import { fileLinks } from '../links.js';
-import { pageLinkScript } from '../page-link-script.js';
+import { pageScript } from '../page-script.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from '../project.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from '../transfer.js';
 
@@ -349,7 +349,7 @@ function folderAsked(rest) {
  * inside its folder. A page comes in a sandbox — also when opened by its address in a tab of its own — that runs no script;
  * with ?scripts=1 it runs them, in an origin of its own: then it cannot reach the viewer's page or read what the viewer
  * sends — nor can the viewer's page read it, so scripts at its end tell the panel its height, its scroll, and the links to
- * files pressed in it.
+ * files pressed in it, and keep its reader's place as it is made narrower.
  *
  * From there it asks for what lies beside it as another site's page would, so this address alone answers those too (../app.js):
  * one that the browser lets reach the viewer, and that knows a path, can run the script there as its own, or show the picture.
@@ -369,7 +369,7 @@ async function sendFolderFile({ url, response }, folder, inside) {
   const outcome = await folderFileAt(wholePath(folder, homedir()), relative, { maxBytes: maxFolderFileBytes });
   if (!outcome.ok) return sendOutcome(response, outcome);
   const scripts = param(url, 'scripts') === '1' ? 'on' : 'off';
-  const ending = Buffer.from(scripts === 'on' && outcome.mediaType === 'text/html' ? scrollBridge + pageLinkScript : '');
+  const ending = Buffer.from(scripts === 'on' && outcome.mediaType === 'text/html' ? scrollBridge + pageScript : '');
   response.writeHead(200, {
     'Content-Type': outcome.mediaType,
     'Content-Length': outcome.size + ending.length,

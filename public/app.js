@@ -586,8 +586,9 @@ state.watch(['layout', 'minute'], boxes.sendWaiting);
  * computer is gives way in the corner of the tabs while the panel shows one.
  */
 function docsChanged() {
-  dock.show(filePanel.shownDoc());
-  systemMeters.giveWay(filePanel.shownDoc() !== undefined);
+  const shown = filePanel.shownDocs();
+  dock.show(shown);
+  systemMeters.giveWay(shown.length > 0);
 }
 // those put away before a reload, kept by this browser
 docsChanged();
@@ -658,11 +659,12 @@ const heldWithOthers = /** @type {const} */ (['altKey', 'ctrlKey', 'shiftKey', '
 /** @param {KeyboardEvent} event @param {typeof heldWithOthers[number]} held */
 const isHeldAlone = (event, held) => heldWithOthers.every((key) => event[key] === (key === held));
 document.addEventListener('keydown', (event) => {
-  // Esc closes one thing at a press: what is open over the page, a drawer, the side panel. With nothing else to close it
-  // stops the agent, as in its terminal; a field of its own keeps its Esc
+  // Esc closes one thing at a press: what is open over the page, a drawer, what the side panel shows — first what lies over a
+  // document there, then that. With nothing else to close it stops the agent, as in its terminal; a field of its own keeps
+  // its Esc
   if (event.key === 'Escape' && !overlays.handleEscape(event)) {
     if (drawers.isOpen()) drawers.close();
-    else if (filePanel.isOpen()) filePanel.close();
+    else if (filePanel.isOpen()) filePanel.putAway();
     else if (!isIn(event, 'input, textarea, select, [contenteditable]')) session?.stop();
   }
   // Alt+↑ and Alt+↓ go to the prompt before, and to the next

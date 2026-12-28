@@ -78,6 +78,57 @@ test('A link in a markdown file being edited opens by Ctrl+click, the file a ste
   assert.deepEqual([page.texts('.panel-name'), page.texts('.panel-back')], [['PLAN.txt'], ['← README.md']]);
 });
 
+/** A review with a link to code, open in the side panel. @param {import('node:test').TestContext} t @param {import('../test-support/browser.js').Device} [device] */
+async function reviewOpen(t, device = 'computer') {
+  const files = { '/home/ann/shop/REVIEW.md': 'See [the limits](src/limits.ts)', '/home/ann/shop/src/limits.ts': 'export const perMinute = 60;\n' };
+  const told = session({ title: 'Review the limits', cwd: '/home/ann/shop', minutesAgo: 200, said: [answer('It is in /home/ann/shop/REVIEW.md')] });
+  const page = await openPage(t, { sessions: [told], files }, { at: `#/${told.id}`, device });
+  await page.press('/home/ann/shop/REVIEW.md');
+  /** What the side panel shows, and the documents put away under the feed. */
+  const where = () => [page.texts('.panel-name'), page.texts('.doc-card')];
+  return { page, where };
+}
+
+test('Escape puts away the code opened from a document, the document showing again, and the next one puts that away', async (t) => {
+  const { page, where } = await reviewOpen(t);
+  await page.press('the limits');
+  const states = [where()];
+
+  for (const _escape of [1, 2]) {
+    await page.key('Escape');
+    states.push(where());
+  }
+
+  assert.deepEqual(states, [
+    [['limits.ts'], []],
+    [['REVIEW.md'], ['limits.ts']],
+    [[], ['REVIEW.md', 'limits.ts']],
+  ]);
+});
+
+test('A document and the code opened from it, side by side, have no card under the feed, and stand so in a page opened anew', async (t) => {
+  const { page, where } = await reviewOpen(t);
+  await page.press('the limits');
+  await page.press('Show the document beside it');
+  const paired = where();
+  await page.reload();
+  await page.press('Open REVIEW.md');
+  await page.press('the limits');
+
+  assert.deepEqual([paired, where()], [[['limits.ts', 'REVIEW.md'], []], [['limits.ts', 'REVIEW.md'], []]]);
+});
+
+test('On a phone what a link in a document opened is pulled off it, the document there under it', async (t) => {
+  const { page, where } = await reviewOpen(t, 'phone');
+  await page.press('the limits');
+
+  await page.pullDown();
+  const once = where();
+  await page.pullDown();
+
+  assert.deepEqual([once, where()], [[['REVIEW.md'], ['limits.ts']], [[], ['REVIEW.md', 'limits.ts']]]);
+});
+
 test('Escape closes the choice of where to pin a file, and the next one puts the side panel away', async (t) => {
   const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
   await page.press('/home/ann/shop/src/limits.ts:2');

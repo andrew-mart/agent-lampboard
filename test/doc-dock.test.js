@@ -28,17 +28,17 @@ test('docDock_Should_ShowDocumentsPutAway_ButTheOneShown_AsCardsToOpenOrClose', 
   /** @param {string} selector @param {number} at */
   const press = (selector, at) => dock.element.querySelectorAll(selector)[at]?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
-  dock.show(undefined);
+  dock.show([]);
   const away = { shown: !dock.element.hidden, cards: cards() };
   press('.doc-card-open', 1);
   press('.doc-card-close', 0);
-  dock.show('note:n3');
+  dock.show(['note:n3']);
   const besideShown = { shown: !dock.element.hidden, cards: cards() };
   kept = [{ key: 'note:n3', kind: 'note', name: 'Plan for the week' }];
-  dock.show('note:n3');
+  dock.show(['note:n3']);
   const onlyShown = dock.element.hidden;
   kept = [];
-  dock.show(undefined);
+  dock.show([]);
 
   assert.deepEqual(
     { away, besideShown, onlyShown, none: dock.element.hidden, asked },
@@ -66,7 +66,7 @@ test('docDock_Should_ScrollCardsSideways_WithMouseWheel_WhenTheyDoNotFit', () =>
       close: () => undefined,
       iconOf: () => window.document.createElement('span'),
     });
-    dock.show(undefined);
+    dock.show([]);
     Object.defineProperty(dock.element, 'scrollWidth', { value: scrollWidth });
     Object.defineProperty(dock.element, 'clientWidth', { value: 300 });
     const wheel = new window.WheelEvent('wheel', { deltaY: 120, cancelable: true });
