@@ -102,7 +102,9 @@ export function meetingReader(session) {
     const link = action(heading);
     link.onclick = () => node.scrollIntoView({ block: 'start' });
     topics.append(link);
-    return { node, label, draft, content, version: 0 };
+    /** The section as it was told last. @type {Record<string, unknown>} */
+    const told = {};
+    return { node, label, draft, content, version: 0, told };
   }
 
   /** @param {unknown} section */
@@ -120,11 +122,14 @@ export function meetingReader(session) {
     const view = sections.get(section.id) ?? createSection(section.title);
     if (typeof section.revision === 'number' && section.revision < view.version) return;
     if (typeof section.revision === 'number') view.version = section.revision;
+    view.told = section;
     sections.set(section.id, view);
-    // Keep the text being read in place if a section above the viewport changes height.
-    // Measure the visible displacement so native scroll anchoring isn't applied twice.
-    const bottom = body.scrollTop > 0 ? view.node.getBoundingClientRect().bottom : undefined;
-    const above = bottom !== undefined && bottom <= body.getBoundingClientRect().top;
+    const isUnderWay = section.status === 'waiting' || section.status === 'writing';
+    // Keep the text being read in place if what is above the viewport changes height: a whole section, or the draft over the
+    // text that stays until the next version. Measure the visible displacement so native scroll anchoring isn't applied twice.
+    const edge = () => (isUnderWay ? view.content.getBoundingClientRect().top : view.node.getBoundingClientRect().bottom);
+    const before = body.scrollTop > 0 ? edge() : undefined;
+    const isAbove = before !== undefined && before <= body.getBoundingClientRect().top;
     const label =
       section.status === 'waiting'
         ? 'Queued'
@@ -137,13 +142,25 @@ export function meetingReader(session) {
     view.label.textContent = label + (view.version ? ' · v' + view.version : '');
     view.draft.hidden = !draft;
     view.draft.textContent = draft;
-    if (!view.content.hasChildNodes() || (section.status !== 'waiting' && section.status !== 'writing')) {
+    if (!isUnderWay || !view.content.hasChildNodes()) {
       view.content.replaceChildren();
       if (section.text) view.content.append(h('p', { text: section.text }));
       const layout = meetingLayout(section.layout);
       if (layout) view.content.append(layout);
     }
-    if (above) body.scrollTop += view.node.getBoundingClientRect().bottom - bottom;
+    if (isAbove) body.scrollTop += edge() - before;
+  }
+
+  /** Of a draft that grows only what is new is told. @param {unknown} id @param {unknown} added */
+  function extendDraft(id, added) {
+    const view = typeof id === 'number' ? sections.get(id) : undefined;
+    if (view && typeof added === 'string') renderSection({ ...view.told, draft: view.draft.textContent + added });
+  }
+
+  function showEnded() {
+    end.hidden = true;
+    form.hidden = true;
+    status.textContent = 'Ended · save before closing';
   }
 
   /** @param {unknown} data */
@@ -172,13 +189,10 @@ export function meetingReader(session) {
       end.hidden = true;
       form.hidden = true;
     }
-    if (data.kind === 'ended') {
-      status.textContent = 'Ended · save before closing';
-      end.hidden = true;
-      form.hidden = true;
-    }
+    if (data.kind === 'ended') showEnded();
     if (data.kind === 'row') renderRow(data.row);
     if (data.kind === 'section') renderSection(data.section);
+    if (data.kind === 'draft') extendDraft(data.id, data.added);
   }
 
   function disconnect() {
@@ -218,7 +232,9 @@ export function meetingReader(session) {
       if (ws !== viewer || !following) return;
       if (event.code === 1000 || event.code === 4004) {
         disconnect();
-        status.textContent = event.code === 4004 ? 'No call yet. Start on the computer, then follow again.' : 'Call ended';
+        // Notes on the page though there is no call: it ended while the line was down.
+        if (event.code === 1000 || sections.size || rows.size) showEnded();
+        else status.textContent = 'No call yet. Start on the computer, then follow again.';
         return;
       }
       status.textContent = 'Reconnecting…';
@@ -387,9 +403,7 @@ export function meetingReader(session) {
     ended() {
       if (!listening) return;
       listening = false;
-      end.hidden = true;
-      form.hidden = true;
-      status.textContent = 'Ended · save before closing';
+      showEnded();
     },
     /** @param {string} message */
     notice(message) {
