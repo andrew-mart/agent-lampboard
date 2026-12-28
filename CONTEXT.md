@@ -1,0 +1,170 @@
+# Agent Lampboard: words, modules, rules
+
+Agent Lampboard is a page in the browser for coding agents that run in terminals: Claude Code, Codex and Antigravity CLI.
+The terminals are those of herdr, a terminal multiplexer. Without herdr the page only shows what the agents have written down.
+A Node server on the agents' computer reads that, types into the terminals and serves the page.
+The code is plain JavaScript: ES modules with types in JSDoc, no framework, no bundler, no build step.
+
+This file tells what concerns more than one module. What a single module does is told in the comment at its head.
+
+## Words
+
+The code, its comments and the commits use these words. _Avoid_ names a word that means something else here, or that nobody uses.
+
+- **viewer**: the server of this program, one Node process that listens on 127.0.0.1 alone. Its files are in `~/.agent-lampboard`. _Avoid_: backend.
+- **page**: what the viewer serves to a browser, all of `public/`. Open in two tabs of a browser, it is two pages. _Avoid_: client, frontend.
+- **build**: a hash of all the files that the page consists of. It stands in their addresses, `/b/<build>/…`. _Avoid_: version.
+- **another computer**: one whose files open in the page through the viewer that runs there (`--computers`).
+
+### Agents and what they write down
+
+- **agent**: a coding agent that the viewer works with: `claude`, `codex`, or `agy`, which is Antigravity CLI. A **subagent** is one that an agent starts for a part of its work.
+- **session**: a conversation that an agent keeps under an id, with its folder and its title, running or closed. _Avoid_: chat; thread, which is Codex's own word.
+- **transcript**: the file, or several, that an agent writes a session to, one JSON record on each line.
+- **entry**: a record of a transcript in Claude Code's form; those of the other agents are translated into it. _Avoid_: message, which is a prompt or an answer alone.
+- **feed**: the entries of a session as a page shows them. New ones are added as they are written, and what was rewound is left out.
+- **rewind**: taking a conversation back to before one of its prompts. Claude Code and agy leave in the transcript what was rewound.
+- **turn**: what an agent does from a prompt until it waits for its user again. In `server/turns.js` and `server/pane-turns.js` it is a place in a queue of work.
+
+### herdr
+
+- **workspace**: herdr's, a list of tabs with a name. _Avoid_: project, which is a folder whose files the side panel shows.
+- **tab**: herdr's, with one pane or several. In the modules of the prompt box "another tab" is one of the browser's.
+- **pane**: herdr's, one terminal: a shell, and what was started in it. Its id changes when its tab moves to another workspace.
+- **lamp**: the sign of what an agent is doing, beside the agent, its tab and its workspace. It is **lit** while the agent works, asks, has an answer not seen, or is kept lit.
+- **seen**: said of an answer once a page on any device has shown its session or its terminal. The lamp goes out on all devices.
+- **kept lit**: said of an agent that its user marked to come back to, until the mark is taken off or the agent changes state. The READMEs say reminder.
+
+### Writing to an agent
+
+- **prompt box**: there are two: the page's under the feed, also called composer, and the agent's own in its terminal. The words in a box that were not sent are its **draft**.
+- **line of prompts**: those sent from the page's box and not known to be in the terminal yet. The browser keeps it. _Avoid_: queue.
+- **queue**: the agent's own: the prompts that came into its terminal while it worked, and that it has not taken yet.
+- **prompt set aside**: one written for later, kept by the viewer for every device and sent only by hand. The code calls it `later`.
+- **side question**: one asked with `/btw`. The agent answers it from the conversation, and the conversation stays as it is.
+- **side conversation**: what Codex opens for a side question: a session of its own, forked from the one it was asked in.
+- **dialog**: what an agent asks in its terminal in place of its box: a question, a permission, a list. Its **card** over the page's box has a button for each answer.
+
+### Beside a session
+
+- **desk**: the **notes** and the pinned files of a piece of work, in the folder of that work: `<folder>/.desks/<name>.json`. A note is a text in markdown. Sessions at one desk have the same ones.
+- **pin**: a file or a folder listed beside a session: on its desk, which the code calls the scope `folder`, or for that session alone.
+- **bookmark**: a flag on a message of the feed.
+- **check**: a green mark on a message that is dealt with. The viewer keeps checks, but `public/app.js` gives them to no feed, so the page shows none.
+- **outline**: the column to the right of the feed: notes, pins, bookmarks and prompts.
+- **side panel**: the panel at the right edge that shows a file, a note or a list, such as the changes of a branch. Its module is `public/view/file-panel.js`.
+- **document put away**: a file or a note that the side panel has shown, kept as a card under the feed until it is closed.
+- **overlay**: what is open over the page: a menu, a small form, a question, a picture.
+
+## Where to look first
+
+### `cli/` and `server/`
+
+- **The command**: `cli/main.js` (`main`) starts and stops the viewer, `cli/args.js` (`parseCommand`) reads the options, `cli/serve.js` (`serve`) starts a viewer by them.
+- **The viewer**: `server/viewer.js` (`startViewer`) puts it together out of parts. A test gives it made-up ones.
+- **Requests**: `server/app.js` decides who may ask and finds who answers. `server/http.js` describes a group of addresses (`Addresses`) and sends replies and streams.
+  A group is a module of `server/api/`: `prompts.js`, `feeds.js`, `sessions.js`, `herdr.js`, `kept.js`, `files.js`, `computer.js`, `meetings.js`, `vscode.js`.
+- **Agents**: `server/agents.js` (`createAgents`) has an entry for each (`Agent`): its sessions in herdr's tabs, one of them in its pane, its commands, usage and models.
+  An agent's modules are `server/claude-*.js`, `server/codex-*.js`, `server/agy-*.js`: `-tabs` finds its panes and starts it, `-terminal` carries out the page's commands, `-screen` reads its screen.
+  One more agent is one more entry there, a line in `server/formats.js` on how to read its transcripts, and its files found in `server/sessions.js`.
+- **herdr**: `server/herdr-view.js` tells what herdr shows (`layout`) and carries out the page's commands to it (`carryOut`). `server/terminal.js` has a pane's terminal for the page.
+- **Transcripts**: `server/sessions.js` (`createSessionIndex`) finds sessions and their files, `server/transcripts.js` (`createTranscripts`) reads what is in one.
+  `server/stream.js` (`streamTranscript`) sends a feed and what is added to it, `server/branch.js` tells what was rewound.
+- **What is kept**: `server/state-file.js` (`createStateFile`) keeps a value in a JSON file: `read`, `change`. `server/viewer-state.js` (`openViewerState`) lists all that is kept.
+  `server/desks.js` knows which desk a session is at, `server/desk-files.js` the desks' files. `server/told-once.js` (`once`) does once what a page may tell many times.
+- **Files**: `server/files.js` reads and saves a text, `server/project.js` lists and searches a folder, `server/transfer.js` has downloads and uploads, `server/language-servers.js` looks up names.
+  Files of another computer go through `server/computers.js` and `server/other-viewer.js`.
+- **Voice calls and meetings with Codex**: `server/codex-voice.js`, `server/meeting-*.js`, and on the page `public/view/voice.js`, `public/view/meeting-*.js`.
+
+A prompt goes into a terminal through these, one after another:
+
+1. `server/api/prompts.js`: `/api/send`, and the other addresses of the prompt box.
+2. `server/composer.js` (`createComposer`): a method for each command of the page to a session: `send`, `interrupt`, `answer`, `btw`, `rewind` and more.
+3. `server/pane-turns.js` (`take`): one piece of work at a time in a pane. `server/session-panes.js` (`find`) tells which pane the session runs in.
+4. The agent's adapter, a `ComposedAgent` of `server/composer.js`: `server/claude-terminal.js`, `server/codex-terminal.js` or `server/agy-terminal.js`.
+5. `server/prompt-box.js` (`typeIntoBox`, `sendTyped`) types into the agent's box and sends. An answer to a dialog goes by `server/dialog-answer.js` (`answerDialog`) instead.
+6. `server/agent-terminal.js` (`paneTerminal`, `settleOn`) presses keys, reads the screen, and looks again until it shows what it should.
+7. `server/herdr-socket.js`, `server/herdr.js`: the command given to herdr, through its socket or its program.
+
+### `public/`
+
+- **Shared by both sides**: `public/model/`, functions and types that import nothing from outside the folder and use neither the DOM nor Node.
+  Terminals: `composer.js`, `dialog.js`, `refusals.js`. herdr: `herdr.js`, `lamps.js`, `herdr-commands.js`. An entry as what the feed draws: `entry.js` (`interpretEntry`).
+  What is kept of a session, read and changed: `notes.js`, `pins.js`, `bookmarks.js`, `later.js`. Values of unknown shape: `narrow.js` (`isRecord`, `text`, `count`). Ids: `ids.js`.
+- **The page as a whole**: `public/app.js` puts it together and says which part is told what. `public/sw.js`, the service worker, keeps its files, for it to open without the viewer.
+
+The rest is in `public/view/`:
+
+- **What the page knows**: `page-state.js` (`now`, `change`, `watch`).
+- **Asking the viewer**: `ask-viewer.js` (`askViewer`, `tellViewer`, `refusalIn`), `polling.js` (`pollWhileShown`), `retry.js` (`createRetry`), `feed-hub.js` with the page's one stream,
+  `viewer-store.js` (`createViewerStore`) for a list that the viewer keeps, `herdr-catch-up.js` (`carryOut`) for herdr, `list-catch-up.js` for the sessions.
+- **The prompt box**: `prompt-box.js` (`createPromptBoxes`) holds it, `composer-view.js` draws it, `box-prompts.js` and `outbox.js` have the line of prompts, `send-prompt.js` tells the viewer of one.
+- **The feed**: `feed-column.js` shows one, `session-view.js` (`mountSession`) draws it, `tool-view.js` a tool call in it, `markdown.js` (`renderMarkdown`) a text.
+- **Around the feed**: `heads.js` chooses the buttons over it, `session-header.js` draws them. `outline-view.js` is the outline, `session-desk.js` the desk in it (`notes-store.js`, `pins-store.js`).
+- **The sidebar and the tabs**: `sidebar.js` shows one of two lists, `herdr-sidebar.js` or `session-list.js`. `tab-bar.js` has the tabs over the feed, `tab-switcher.js` is for Ctrl+Tab.
+- **The side panel**: `file-panel.js`, with `panel-trail.js` for what it shows and where Back leads. `shown-file.js`, `project-view.js`, `changes-view.js` and `note-panel.js` draw what is in it.
+- **For all of them**: `overlays.js` (`open`, `close`), `page-address.js` (`go`, `willLead`), `settings.js`, `dom.js` (`h`, `byId`), `icons.js`, `remembered.js` (`recall`, `remember`).
+
+### `test/` and `test-support/`
+
+- **The whole page**: `test-support/page.js` (`openPage`) runs it in jsdom, `reader.js` presses and types in it, `memory-viewer.js` answers it as the viewer does.
+- **A part of it**: `test-support/composer.js` for the prompt box, `herdr-views.js` for the sidebar and the tabs, `around-view.js` for others. `viewer-by-hand.js` has a test give each answer.
+- **herdr**: `test-support/simulated-herdr.js` has tabs, `simulated-agents.js` agents that draw screens and take keys, `listening-herdr.js` a socket.
+- **The viewer**: `test-support/real-viewer.js` starts one over a made-up home. For what it starts there are `fake-serve-web.mjs`, in place of VS Code, and `stand-in-language-server.mjs`.
+
+### Three changes, file by file
+
+- **A new button in the head of a session**
+  1. `public/view/heads.js`: in `buttonsOver` it stands over terminals too, in `overSession` over sessions alone. It goes into a group of `navigation`, and into `folds` if a phone has no room for it.
+  2. `public/view/icons.js`, if no icon there fits. `HeadParts` in `heads.js` and `createHeads` in `public/app.js`, if the button leads to something new.
+  3. `test/heads.test.js` names every button of the head.
+- **A new setting of the view**
+  1. `public/model/view-settings.js`: its options in `choices`, the default first, and what a press leads to in `resultNames`.
+  2. `public/view/settings.js`: its button in `atHand` or `rare`; its name in `onRoot` if `public/style.css` goes by it, in `heard` if a part of the page has to hear of it. No check asks for these.
+  3. `test/view-settings.test.js` and `test/settings.test.js`.
+- **A new command to herdr**
+  1. `public/model/herdr-commands.js`: a line in `commands`, with a reader for each of its parts and one for the reply. The type check then asks for the next two.
+  2. `server/herdr-view.js`: what does it. If herdr is given a command that `server/herdr-socket.js` (`socketCall`) does not have, add it there, or herdr's program is started each time, which is slow.
+  3. `test-support/memory-herdr.js`: the same for the tests of the page. `test/memory-viewer.test.js` compares the two, `test/herdr-commands.test.js` lists every command.
+  4. The page asks for it by `carryOut` of `public/view/herdr-catch-up.js`, which `public/app.js` hands to the views.
+
+## Rules that hold across modules
+
+- **The viewer presses a key in an agent's terminal only right after a look that shows what the key is for** (`server/prompt-box.js`, `server/dialog-answer.js`),
+  and while the agent has the pane's keys (`isHeld` in `server/pane-turns.js`; `server/trust.js` does not ask that). Otherwise Enter allows a command just asked about, or a shell runs the prompt.
+- **In the pane of a session the viewer does one thing at a time** (`server/pane-turns.js`). Otherwise the keys of a prompt pick something in the menu that a rewind has open.
+- **Where a session runs is asked anew before anything is typed there** (`find` in `server/session-panes.js`). A pane's id from before may be another session's by then.
+- **Only the viewer says what became of a prompt.** The page tells it a prompt under an id, as often as it takes, and the viewer types it once (`server/told-once.js`).
+  Until the viewer has answered, the prompt stays in the line (`public/view/outbox.js`). Otherwise a lost answer means a prompt typed twice, or not at all.
+- **A change of what is kept of a session names the state to reach, such as `check` or `uncheck`** (`public/model/checks.js`), and has an id as well (`public/view/viewer-store.js`).
+  So it may be told again when its answer was lost, and be made on two devices at once.
+- **A change belongs to the desk that the page showed when it was made** (`public/view/viewer-store.js`, `server/desks.js`), though the session may be at another when the viewer hears of it.
+- **What is told is done only if the viewer says so** (`refusalIn` in `public/view/ask-viewer.js`). A login or a proxy in front of it may answer instead, with status 200.
+- **A JSON file of the viewer's is changed by `server/state-file.js` alone, and one that cannot be read is not written over.** Its user made what is in it.
+- **The files of the agents are only read**, for the agents have them open. `server/agy-conversations.js` copies agy's database before it reads it.
+- **An address under `get` changes nothing** (`server/http.js`): any site can have a browser ask for it. What changes something is taken from the viewer's own page alone (`server/app.js`).
+- **What goes into a shell was given on the command line, or is checked by its shape** (`public/model/ids.js`). Otherwise a page could have any command run.
+- **A page may be older or newer than the viewer**, for it stays open over an update. Each side reads what the other says as a value of unknown shape, and the viewer still answers an older page.
+- **A page is of one build**: `server/page-files.js` and `public/sw.js` refuse a file of another. A part loaded later may not come after an update (`whyPartIsMissing` in `public/view/ask-viewer.js`).
+- **What several parts of the page show is told to `public/view/page-state.js`** (`change`, `watch`). Values are compared by identity: a copy that says the same has all those parts drawn again.
+- **What was asked for a while ago opens only if the user has gone on to nothing else** (`willLead` in `public/view/page-address.js`), and what the page comes to takes the cursor
+  only if they have written nothing meanwhile (`mayTakeCursor`). Otherwise the rest of a sentence is typed to another agent, or into a shell.
+- **What opens over the page is opened by `public/view/overlays.js`, which closes it too**: by Escape the one opened last, by a press outside, or with its session.
+  Code that waited closes the opening it was given (`OpenOverlay`), not the element, which may be open again. Exception: the dialogs of voice calls (`public/view/voice-settings.js`).
+- **A key that opened or closed something does nothing more while held down** (`public/view/overlays.js`): the Escape that closed a menu would stop the agent.
+  An Enter that ends a composed word sends nothing (`isEnterMeant` in `public/view/dom.js`).
+- **The page asks for no news by a timer while it is out of sight** (`public/view/polling.js`). The viewer tells it over its stream what changed (`topics` in `server/http.js`), and it asks then.
+  Exception: `public/view/tasks-view.js` has a timer of its own.
+- **Polls, prompts and changes have a time limit** (`withinMs` in `public/view/ask-viewer.js`). A phone loses requests without an error, and what comes after one would wait for good.
+- **A text of an agent becomes markup only by `renderMarkdown`** (`public/view/markdown.js`), which sanitizes it. Otherwise a script in an answer runs in the page, which can type into terminals.
+- **No test uses the home folder, an agent or the herdr of whoever runs it** (`test-support/home-folder.js`, `test-support/own-agents.js`). Otherwise it works on their files and their account.
+- **The viewer in memory answers as the real one does** (`test/memory-viewer.test.js`). Otherwise the page is tested against answers that it never gets. A new address is added to both.
+
+## How to check
+
+- `npm run check` checks the types, in ten seconds. `npm test` runs all tests, in about three minutes. `node --test test/<name>.test.js` runs one file.
+- Node 22 and 24, on Linux, Windows and macOS (`.github/workflows/ci.yml`). The tests of the whole page need 22.15 or later.
+- Linux skips six tests: five need Windows, one a disk that takes `a` and `A` for one name. Windows skips those of links and file modes, and the comparison of the two viewers.
+- A test of the page fails also when the page throws, warns on its console, or asks for what the viewer in memory does not know. It tells what: `The page went wrong: …`.
+- `page.feed()`, `page.texts('.a-class')` and `page.viewer.asked('GET /api/herdr')` tell what the page shows and what it asked (`test-support/reader.js`, `test-support/memory-line.js`).
+- `PAGE_ORDER=7 node --test test/page-notes.test.js` has the viewer's answers come in another order. What fails only then does not wait for an answer that it needs.
