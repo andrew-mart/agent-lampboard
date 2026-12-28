@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { codexBox } from '../server/codex-box.js';
 import { codexBrowsedPrompt } from '../server/codex-screen.js';
 import { driveCodexRewind } from '../server/codex-rewind.js';
 
@@ -38,8 +39,11 @@ function fakeCodex(prompts) {
       footers[mode],
     ].join('\n');
   const terminal = {
+    pane: 'w4:p1',
+    box: codexBox,
     read: async () => screen(false),
     styled: async () => screen(true),
+    wait: async () => undefined,
     /** @param {...string} pressed */
     keys: async (...pressed) => {
       for (const key of pressed) {
@@ -72,7 +76,6 @@ function fakeCodex(prompts) {
   return { terminal, keys, sent: () => sent, box: () => box };
 }
 
-const wait = async () => undefined;
 const prompts = ['Reply with the single word one.', 'Reply with the single word two.', 'Reply with the single word three.'];
 
 // The prompt Codex shows browsed is the one drawn in reverse video
@@ -87,7 +90,7 @@ test('codexBrowsedPrompt_Should_ReadPromptDrawnInReverseVideo', () => {
 test('driveCodexRewind_Should_RevertToBeforePrompt_CheckedByItsText', async () => {
   const codex = fakeCodex(prompts);
 
-  const outcome = await driveCodexRewind(codex.terminal, { stepsUp: 2, prompt: 'Reply with the single word two.', wait });
+  const outcome = await driveCodexRewind(codex.terminal, { stepsUp: 2, prompt: 'Reply with the single word two.' });
 
   assert.deepEqual({ outcome, sent: codex.sent(), box: codex.box() }, { outcome: { ok: true, restoredPrompt: true }, sent: ['Reply with the single word one.'], box: '' });
 });
@@ -98,8 +101,8 @@ test('driveCodexRewind_Should_FindPromptCountedOffByOne_AndRevertNothingWhenItIs
   const counted = fakeCodex([...prompts, 'and also this']);
   const missing = fakeCodex(prompts);
 
-  const found = await driveCodexRewind(counted.terminal, { stepsUp: 2, prompt: 'Reply with the single word two.', wait });
-  const notThere = await driveCodexRewind(missing.terminal, { stepsUp: 1, prompt: 'Reply with the single word four.', wait });
+  const found = await driveCodexRewind(counted.terminal, { stepsUp: 2, prompt: 'Reply with the single word two.' });
+  const notThere = await driveCodexRewind(missing.terminal, { stepsUp: 1, prompt: 'Reply with the single word four.' });
 
   assert.deepEqual(
     { found, counted: counted.sent(), notThere, missing: missing.sent(), left: (await missing.terminal.read()).includes('Browsing') },
@@ -112,7 +115,7 @@ test('driveCodexRewind_Should_FindPromptCountedOffByOne_AndRevertNothingWhenItIs
 test('driveCodexRewind_Should_NotRevertToNeighbour_When_ItOnlyBeginsWithPrompt', async () => {
   const codex = fakeCodex(['Reply with the single word one.', 'ok', 'ok, and add tests too']);
 
-  const outcome = await driveCodexRewind(codex.terminal, { stepsUp: 1, prompt: 'ok', wait });
+  const outcome = await driveCodexRewind(codex.terminal, { stepsUp: 1, prompt: 'ok' });
 
   assert.deepEqual({ outcome, sent: codex.sent() }, { outcome: { ok: true, restoredPrompt: true }, sent: ['Reply with the single word one.'] });
 });

@@ -3,8 +3,9 @@
 // prompts, the newest first; ← and → step between them; Enter reverts the conversation to before the one browsed and
 // puts it back into the box. The one browsed — drawn in reverse video — is checked by its text before Enter: on any
 // surprise Esc leaves, and nothing is reverted. Codex reverts the conversation alone: files stay as they are.
-import { settleOn, squash } from './claude-screen.js';
-import { codexBrowsedPrompt, codexInputBox } from './codex-screen.js';
+import { settleOn, squash, withoutStyles } from './agent-terminal.js';
+import { takeOut } from './codex-box.js';
+import { codexBrowsedPrompt, codexDraft, codexInputBox } from './codex-screen.js';
 
 /** What Codex says after one Esc with an empty box, while it waits for a prompt. */
 const primedMarker = 'esc again to edit previous message';
@@ -18,68 +19,72 @@ const browseStepMs = 150;
 const browseLooks = 10;
 
 /**
- * @param {import('./claude-screen.js').Terminal & { styled: () => Promise<string | undefined> }} terminal — styled: the
- *   screen with its styles
- * @param {{ stepsUp: number, prompt: string, wait: (ms: number) => Promise<void> }} options — stepsUp: how far from the
- *   newest prompt the one to rewind to is, the newest one 1
+ * @param {import('./agent-terminal.js').AgentTerminal & import('./agent-terminal.js').StyledTerminal} terminal
+ * @param {{ stepsUp: number, prompt: string }} options — stepsUp: how far from the newest prompt the one to rewind to is,
+ *   the newest one 1
  * @returns {Promise<import('./rewind.js').RewindOutcome>}
  */
-export async function driveCodexRewind(terminal, { stepsUp, prompt, wait }) {
-  const settle = (/** @type {(screen: string) => boolean} */ ready) => settleOn(terminal, wait, ready);
+export async function driveCodexRewind(terminal, { stepsUp, prompt }) {
   const screen = await terminal.read();
   if (screen === undefined || codexInputBox(screen) === undefined) return { ok: false, error: 'screen-unreadable' };
   // its backtrack starts from an empty box
   await terminal.keys('esc');
-  if ((await settle((next) => next.includes(primedMarker))) === undefined) return { ok: false, error: 'menu-not-shown' };
+  if ((await settleOn(terminal, (next) => next.includes(primedMarker))) === undefined) return { ok: false, error: 'menu-not-shown' };
   await terminal.keys('esc');
-  if ((await settle((next) => browsingMarker.test(next))) === undefined) return { ok: false, error: 'menu-not-shown' };
-  if (!(await browseTo(terminal, { stepsUp, prompt, wait }))) {
-    await terminal.keys('esc');
-    await settle((next) => !browsingMarker.test(next));
+  if ((await settleOn(terminal, (next) => browsingMarker.test(next))) === undefined) return { ok: false, error: 'menu-not-shown' };
+  if (!(await browseTo(terminal, { stepsUp, prompt }))) {
+    await leaveBrowsing(terminal);
     return { ok: false, error: 'message-not-found' };
   }
   await terminal.keys('enter');
-  const after = await settle((next) => next.includes(revertedMarker) && !browsingMarker.test(next));
+  const after = await settleOn(terminal, (next) => next.includes(revertedMarker) && !browsingMarker.test(next));
   if (after === undefined) return { ok: false, error: 'not-finished' };
   // the prompt Codex put back into its box goes to the page's: it is taken out of Codex's box
-  const box = codexInputBox(after);
-  if (box === undefined || !sameStart(box, prompt)) return { ok: true, restoredPrompt: false };
-  await terminal.keys(...repeat('backspace', [...box].length + 2));
-  return { ok: true, restoredPrompt: true };
+  return { ok: true, restoredPrompt: (codexDraft(after) ?? '') !== '' && (await takeOut(terminal, prompt)) };
+}
+
+/**
+ * Leaves browsing with Esc, nothing reverted — only while Codex browses: anywhere else Esc would do something else.
+ * @param {import('./agent-terminal.js').Terminal} terminal
+ */
+async function leaveBrowsing(terminal) {
+  if (!browsingMarker.test((await terminal.read()) ?? '')) return;
+  await terminal.keys('esc');
+  await settleOn(terminal, (next) => !browsingMarker.test(next));
 }
 
 /**
  * Browses to the counted prompt, checked by its text; else to its neighbours.
- * @param {import('./claude-screen.js').Terminal & { styled: () => Promise<string | undefined> }} terminal
- * @param {{ stepsUp: number, prompt: string, wait: (ms: number) => Promise<void> }} options
+ * @param {import('./agent-terminal.js').StyledTerminal} terminal
+ * @param {{ stepsUp: number, prompt: string }} options
  * @returns {Promise<boolean>} — whether Codex browses it now
  */
-async function browseTo(terminal, { stepsUp, prompt, wait }) {
+async function browseTo(terminal, { stepsUp, prompt }) {
   const furthest = stepsUp + Math.max(...searchSteps);
   for (const step of searchSteps) {
     const target = stepsUp + step;
     if (target < 1) continue;
     // → past the newest prompt stays on it, whatever their number
     await terminal.keys(...repeat('right', furthest), ...repeat('left', target - 1));
-    const browsed = await browsedOnceDrawn(terminal, wait);
-    if (browsed !== undefined && sameStart(browsed, prompt)) return true;
+    const browsed = await browsedOnceDrawn(terminal);
+    if (browsed === undefined) return false;
+    if (sameStart(browsed, prompt)) return true;
   }
   return false;
 }
 
 /**
- * The prompt Codex shows browsed once it has drawn the keys: the same on two looks running.
- * @param {{ styled: () => Promise<string | undefined> }} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * The prompt Codex shows browsed once it has drawn the keys: the same on two looks running; none: it browses no more.
+ * @param {import('./agent-terminal.js').StyledTerminal} terminal
  * @returns {Promise<string | undefined>}
  */
-async function browsedOnceDrawn(terminal, wait) {
+async function browsedOnceDrawn(terminal) {
   /** @type {string | undefined} */
   let last;
   for (let look = 0; look < browseLooks; look++) {
-    await wait(browseStepMs);
+    await terminal.wait(browseStepMs);
     const styled = await terminal.styled();
-    const browsed = styled === undefined ? undefined : codexBrowsedPrompt(styled);
+    const browsed = styled === undefined || !browsingMarker.test(withoutStyles(styled)) ? undefined : codexBrowsedPrompt(styled);
     if (browsed !== undefined && browsed === last) return browsed;
     last = browsed;
   }

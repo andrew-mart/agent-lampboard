@@ -8,12 +8,15 @@ import { isRecord } from '../public/model/narrow.js';
 
 const execute = promisify(execFile);
 
-// On Windows the npm launcher can be the foreground process. Closing just that
-// process leaves its native Codex client reading from the same terminal.
-/** @param {number} pid */
-async function windowsCodexClient(pid) {
+/**
+ * On Windows npm's launcher can be the foreground process of a native program. Closing just the
+ * launcher leaves the program reading from the same terminal.
+ * @param {number} pid
+ * @param {string} program
+ */
+async function windowsProgram(pid, program) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return undefined;
-  const query = `(Get-CimInstance Win32_Process -Filter "Name='codex.exe' AND (ProcessId=${pid} OR ParentProcessId=${pid})" -ErrorAction Stop).ProcessId`;
+  const query = `(Get-CimInstance Win32_Process -Filter "Name='${program}.exe' AND (ProcessId=${pid} OR ParentProcessId=${pid})" -ErrorAction Stop).ProcessId`;
   const result = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { windowsHide: true, timeout: 10000 }).catch(() => undefined);
   const clients = result?.stdout.trim().split(/\s+/).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) ?? [];
   if (clients.includes(pid)) return pid;
@@ -23,12 +26,13 @@ async function windowsCodexClient(pid) {
 /**
  * @param {number} foreground
  * @param {{ waitMs: number, stepMs: number }} pace — how long it is waited for at most, and how often it is looked at
- * @param {'codex'} [client]
+ * @param {string} [program] - the native program to end where npm's launcher of it may be in front: codex
  * @returns {Promise<boolean>} — true once it is gone, one gone already too; false for one still there, or not ours
  */
-export async function endProcess(foreground, { waitMs, stepMs }, client) {
-  const pid = client === 'codex' && process.platform === 'win32' ? await windowsCodexClient(foreground) : foreground;
-  if (pid === undefined) return false;
+export async function endProcess(foreground, { waitMs, stepMs }, program) {
+  const pid = program !== undefined && process.platform === 'win32' ? await windowsProgram(foreground, program) : foreground;
+  // no such program there: another one, or gone with the launcher ended before it
+  if (pid === undefined) return !isRunning(foreground);
   try {
     process.kill(pid);
   } catch (error) {

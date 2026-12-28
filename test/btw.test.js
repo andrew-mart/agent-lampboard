@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { driveBtw, readBtw, sidePanel } from '../server/btw.js';
+import { claudeBox } from '../server/dialog.js';
 
 /**
  * A stand-in for Claude Code's terminal with /btw. Enter on "/btw …" in the box opens the side answer over the box —
@@ -35,9 +36,12 @@ function fakeClaude({ answer, height = 5, answeringLooks = 2, box = '', asks = t
     if (marks && overlay.scroll + height < answer.length) mark(shown.length - 1, '↓');
     return [...above, '▔'.repeat(columns), '', ...asked, '', ...shown, '', footer].join('\n');
   };
-  /** @type {import('../server/claude-screen.js').Terminal} */
+  /** @type {import('../server/agent-terminal.js').AgentTerminal} */
   const terminal = {
+    pane: 'w3:p1',
+    box: claudeBox,
     read: async () => screen(),
+    wait: noWait,
     text: async (text) => {
       state.typed.push(text);
       state.box += text;
@@ -80,7 +84,7 @@ const answer = [
 test('driveBtw_Should_AskInTerminal_And_GiveWholeAnswerScrolledThrough_And_CloseIt', async () => {
   const claude = fakeClaude({ answer });
 
-  const outcome = await driveBtw(claude.terminal, { question, wait: noWait });
+  const outcome = await driveBtw(claude.terminal, question);
 
   assert.deepEqual(outcome, { ok: true, answer: answer.join('\n') });
   assert.deepEqual({ typed: claude.state.typed, open: claude.state.overlay !== undefined, box: claude.state.box }, { typed: [`/btw ${question}`], open: false, box: '' });
@@ -91,7 +95,7 @@ test('driveBtw_Should_AskInTerminal_And_GiveWholeAnswerScrolledThrough_And_Close
 test('driveBtw_Should_GiveWholeAnswer_When_PanelMarksItsScrolledEdgesWithArrows', async () => {
   const claude = fakeClaude({ answer, marks: true });
 
-  const outcome = await driveBtw(claude.terminal, { question, wait: noWait });
+  const outcome = await driveBtw(claude.terminal, question);
 
   assert.deepEqual(outcome, { ok: true, answer: answer.join('\n') });
 });
@@ -100,7 +104,7 @@ test('driveBtw_Should_GiveWholeAnswer_When_PanelMarksItsScrolledEdgesWithArrows'
 test('driveBtw_Should_LeaveTerminalAlone_When_ItsBoxHoldsText', async () => {
   const claude = fakeClaude({ answer, box: 'half a prompt' });
 
-  const outcome = await driveBtw(claude.terminal, { question, wait: noWait });
+  const outcome = await driveBtw(claude.terminal, question);
 
   assert.deepEqual({ outcome, typed: claude.state.typed, box: claude.state.box }, { outcome: { ok: false, error: 'box-not-empty' }, typed: [], box: 'half a prompt' });
 });
@@ -109,7 +113,7 @@ test('driveBtw_Should_LeaveTerminalAlone_When_ItsBoxHoldsText', async () => {
 test('driveBtw_Should_PressNoEsc_When_QuestionDoesNotOpenSidePanel', async () => {
   const claude = fakeClaude({ answer, asks: false });
 
-  const outcome = await driveBtw(claude.terminal, { question, wait: noWait });
+  const outcome = await driveBtw(claude.terminal, question);
 
   assert.deepEqual({ outcome, keys: claude.state.keys }, { outcome: { ok: false, error: 'not-asked' }, keys: ['enter'] });
 });
@@ -118,7 +122,7 @@ test('driveBtw_Should_PressNoEsc_When_QuestionDoesNotOpenSidePanel', async () =>
 test('driveBtw_Should_ClosePanel_When_AnswerDoesNotCome', async () => {
   const claude = fakeClaude({ answer, answeringLooks: 10_000 });
 
-  const outcome = await driveBtw(claude.terminal, { question, wait: noWait });
+  const outcome = await driveBtw(claude.terminal, question);
 
   assert.deepEqual({ outcome, keys: claude.state.keys, open: claude.state.overlay !== undefined }, { outcome: { ok: false, error: 'no-answer' }, keys: ['enter', 'esc'], open: false });
 });
@@ -146,7 +150,7 @@ test('driveBtw_Should_JoinLinesThePanelWrapped_ButNotTableRowsOrShortLines', asy
   const wrapped = ['The queue reads the', 'limit on start, so a', 'restart is needed.', 'Two lines:', '┌──────┬──────┐', '│ Part │ MR   │', '└──────┴──────┘', '- one item that runs', '  over the edge', '', 'A restart is needed,', 'but not now.'];
   const claude = fakeClaude({ answer: wrapped, height: 20, columns: 30 });
 
-  const outcome = await driveBtw(claude.terminal, { question, wait: noWait });
+  const outcome = await driveBtw(claude.terminal, question);
 
   assert.deepEqual(outcome, {
     ok: true,
@@ -174,7 +178,7 @@ test('sidePanel_Should_ReadAnswerOfLatestQuestion_When_EarlierOnesAreListedOverI
 test('driveBtw_Should_CloseSidePanelLeftOpen_ThenAsk', async () => {
   const claude = fakeClaude({ answer, before: ['which remote does the repo have?'], open: true });
 
-  const outcome = await driveBtw(claude.terminal, { question, wait: noWait });
+  const outcome = await driveBtw(claude.terminal, question);
 
   assert.deepEqual({ outcome, first: claude.state.keys[0], typed: claude.state.typed, open: claude.state.overlay !== undefined }, { outcome: { ok: true, answer: answer.join('\n') }, first: 'esc', typed: [`/btw ${question}`], open: false });
 });
@@ -184,7 +188,7 @@ test('driveBtw_Should_CloseSidePanelLeftOpen_ThenAsk', async () => {
 test('readBtw_Should_ReadAnswerOfPanelOpenForQuestion_WithoutAskingAgain_AndCloseIt', async () => {
   const claude = fakeClaude({ answer, before: [question], open: true });
 
-  const outcome = await readBtw(claude.terminal, { question, wait: noWait });
+  const outcome = await readBtw(claude.terminal, question);
 
   assert.deepEqual({ outcome, typed: claude.state.typed, open: claude.state.overlay !== undefined }, { outcome: { ok: true, answer: answer.join('\n') }, typed: [], open: false });
 });
@@ -195,7 +199,7 @@ test('readBtw_Should_TellPanelClosed_When_NoneIsOpenForQuestion_PressingNothing'
   const closed = fakeClaude({ answer });
   const other = fakeClaude({ answer, before: ['which remote does the repo have?'], open: true });
 
-  const outcomes = [await readBtw(closed.terminal, { question, wait: noWait }), await readBtw(other.terminal, { question, wait: noWait })];
+  const outcomes = [await readBtw(closed.terminal, question), await readBtw(other.terminal, question)];
 
   assert.deepEqual({ outcomes, keys: [closed.state.keys, other.state.keys] }, { outcomes: [{ ok: false, error: 'panel-closed' }, { ok: false, error: 'panel-closed' }], keys: [[], []] });
 });

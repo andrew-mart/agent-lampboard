@@ -198,7 +198,7 @@ export function createStateFile(file, { what, empty, parse, startsOver }) {
  * @param {string} path
  * @returns {Promise<string>}
  */
-async function fileBehind(path) {
+export async function fileBehind(path) {
   const found = await realpath(path).catch(() => undefined);
   if (found !== undefined) return found;
   // no file is there, but the path may still be a link

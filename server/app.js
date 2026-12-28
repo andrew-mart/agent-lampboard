@@ -910,7 +910,7 @@ async function handleWrite(deps, url, request, response) {
       return rewind(deps, sessionId, isRecord(body) ? body : {}, response);
     case '/api/dialog': {
       const steps = parseSteps(isRecord(body) ? body.steps : undefined);
-      // the options the page showed: the keys go only while the terminal shows them
+      // what the page showed: the keys go only while the terminal shows the same
       const shown = isRecord(body) && typeof body.shown === 'string' ? body.shown : undefined;
       if (steps === undefined || shown === undefined) {
         response.writeHead(400).end('Bad answer');

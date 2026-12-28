@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseDialogReply } from '../public/model/dialog.js';
-import { choiceDialog } from '../server/dialog.js';
+import { choiceDialog, claudeBox } from '../server/dialog.js';
 
 const rule = '─'.repeat(60);
 const footer = 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel';
@@ -47,6 +47,20 @@ test('choiceDialog_Should_ShowModelSwitchConfirmation_WithNewTerminalRule', () =
 
 /** @param {readonly string[]} dialog — the lines between the dialog's top edge and its footer */
 const screen = (dialog) => [...above, rule, ...dialog, '', footer, ''].join('\n');
+
+// In a narrow terminal the keys told under a question break between two of their words: it is asked all the same, and its card
+// shows what is asked, not the keys
+for (const keys of [['ctrl+g to edit in VS Code · …y-alpaca.md · esc to cancel'], ['ctrl+g to edit in VS Code · …y-alpaca.md · esc', 'to cancel'], ['enter to submit · ctrl+g to edit in VS Code · esc to', 'cancel']]) {
+  test(`A question is made out over the keys "${keys.join(' ⏎ ')}"`, () => {
+    const plan = ['● Here is my plan.', '', ` ${rule}`, '  Would you like to proceed?', '', '  ❯ 1. Yes, and use auto mode', '    2. Yes, manually approve edits', '    3. Tell Claude what to change', '', ...keys.map((line) => `  ${line}`)].join('\n');
+    const dialog = claudeBox.dialogOf(plan);
+
+    assert.deepEqual(
+      { asks: claudeBox.asks(plan), lines: dialog?.lines, answers: dialog?.options.map((option) => [option.label, option.detail]) },
+      { asks: true, lines: ['Would you like to proceed?'], answers: [['Yes, and use auto mode', undefined], ['Yes, manually approve edits', undefined], ['Tell Claude what to change', undefined]] },
+    );
+  });
+}
 
 // Claude Code asks with AskUserQuestion: the page gets what the dialog says above its choices, and the choices with
 // the digit that picks each — the one under the cursor, a ticked one, the description under one

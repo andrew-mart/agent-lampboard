@@ -100,6 +100,15 @@ const claudeTrustPace = { looks: 60, stepMs: 500 };
 const claudeEndPace = { waitMs: 10_000, stepMs: 100 };
 
 /**
+ * @typedef {object} SessionAgent — what an agent alone can tell of a session of its
+ * @property {import('../server/app.js').IsRunning} holds — whether it has the session open now
+ * @property {import('../server/app.js').ReadSessionStatus} [statusOf] - the model and effort it is at, when no status line
+ *   wrote them (session-status.js)
+ * @property {(cwd: string | undefined) => Promise<readonly import('../server/commands.js').SlashCommand[]>} commands — what
+ *   the session's "/" offers in its folder
+ */
+
+/**
  * @param {{ port: number, about: import('../server/app.js').About, power?: import('../server/app.js').Power | undefined, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: import('../server/editor.js').EditorCommand | undefined, vscode: string | undefined, csharpServer: string | undefined, browse: readonly string[], computers: readonly import('../server/other-viewer.js').Computer[] }} options
  * @returns {Promise<{ url: string, close: () => void }>}
  */
@@ -141,12 +150,13 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     claudeCommand,
     claudeGptCommand,
     claudeModelOf: createClaudeModels(index.find),
+    hasTranscript: async (session) => (await index.find(session)) !== undefined,
     codexCommand,
     agyCommand: agyHere ? agyCommand : undefined,
     agyRuns: agyProcesses.open,
     agySeen: agyCheck.vouch,
     listed: () => index.list(),
-    restart: { env: restartEnv, shell: process.platform === 'win32' ? 'powershell' : 'posix', endProcess: (pid, client) => endProcess(pid, claudeEndPace, client) },
+    restart: { env: restartEnv, shell: process.platform === 'win32' ? 'powershell' : 'posix', endProcess: (pid, program) => endProcess(pid, claudeEndPace, program) },
   });
   // the notes and files pinned for a piece of work, on desks in the folders worked in (desks.js): a session's is its herdr
   // workspace's, else the one of the folder it started in — Codex's, the folder it runs in
@@ -163,19 +173,52 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     },
   });
   await moveNotesOntoDesks({ index, herdrView, files: deskFiles, desks });
-  const composer = createComposer({ readRecords, herdr: run, codexPlace: herdrView.codexPlace, codexSideOf: herdrView.codexSideOf, agyPlace: herdrView.agyPlace, agyQueuedMode: () => readAgyQueuedMode(agyHome) });
+  const composer = createComposer({ herdr: run, find: herdrView.find, agyQueuedMode: () => readAgyQueuedMode(agyHome) });
   // Read the current model even before a new turn records the change.
   const codexModels = createCodexModels(join(codexHome, 'models_cache.json'));
   const codexScreenStatus = createCodexScreenStatus({
-    place: herdrView.codexPlace,
-    screenOf: async (pane) => {
-      const reply = await run(['pane', 'read', pane, '--source', 'visible', '--format', 'text']);
+    screenOf: async (id) => {
+      const seen = await herdrView.seenIn(id);
+      if (seen?.agent !== 'codex') return undefined;
+      const reply = await run(['pane', 'read', seen.pane, '--source', 'visible', '--format', 'text']);
       return reply.ok ? reply.text : undefined;
     },
     models: codexModels,
     now: Date.now,
     rereadMs: 2000,
   });
+  /** @type {Readonly<Record<import('../public/model/composer.js').Agent, SessionAgent>>} */
+  const agents = {
+    claude: {
+      holds: async (id) => latestRecords(await readRecords()).has(id),
+      commands: (cwd) => claudeCommands({ config: claude, cwd }),
+    },
+    agy: {
+      holds: agyProcesses.holds,
+      statusOf: agyProcesses.statusOf,
+      commands: (cwd) => agyCommands({ config: join(homedir(), '.gemini', 'config'), cwd }),
+    },
+    codex: {
+      holds: codexThreads.holds,
+      statusOf: codexScreenStatus,
+      commands: (cwd) => codexCommands({ home: codexHome, user: homedir(), cwd }),
+    },
+  };
+  /** @type {import('../server/app.js').IsRunning} */
+  const isRunning = async (id) => {
+    for (const agent of Object.values(agents)) if (await agent.holds(id)) return true;
+    return false;
+  };
+  /** @type {import('../server/app.js').ReadSessionStatus} */
+  const sessionStatus = async (id) => {
+    const written = await readSessionStatus(join(stateDir, 'session-status'), id);
+    if (written !== undefined) return written;
+    for (const agent of Object.values(agents)) {
+      const told = await agent.statusOf?.(id);
+      if (told !== undefined) return told;
+    }
+    return undefined;
+  };
   // A terminal on the page: through herdr's socket a screen is read in a millisecond or two, so it is read every 40 ms
   // while typing; through the herdr program every call starts a process, a tenth of a second.
   const terminals = createTerminals({ io: paneIoOf(run), quickMs: via === 'socket' ? 40 : 200, slowMs: via === 'socket' ? 500 : 1000, quickForMs: 4000 });
@@ -236,13 +279,13 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     agyRewound: agyProcesses.rewound,
     phrases: state.phrases,
     agyCompact: state.agyCompact,
-    sessionStatus: async (id) => (await readSessionStatus(join(stateDir, 'session-status'), id)) ?? (await agyProcesses.statusOf(id)) ?? (await codexScreenStatus(id)),
-    isRunning: async (id) => latestRecords(await readRecords()).has(id) || (await codexThreads.holds(id)) || (await agyProcesses.holds(id)),
+    sessionStatus,
+    isRunning,
     browse,
     computers,
     editor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor,
     fileManager: openInFileManager,
-    commands: ({ agent, cwd }) => (agent === 'codex' ? codexCommands({ home: codexHome, user: homedir(), cwd }) : agent === 'agy' ? agyCommands({ config: join(homedir(), '.gemini', 'config'), cwd }) : claudeCommands({ config: claude, cwd })),
+    commands: ({ agent, cwd }) => agents[agent].commands(cwd),
     vscode: vscodeServer,
     languageServers,
     codexInUse: async () => (await codexThreads.open()).length > 0,
