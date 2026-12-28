@@ -198,7 +198,9 @@ test('A desk that cannot go from its old place stays there, and nowhere else', a
 // Someone has found it there and gone on with it, and another at the old place. What waited for the file there, and is put on it
 // once the move has let go of it, comes along. The file is left behind, and the log tells of it.
 test('A desk that is changed at the new place already stays there, though its file cannot go from the old one', async (t) => {
-  const told = t.mock.method(console, 'error', () => undefined);
+  /** Whoever has the file open lets go of it once the log tells that it cannot go. @type {(() => void) | undefined} */
+  let letGo;
+  const told = t.mock.method(console, 'error', () => letGo?.());
   const { files, shop, draft, path } = await draftDesk();
   const target = deskPathIn(shop, 'checkout');
   const others = createDeskFiles();
@@ -212,7 +214,7 @@ test('A desk that is changed at the new place already stays there, though its fi
     waiting = files.change(path, adding('Waited')(shop));
     await others.change(target, adding('There')(shop));
     await others.change(path, adding('Here')(shop));
-    lockForReplacing(t, path, { times: 1 });
+    letGo = lockForReplacing(t, path);
   });
   await waiting;
 

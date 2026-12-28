@@ -256,6 +256,26 @@ test('A file that is being written is not put aside', async (t) => {
   assert.deepEqual([await fruit.change(oneMore('fig')), await beside(file)], [{ kiwi: 1, fig: 1 }, []]);
 });
 
+// Windows lets nobody take the place of a file that another program has open: a virus scanner, or whoever reads it just then.
+test('A file that another program has open for a moment is changed as soon as that lets go of it', async (t) => {
+  const told = t.mock.method(console, 'error', () => undefined);
+  const file = fruitFile();
+  await writeFile(file, '{"kiwi":1}');
+  lockForReplacing(t, file, { times: 2 });
+
+  const changed = await fruitIn(file).change(oneMore('fig'));
+
+  assert.deepEqual([changed, JSON.parse(await contentOf(file)), await beside(file), told.mock.callCount()], [{ kiwi: 1, fig: 1 }, { kiwi: 1, fig: 1 }, [], 0]);
+});
+
+test('What is written into a file while a change waits for whoever has it open is kept', async (t) => {
+  const file = fruitFile();
+  await writeFile(file, '{"kiwi":1}');
+  lockForReplacing(t, file, { times: 1, atLast: () => writeFileSync(file, '{"plum":1}') });
+
+  assert.deepEqual(await fruitIn(file).change(oneMore('fig')), { plum: 1, fig: 1 });
+});
+
 test('A change that cannot be written is refused, and nothing is left beside the file', async (t) => {
   const told = t.mock.method(console, 'error', () => undefined);
   const file = fruitFile();
