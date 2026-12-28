@@ -1,12 +1,13 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
-import { settleOn } from './agent-terminal.js';
-import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
+import { briefLooks, hasDrawn, isSameDrawn, settleOn, settleWhileChanging, startsDrawn } from './agent-terminal.js';
+import { driveBtw, hasBtwPanel, hasPanelUnderEdge, isBoxCovered, readBtw, withBoxUncovered, withoutBoxUnderPanel } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
-import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
+import { holdsQueued, inputBox, isBoxAtTheEdge, isBoxForShell, isBoxInPart, plainScreen, shownInBox, textInBox } from './claude-screen.js';
+import { asTyped, backspacesFor, wordsOf } from './claude-typing.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { byLetters, clearDraft, isEmpty, isInBox, sendTyped, takeOut, takeQueueOut, typeIntoBox } from './prompt-box.js';
+import { byLetters, clearDraft, emptyBox, erase, erasedLooks, isAtItsEnd, isEmpty, isInBox, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
 import { driveStop } from './stop.js';
 
@@ -16,27 +17,36 @@ import { driveStop } from './stop.js';
  */
 
 /**
- * Claude Code's screen is read with its styles: a reply it suggests in its empty box is drawn as typed text is, only dim.
+ * Claude Code's screen is read with its styles: a reply it suggests in its empty box is drawn as typed text is, only faint.
  * With its pane scrolled up in herdr what is in view leaves out its box, and what it asks there: its last lines tell then.
+ * A box under a side question's panel is left out, for it takes no key.
  * A text is typed: of one pasted, longer than three lines, the model is told it was pasted, and a picture's path pasted
- * turns into the picture. A \ right before Enter is taken for a line break: a space parts the last one of a text from it.
+ * turns into the picture.
  * @param {import('./agent-terminal.js').PaneTerminal} pane
  * @param {number | undefined} waitingSince — when it began to wait for an answer, if it waits for one and tells since when
  */
 function claudeTerminal(pane, waitingSince) {
+  /** @param {() => Promise<string | undefined>} read */
+  const withoutCoveredBox = (read) => async () => {
+    const screen = await read();
+    return screen === undefined ? undefined : withoutBoxUnderPanel(screen);
+  };
+  const styled = withoutCoveredBox(pane.styled);
+  const lastLines = withoutCoveredBox(pane.lastLines);
   return {
     ...pane,
+    styled,
+    lastLines,
+    recent: withoutCoveredBox(pane.recent),
     async read() {
-      const styled = await pane.styled();
-      if (styled === undefined) return undefined;
-      const inView = plainScreen(styled);
-      return takesKeysOn(inView) ? inView : (await pane.lastLines()) ?? inView;
+      const screen = await styled();
+      if (screen === undefined) return undefined;
+      const inView = plainScreen(screen);
+      return takesKeysOn(inView) ? inView : (await lastLines()) ?? inView;
     },
     /** @param {string} text */
-    text(text) {
-      const whole = text.endsWith('\\') ? `${text} ` : text;
-      return holdsKeys(text) ? pane.paste(whole) : pane.type(whole);
-    },
+    text: (text) => pane.type(asTyped(text)),
+    typedAs: wordsOf,
     box: {
       ...claudeBox,
       /** @param {string} screen */
@@ -49,20 +59,12 @@ function claudeTerminal(pane, waitingSince) {
 }
 
 /**
- * Whether Claude Code takes a part of a typed text for keys: a character alone, or — the first line of several a single
- * word — a line of one. Should it ask something by then, a digit would pick an answer.
- * @param {string} text
- */
-function holdsKeys(text) {
-  return [...text].length === 1 || (/^\S*\n/.test(text) && /^\d$/m.test(text));
-}
-
-/**
- * Whether the screen shows what takes Claude Code's keys: its box, something it asks, a side question's panel.
+ * Whether the screen shows what takes Claude Code's keys: its box, something it asks, a side question's panel. A box that its end
+ * cuts off may be in the view of a pane that is scrolled up, and so may a panel without an edge: one that the conversation shows.
  * @param {string} screen
  */
 function takesKeysOn(screen) {
-  return shownInBox(screen) !== undefined || choiceDialog(screen) !== undefined || hasBtwPanel(screen);
+  return (shownInBox(screen) !== undefined && !isBoxAtTheEdge(screen)) || choiceDialog(screen) !== undefined || hasPanelUnderEdge(screen);
 }
 
 /** @type {import('./composer.js').ComposedAgent} */
@@ -77,13 +79,13 @@ export function claudeSession(pane, { status, statusSince }) {
     },
     send: (prompt, how) => (prompt === '/model' ? openPicker(terminal) : sendPrompt(terminal, prompt, how)),
     sendNow: (prompt, how) => sendNow(terminal, prompt, how),
-    takeOut: (text) => takeOut(terminal, text),
-    takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
+    takeOut: (prompt) => takeOut(terminal, prompt),
+    takeBackQueue: (asked) => takeBackQueue(terminal, asked),
     clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, { draftOf, eraseAround: byLetters(terminal) }),
     btw: (question) => driveBtw(terminal, question),
     resumeBtw: (question) => readBtw(terminal, question),
     answer: (answer, menu) => answerClaude(terminal, answer, menu),
-    interrupt: (sent) => driveStop(terminal, sent),
+    interrupt: (sent, unanswered) => driveStop(terminal, { sent, unanswered }),
     async rewind(request) {
       // the keys would interrupt a turn under way
       if (status === 'busy') return { ok: false, error: 'busy' };
@@ -133,9 +135,35 @@ async function typePrompt(terminal, prompt, how) {
   const free = await freeBox(terminal);
   if (!free.ok) return free;
   if (isInBox(terminal.box, free.screen, prompt, how)) return { ok: true };
+  // one left there may be out of view, before somebody's words: it would go twice
+  const mayBeThere = how.wasLeft && isBoxInPart(free.screen);
   // behind the ! of a shell command, alone in the box even, the prompt would run
-  if (shownInBox(free.screen)?.startsWith('!') === true) return { ok: false, error: 'box-not-empty' };
+  if (mayBeThere || terminal.box.isForShell(free.screen)) return { ok: false, error: 'box-not-empty' };
   return typeIntoBox(terminal, prompt);
+}
+
+/**
+ * Takes a prompt of the page's out of the box, where it was left. Somebody's words may stand before it, out of view even: they stay.
+ * @param {ClaudeTerminal} terminal
+ * @param {string} prompt
+ * @returns {Promise<boolean>} — whether it is out; false: it stands there still, or a part of it, or may stand there out of view, or other
+ *   words are behind it
+ */
+async function takeOut(terminal, prompt) {
+  const screen = (await terminal.read()) ?? '';
+  const shown = shownInBox(screen) ?? '';
+  if (!isAtItsEnd(terminal.box, screen, prompt)) return !isBoxInPart(screen) && !hasDrawn(shown, prompt);
+  // the words before it may stand in the prompt, too
+  const isOut = (/** @type {string} */ now) => inputBox(now) === '' || isSameDrawn(`${shownInBox(now) ?? ''}${prompt}`, shown);
+  const count = backspacesFor(prompt);
+  await erase(terminal, count);
+  if ((await settleWhileChanging(terminal, isOut, shownInBox, erasedLooks(count, briefLooks))) !== undefined) return true;
+  // what stood before the prompt in a box that shows a part alone is in view now: it may be found in the prompt, but is not its beginning,
+  // which would be left of it
+  if (!isBoxInPart(screen)) return false;
+  const now = (await terminal.read()) ?? '';
+  const left = shownInBox(now) ?? '';
+  return isBoxInPart(now) ? !hasDrawn(prompt, left) : !startsDrawn(prompt, left);
 }
 
 /**
@@ -167,8 +195,7 @@ async function openPicker(terminal) {
 }
 
 /**
- * The draft in the box, off the screen with its styles: with messages in the queue the empty box shows a hint about them,
- * the first letter under the cursor in reverse video — as text that letter reads as one typed.
+ * The draft in the box, off the screen with its styles: what an empty box suggests, or tells of its queue, is none.
  * @param {string | undefined} styled
  * @returns {import('./prompt-box.js').Draft}
  */
@@ -176,28 +203,36 @@ function draftOf(styled) {
   if (styled === undefined) return { ok: false, error: 'asking' };
   const screen = plainScreen(styled);
   if (hasBtwPanel(screen)) return { ok: false, error: 'asking' };
-  if (holdsQueued(styled)) return { ok: true, text: '' };
   const text = shownInBox(screen);
   return text === undefined ? { ok: false, error: 'asking' } : { ok: true, text, isCut: inputBox(screen) === undefined };
 }
 
 /**
- * What waits in the queue taken back out of the terminal: ↑ on the empty box puts every queued message into it, the turn
- * under way going on. Nothing queued, or a draft in the box, and nothing is pressed: ↑ would bring back an old prompt, or
- * move in the draft.
+ * What waits in the queue taken back out of the terminal: ↑ on the empty box puts every queued message into it — a command for
+ * the shell only when there are no others — the turn under way going on. Nothing queued, or a draft in the box, and nothing is
+ * pressed: ↑ would bring back an old prompt, or move in the draft.
  * @param {ClaudeTerminal} terminal
- * @param {readonly string[]} sent
+ * @param {import('./composer.js').QueueAsked} asked
  * @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>}
  */
-async function takeBackQueue(terminal, sent) {
+async function takeBackQueue(terminal, { sent, queue }) {
+  // a transcript that cannot be read has nothing to tell, and the box may show them all
+  const { waiting, takenBack } = await queue().catch(() => ({ waiting: [], takenBack: async () => [] }));
   const screen = await terminal.read();
-  const box = screen === undefined ? undefined : inputBox(screen);
-  if (box === undefined) return { ok: false, error: 'asking' };
-  // the hint shows in the empty box alone, though its first letter may read as one typed
-  if (!holdsQueued((await terminal.styled()) ?? '')) return { ok: false, error: box === '' ? 'empty' : 'box-not-empty' };
+  if (screen === undefined || shownInBox(screen) === undefined) return { ok: false, error: 'asking' };
+  // the hint shows in the empty box alone
+  if (!holdsQueued((await terminal.styled()) ?? '')) return { ok: false, error: inputBox(screen) === '' ? 'empty' : 'box-not-empty' };
   if (!(await terminal.keys('up'))) return { ok: false, error: 'send-failed' };
-  const back = await settleOn({ ...terminal, read: terminal.styled }, (styled) => !holdsQueued(styled) && (inputBox(plainScreen(styled)) ?? '') !== '');
-  return takeQueueOut(terminal, { shown: back === undefined ? undefined : inputBox(plainScreen(back)), sent });
+  const styled = await settleOn({ ...terminal, read: terminal.styled }, (styled) => !holdsQueued(styled) && (shownInBox(plainScreen(styled)) ?? '') !== '');
+  if (styled === undefined) return { ok: false, error: 'not-taken' };
+  const back = plainScreen(styled);
+  const shown = inputBox(back);
+  // of a box that shows the end alone the transcript tells how many they are. Each is written down within a moment
+  const typed = shown === undefined ? [] : lastOnesOf(sent);
+  const went = (await settleOn({ read: takenBack, wait: terminal.wait }, (words) => words.length > 0, briefLooks)) ?? waiting;
+  const written = went.length === 0 ? undefined : `${isBoxForShell(back) ? '!' : ''}${went.join('\n\n')}`;
+  const messages = textInBox(back, { typed, written });
+  return messages !== undefined && (await emptyBox(terminal, shown ?? messages)) ? { ok: true, text: messages } : { ok: false, error: 'box-not-cleared' };
 }
 
 /**

@@ -1,11 +1,11 @@
 // @ts-check
 // Antigravity CLI (agy) in a herdr pane, as the page drives it.
-import { settleOn, withoutStyles } from './agent-terminal.js';
+import { isSameDrawn, settleOn, withoutStyles } from './agent-terminal.js';
 import { driveAgyBtw, hasAgyBtwPanel, readAgyBtw, withAgyBtwClosed } from './agy-btw.js';
 import { driveAgyRewind } from './agy-rewind.js';
 import { agyBox, agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
 import { answerDialog } from './dialog-answer.js';
-import { byLetters, clearDraft, isInBox, pressUntilTaken, sendTyped, takeOut, takeQueueOut, typeIntoBox, warnOfScreen } from './prompt-box.js';
+import { byLetters, clearDraft, emptyBox, isInBox, lastOnesOf, pressUntilTaken, sendTyped, takeOut, typeIntoBox, warnOfScreen } from './prompt-box.js';
 import { stopByEsc } from './stop.js';
 
 /**
@@ -164,5 +164,9 @@ async function takeBackQueue(terminal, sent) {
   if (agyQueued(screen).length === 0) return { ok: false, error: 'empty' };
   if (!(await terminal.keys('up'))) return { ok: false, error: 'send-failed' };
   const back = await settleOn(terminal, (now) => (agyInputBox(now) ?? '') !== '');
-  return takeQueueOut(terminal, { shown: back === undefined ? undefined : agyInputBox(back), sent });
+  const shown = back === undefined ? undefined : agyInputBox(back);
+  if (shown === undefined) return { ok: false, error: 'not-taken' };
+  // one queued in the terminal is known as the box shows it alone
+  const messages = lastOnesOf(sent).findLast((text) => isSameDrawn(text, shown)) ?? shown;
+  return (await emptyBox(terminal, messages)) ? { ok: true, text: messages } : { ok: false, error: 'box-not-cleared' };
 }

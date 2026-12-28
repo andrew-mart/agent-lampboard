@@ -130,7 +130,7 @@ async function shownAfter(terminal, { asked, words }, { before, key, next }) {
   const isReady = (screen) => {
     const now = terminal.box.dialogOf(screen);
     if (now === undefined) return key === 'words' && holdsWords(terminal, screen, words);
-    return asksStill(now, asked) && isWhereMeant(now, { asked, before, key, next });
+    return (key === 'words' ? asksOverWords : asksStill)(now, asked) && isWhereMeant(now, { asked, before, key, next });
   };
   const screen = await settleOn(terminal, isReady, briefLooks);
   // with one's own words alone in view the question is what it was
@@ -163,5 +163,25 @@ function asksStill(now, asked) {
   return questionOf(now) === questionOf(asked) && now.since === asked.since;
 }
 
+/**
+ * Whether it asks the same once one's own words stand there: the rows they take leave less room for what is asked, and of a plan the
+ * blank lines go first, then its end. All that is in view is to be of it, a line behind another as there.
+ * @param {TerminalDialog} now
+ * @param {TerminalDialog} asked
+ */
+function asksOverWords(now, asked) {
+  const lines = linesOf(asked);
+  let next = 0;
+  const isOfIt = linesOf(now).every((line) => {
+    const at = lines.indexOf(line, next);
+    next = at + 1;
+    return at !== -1;
+  });
+  return isOfIt && now.since === asked.since;
+}
+
 /** @param {TerminalDialog} dialog */
 const questionOf = ({ question, lines }) => question ?? lines.join('\n');
+
+/** The lines of what is asked but the blank ones, without the ↓ at the edge of a view that has more under it. @param {TerminalDialog} dialog */
+const linesOf = (dialog) => questionOf(dialog).split('\n').map((line) => line.replace(/(?:^|\s{2,})↓$/, '').trim()).filter((line) => line !== '');

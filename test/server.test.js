@@ -1478,6 +1478,27 @@ test('A page of an older version, which does not say which prompt cut short it t
   assert.equal(await cutHeld(base, sessionId), undefined);
 });
 
+// It goes back into the terminal's box as it came, where a tall one shows in part alone. Left there, it would go ahead of the whole one
+test('What came of a prompt cut short is told by the transcript as Claude is stopped on it', async (t) => {
+  /** @type {(string | undefined)[]} */
+  const told = [];
+  const { base, port, file } = await withServer(t, {
+    terminal: {
+      async interrupt(_, unanswered = async () => undefined) {
+        told.push((await unanswered())?.text);
+        return { ok: true, pane: 'w3D:p1', prompt: undefined };
+      },
+    },
+  });
+  const [first, second, third] = longLines;
+
+  await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: [first, second, third].join('\n') }));
+  await appendFile(file, promptLine('u2', [first, third].join('\n')));
+  await cutHeldSoon(base, sessionId);
+
+  assert.deepEqual(told, [[first, third].join('\n')]);
+});
+
 for (const [how, address] of /** @type {const} */ ([['taken back out of the queue', '/api/queue/back'], ['given back as the agent was stopped', '/api/interrupt']])) {
   test(`A long prompt ${how} is looked for no more: the next one, made of its words, is not taken for it cut short`, async (t) => {
     const [first, second, third] = longLines;
@@ -1493,6 +1514,57 @@ for (const [how, address] of /** @type {const} */ ([['taken back out of the queu
     assert.equal(await cutHeld(base, sessionId), undefined);
   });
 }
+
+// What is written down is read all the while for the one before, which waits in the queue
+test('A long prompt that is written down cut short the moment it goes is found though another one is looked for', async (t) => {
+  const [first, second, third] = longLines;
+  const waiting = [third, second, first].join('\n');
+  const sent = [first, second, third].join('\n');
+  const { base, port, file } = await withServer(t, {
+    terminal: {
+      async send(_, text) {
+        if (text === sent) {
+          await appendFile(file, promptLine('u2', [first, third].join('\n')));
+          await new Promise((resolve) => setTimeout(resolve, 700));
+        }
+        return { ok: true, pane: 'w3D:p1' };
+      },
+    },
+  });
+
+  for (const prompt of [waiting, sent]) await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: prompt }));
+
+  assert.equal((await cutHeldSoon(base, sessionId))?.text, sent);
+});
+
+test('A long prompt that was refused is looked for no more, and one of the same words that went before it still is', async (t) => {
+  const [first, second, third] = longLines;
+  const sent = [first, second, third].join('\n');
+  let sends = 0;
+  const [went, refused] = [await withServer(t, { refused: () => (sends += 1) === 2 }), await withServer(t, { refused: () => true })];
+  for (const { port } of [went, went, refused]) await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: sent }));
+
+  // in the terminal of the one that was refused somebody sends a part of it
+  for (const { file } of [went, refused]) await appendFile(file, promptLine('u2', [first, third].join('\n')));
+  const held = await cutHeldSoon(went.base, sessionId);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+
+  assert.deepEqual([held?.text, await cutHeld(refused.base, sessionId)], [sent, undefined]);
+});
+
+// Claude Code took a long prompt for a paste where a viewer of an older version sent it all at once: its tags are no piece gone, nor added
+test('A long prompt that is written down within the tags of a pasted text is there whole', async (t) => {
+  const [first, second, third] = longLines;
+  const sent = [first, second, third].join('\n');
+  const { base, port, file } = await withServer(t);
+  await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: sent }));
+
+  // it is looked for no more by the next one, which is made of its words
+  await appendFile(file, promptLine('u2', `\n\n<pasted_content id="0cf2">\n${sent}\n</pasted_content id="0cf2">\n`) + promptLine('u3', [first, third].join('\n')));
+  await new Promise((resolve) => setTimeout(resolve, 700));
+
+  assert.equal(await cutHeld(base, sessionId), undefined);
+});
 
 /** Makes the line of a prompt that Claude Code writes down now. @param {string} uuid @param {string} text */
 const promptWrittenNow = (uuid, text) => promptLine(uuid, text).replace(at, new Date().toISOString());
@@ -2966,6 +3038,27 @@ test('queueBack_Should_PassTheCodexPreviewTheUserChoseToEdit', async (t) => {
   const { port, calls } = await withServer(t);
   await post(port, '/api/queue/back', pageHeaders(port), JSON.stringify({ session: sessionId, shown: 'Check the limits' }));
   assert.deepEqual(calls.filter(([name]) => name === 'takeBackQueue'), [['takeBackQueue', sessionId, 'Check the limits']]);
+});
+
+// The terminal's box may show a part of them alone, or a mark for what was pasted. Claude Code writes down each as it goes there. It did so
+// for all of an earlier queue as well
+test('The messages taken back out of the queue are told by the transcript', async (t) => {
+  const noted = (/** @type {string} */ operation, /** @type {string} */ content) => `${JSON.stringify({ type: 'queue-operation', operation, timestamp: at, content })}\n`;
+  const pasted = 'Look:\n\n<pasted_content id="0cf2">\none\ntwo\n</pasted_content id="0cf2">';
+  /** @type {import('../server/composer.js').Composer['takeBackQueue']} */
+  const takeBackQueue = async (_, shown, queue) => {
+    if (queue === undefined) throw new Error('nobody tells of the queue');
+    const { waiting, takenBack } = await queue();
+    const before = await takenBack();
+    await appendFile(file, noted('popAll', 'Mind the frost') + noted('popAll', pasted));
+    return { ok: true, text: [waiting, before, await takenBack()].map((messages) => messages.join('|')).join(' / ') };
+  };
+  const { file, port } = await withServer(t, { terminal: { takeBackQueue } });
+  await appendFile(file, noted('enqueue', 'Water the beans') + noted('popAll', 'Water the beans') + noted('enqueue', 'Mind the frost') + noted('enqueue', pasted));
+
+  const response = await post(port, '/api/queue/back', pageHeaders(port), JSON.stringify({ session: sessionId }));
+
+  assert.deepEqual(JSON.parse(response.body), { ok: true, text: 'Mind the frost|Look:\none\ntwo /  / Mind the frost|Look:\none\ntwo' });
 });
 
 // A Codex side conversation is archived from the page, as Codex archives it in its terminal

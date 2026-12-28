@@ -4,6 +4,7 @@
 // the queue itself as it goes, in queue-operation records: enqueue with the text; dequeue — the oldest taken; remove
 // with the text — that one taken in mid-turn or back into the input box; popAll — all taken back.
 import { isRecord, text } from './narrow.js';
+import { withoutPasteTags } from './pasted.js';
 
 /** @typedef {readonly string[]} Queue — the texts waiting, oldest first; '' — a prompt of images only */
 
@@ -45,10 +46,19 @@ export function queueAfter(queue, entry) {
 }
 
 /**
- * What of the queue the page shows: the prompts the user sent, not the notes on background tasks.
+ * The words of a message that goes back into the box: one record is written for each.
+ * @param {unknown} entry
+ * @returns {string | undefined} — none for any other entry, nor for the one of an earlier Claude Code, that is for all messages and has no words
+ */
+export function takenBack(entry) {
+  return isRecord(entry) && entry.type === 'queue-operation' && entry.operation === 'popAll' ? text(entry.content) : undefined;
+}
+
+/**
+ * What of the queue the page shows: the prompts the user sent, as they are, and not the notes on background tasks.
  * @param {Queue} queue
  * @returns {readonly string[]}
  */
 export function waitingPrompts(queue) {
-  return queue.filter((waiting) => !waiting.startsWith(backgroundTaskNote));
+  return queue.filter((waiting) => !waiting.startsWith(backgroundTaskNote)).map(withoutPasteTags);
 }

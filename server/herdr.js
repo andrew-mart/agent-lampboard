@@ -4,6 +4,7 @@
 // a "\n" line break into its input box; send-keys enter produces "\r" — submit; esc — interrupt.
 import { execFile } from 'node:child_process';
 import { isRecord, text } from '../public/model/narrow.js';
+import { lineEnds } from '../public/model/pasted.js';
 
 /** herdr answers quickly; a hung call must not hold up a request from the browser. */
 const herdrTimeoutMs = 5000;
@@ -80,22 +81,26 @@ export async function findHerdr(env, saved) {
   return { bin: 'herdr', socketPath: undefined, source: 'path' };
 }
 
+/** What a terminal sends for a text that is pasted: every agent asks its terminal for these marks about it. @param {string} text */
+export function asPaste(text) {
+  return `\u001b[200~${text}\u001b[201~`;
+}
+
 /**
  * herdr's program with the one command of the viewer's it does not have: only its socket pastes (herdr-socket.js). A text to paste
- * is typed there within the marks a terminal puts about a paste, which every agent asks its terminal for. Without them each
- * letter would be a key, and answer what an agent may ask by then.
+ * is typed there as a terminal sends one: as plain text each letter would be a key, and answer what an agent may ask by then.
  * @param {import('./composer.js').RunHerdr} program
  * @returns {import('./composer.js').RunHerdr}
  */
 export function withPaste(program) {
   return (args) => {
     const [subject, command, pane = '', text = ''] = args;
-    return program(subject === 'pane' && command === 'paste-text' ? ['pane', 'send-text', pane, `\u001b[200~${text}\u001b[201~`] : args);
+    return program(subject === 'pane' && command === 'paste-text' ? ['pane', 'send-text', pane, asPaste(text)] : args);
   };
 }
 
 /** What a terminal takes for keys, an Esc among them; a line break and a tab are a text's own. */
-const keysInText = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
+const keysInText = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 
 /**
  * Prompt text for an agent's input box: "\r" would act as Enter and submit the prompt mid-text,
@@ -104,7 +109,18 @@ const keysInText = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
  * @returns {string}
  */
 export function toTerminalInput(text) {
-  return text.replace(/\r\n?/g, '\n').replace(keysInText, '').replace(/\s+$/, '');
+  return withoutCharacters(text.replace(lineEnds, '\n'), keysInText).replace(/\s+$/, '');
+}
+
+/**
+ * A text without some of its characters. One that stood before a ! kept the text from being a command for the shell: a blank does so in
+ * its place.
+ * @param {string} text
+ * @param {RegExp} characters
+ */
+export function withoutCharacters(text, characters) {
+  const left = text.replace(characters, '');
+  return left.startsWith('!') && !text.startsWith('!') ? ` ${left}` : left;
 }
 
 /**

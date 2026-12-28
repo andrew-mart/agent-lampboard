@@ -36,12 +36,13 @@ function fakeClaude({ answer, height = 5, answeringLooks = 2, box = '', asks = t
     if (marks && overlay.scroll + height < answer.length) mark(shown.length - 1, '↓');
     return [...above, '▔'.repeat(columns), '', ...asked, '', ...shown, '', footer].join('\n');
   };
-  /** @type {import('../server/agent-terminal.js').AgentTerminal} */
+  /** @type {import('../server/btw.js').BtwTerminal} */
   const terminal = {
     pane: 'w3:p1',
     box: claudeBox,
     status: async () => 'idle',
     read: async () => screen(),
+    recent: async () => screen(),
     wait: noWait,
     text: async (text) => {
       state.typed.push(text);
@@ -231,4 +232,12 @@ test('sidePanel_Should_ReadAnswer_When_NarrowTerminalBreaksThePanelsKeys', () =>
   const answered = ['✻ Cooked for 1s · done 1:29 PM', '▔'.repeat(39), '  /btw which remote does the repo have?', '  /btw which file holds the retry li…', '', '    It is in src/config.ts.', '', '  tab to browse · c to copy · f to', '  fork · x to clear history · esc to', '  close', ''].join('\n');
 
   assert.deepEqual(sidePanel(answered, question), { state: 'answered', lines: ['It is in src/config.ts.'], width: 33 });
+});
+
+// Such an answer has an edge and keys of its own, further in than the panel's
+test('sidePanel_Should_ReadWholeAnswer_When_ItQuotesAPanel', () => {
+  const quoted = ['▔▔▔▔▔▔▔▔▔▔▔▔', '/btw which remote?', '  It is origin.', 'c to copy · f to fork · esc to close'];
+  const answered = ['● Done.', '▔'.repeat(80), `  /btw ${question}`, '', ...quoted.map((line) => `    ${line}`), '', '  c to copy · f to fork · esc to close'].join('\n');
+
+  assert.deepEqual(sidePanel(answered, question), { state: 'answered', lines: quoted, width: 74 });
 });

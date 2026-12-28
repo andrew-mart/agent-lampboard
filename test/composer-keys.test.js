@@ -16,7 +16,7 @@ const side = '01a292ae-3e02-7252-9e03-e31e82094a06';
  * @typedef {import('../test-support/simulated-agents.js').Trouble} Trouble
  */
 
-/** @param {'busy' | 'idle'} status @returns {(agent: SimulatedAgent) => Composer} */
+/** @param {'busy' | 'idle' | 'waiting'} status @returns {(agent: SimulatedAgent) => Composer} */
 const claudeIs = (status) => (agent) => createComposer({ herdr: agent.run, find: inPane({ agent: 'claude', pane: 'w1:p1', status }) });
 /** @param {'busy' | 'idle'} status @returns {(agent: SimulatedAgent) => Composer} */
 const agyIs = (status) => (agent) => createComposer({ herdr: agent.run, find: inPane({ agent: 'agy', pane: 'w1:p1', status }) });
@@ -84,14 +84,31 @@ const agy = (name, { start, status = 'busy', command, sent, refused = failing(se
 const codex = (name, { start, status = 'busy', command, sent, refused = failing(sent) }) =>
   ({ name: `Codex: ${name}`, starts: (trouble, more) => simulatedCodex({ ...more, ...start, trouble }), over: codexIs(status), command, sent, refused });
 
+/** With a side question's panel open: under its edge or, where Claude Code does not draw on the alternate screen, over the box, which shows then. */
+const panelsOfClaude = /** @type {const} */ ([['under its edge', { shows: 'panel' }], ['over the box', { shows: 'panel', isOnOwnScreen: true }]]);
+const withPanelOpen = panelsOfClaude.flatMap(([where, start]) => [
+  claude(`stopped, a side question open ${where}`, { start: { ...start, stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
+  claude(`a prompt, a side question open ${where}`, { start, command: (c) => c.send(session, 'fix the flaky test'), sent: ['esc', 'fix the flaky test', 'enter'], refused: ['asking', 'send-failed', 'send-failed'] }),
+  claude(`a prompt now, a side question open ${where}`, { start, command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['esc', 'fix the flaky test', 'ctrl+x', 'ctrl+s'], refused: ['asking', 'send-failed', 'send-failed', 'send-failed'] }),
+  claude(`a side question, another open ${where}`, {
+    start,
+    command: (c) => c.btw(session, 'where is the limit?'),
+    sent: ['esc', '/btw where is the limit?', 'enter', 'down', 'esc'],
+    refused: ['screen-unreadable', 'not-asked', 'not-asked', 'ok, esc', 'ok'],
+  }),
+]);
+
 const inClaude = [
   claude('a prompt', { command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   claude('a prompt after a draft in the terminal', { start: { box: 'half a thought ' }, command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   claude('a prompt now', { start: { queue: ['later'] }, command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['fix the flaky test', 'ctrl+x', 'ctrl+s'] }),
+  claude('a prompt now, with what nobody sees in it', { command: (c) => c.sendNow(session, 'fix \u2066the\u2069 flaky\u200b test'), sent: ['fix the flaky test', 'ctrl+x', 'ctrl+s'] }),
   claude('its queue now', { start: { queue: ['Check the limits'] }, command: (c) => c.sendNow(session, ''), sent: ['ctrl+x', 'ctrl+s'] }),
   claude('its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['up', 'backspace×26'], refused: ['send-failed', 'ok, backspace×26'] }),
   claude('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×24', 'delete×24'] }),
   claude('a side question', { command: (c) => c.btw(session, 'where is the limit?'), sent: ['/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['not-asked', 'not-asked', 'ok, esc', 'ok'] }),
+  claude('a side question, with what nobody sees in it', { command: (c) => c.btw(session, 'where\u00a0is \u200ethe lim\u00adit?'), sent: ['/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['not-asked', 'not-asked', 'ok, esc', 'ok'] }),
+  claude('a side question, its panel over the box', { start: { isOnOwnScreen: true }, command: (c) => c.btw(session, 'where is the limit?'), sent: ['/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['not-asked', 'not-asked', 'ok, esc', 'ok'] }),
   claude('an answer', { start: { shows: 'question' }, command: answering('Green'), sent: ['2'] }),
   claude('an answer in own words', { start: { shows: 'question' }, command: answering('Type something', 'Purple'), sent: ['3', 'Purple', 'enter'] }),
   claude('the model picker opened', { command: (c) => c.send(session, '/model'), sent: ['/model', 'enter'] }),
@@ -113,7 +130,7 @@ const inClaude = [
   claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering('Restore conversation'), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
   claude('its rewind answered, the cursor on a summary', { start: { shows: 'confirmation', action: 1 }, status: 'idle', command: answering('Restore conversation'), sent: ['up', 'enter', 'esc×2'], refused: ['send-failed', 'send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
-  claude('stopped, a side question open', { start: { shows: 'panel', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
+  ...withPanelOpen,
   // of a prompt back in the box that ends in a file the list of files is open, and takes the first of the two
   claude('stopped, the prompt ending in a file', { start: { stopped: 'look at @garden.md' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2', 'esc'], refused: ['send-failed', 'box-not-cleared', 'box-not-cleared'] }),
   // what Claude Code has open of its own takes an Esc, and the turn goes on
@@ -252,6 +269,9 @@ test('A question drawn only after the look at what was typed is left as it came'
   assert.deepEqual(touched.flat(), []);
 });
 
+/** What Claude Code writes down of its queue: the messages there, and those that went back into its box. @param {readonly string[]} waiting @param {readonly string[]} [takenBack] */
+const queueOf = (waiting, takenBack = []) => async () => ({ waiting, takenBack: async () => takenBack });
+
 /** Each agent at work. */
 const atWork = {
   'Claude Code': { starts: simulatedClaude, over: claudeIs('busy') },
@@ -263,16 +283,20 @@ const atWork = {
 const agents = ['Claude Code', 'Codex', 'agy'];
 
 // A question may come between the look and the text. Codex takes every letter for a key then — y allows the command — and
-// Claude Code a text of one character, and the lines of one that opens with a single word: a digit picks an answer. What
-// it takes for a text goes into its box under the question, and Enter sends it from there
+// Claude Code each line of a text that does not begin with two words: a digit picks an answer. What it takes for words goes
+// into its box under the question, and Enter sends it from there
 const queued = { ok: true, pane: 'w1:p1' };
 const refused = { ok: false, error: 'asking' };
 /** @type {readonly [Agent, prompt: string, told: object][]} */
 const promptsIntoQuestions = [
-  ['Claude Code', 'fix the flaky test', refused],
+  ['Claude Code', 'fix', refused],
+  ['Claude Code', 'fix the flaky test', queued],
   ['Claude Code', 'fix it\nand tell me why', queued],
   ['Claude Code', '1', queued],
   ['Claude Code', 'fix\n1', queued],
+  ['Claude Code', ' fix\n1\nand 2', queued],
+  ['Claude Code', '\nfix it\n 1', queued],
+  ['Claude Code', `fix:\n${'1\n'.repeat(1000)}2`, queued],
   ['Codex', 'fix the flaky test', refused],
   ['Codex', 'fix it\nand tell me why', refused],
   ['Codex', '1', refused],
@@ -286,6 +310,61 @@ for (const [agent, prompt, expected] of promptsIntoQuestions) {
     const told = await atWork[agent].over(terminal).send(session, prompt);
 
     assert.deepEqual({ told, answered: terminal.answer() }, { told: expected, answered: undefined });
+  });
+}
+
+// The words push the keys of the question out of view in a terminal of nine rows, and its answers in a lower one: an Enter would send them
+for (const [rows, rowsOfBox, error] of /** @type {const} */ ([['24 rows', undefined, 'asking'], ['11 rows', 3, 'asking'], ['9 rows', 2, 'asking'], ['7 rows', 1, 'not-typed']])) {
+  test(`Claude Code: a prompt that comes into the question about a plan, in a terminal of ${rows}, does not turn the plan down`, async () => {
+    const terminal = simulatedClaude({ rowsOfBox, trouble: { at: 1, what: 'a plan before' } });
+    const status = () => (terminal.isAsking() ? 'waiting' : 'busy');
+    const composer = createComposer({ herdr: terminal.run, find: (id) => inPane({ agent: 'claude', pane: 'w1:p1', status: status() })(id) });
+
+    const told = await composer.send(session, 'Water\nthe beds\nand the pots');
+
+    assert.deepEqual({ told, isAsking: terminal.isAsking(), enters: terminal.sent.filter((one) => one === 'enter') }, { told: { ok: false, error }, isAsking: true, enters: [] });
+  });
+}
+
+// It shows its question once the words in its box are sent, or gone
+test('Claude Code: a prompt that went into its box goes, though it waits for an answer', async () => {
+  const terminal = simulatedClaude();
+
+  const told = await claudeIs('waiting')(terminal).send(session, 'Water the beds');
+
+  assert.deepEqual({ told, queued: terminal.queued(), left: terminal.box() }, { told: { ok: true, pane: 'w1:p1' }, queued: ['Water the beds'], left: '' });
+});
+
+/** More lines than there is room for, on either of the screens that Claude Code draws on. */
+const tall = Array.from({ length: 30 }, (_, at) => `Water bed ${at + 1}`).join('\n');
+/** So many letters that of a prompt put back into its box Claude Code shows the first and the last alone. */
+const endless = Array.from({ length: 1000 }, (_, at) => `Water bed ${at + 1}.`).join(' ');
+const screensOfClaude = /** @type {const} */ ([['its box', { isOnOwnScreen: false }], ['the terminal', { isOnOwnScreen: true }]]);
+for (const [place, screen] of screensOfClaude) {
+  test(`Claude Code: a draft taller than ${place} is in the way of a command as any other`, async () => {
+    const start = { ...screen, box: tall };
+    const rewound = simulatedClaude(start);
+
+    const outcomes = [
+      await claudeIs('busy')(simulatedClaude(start)).btw(session, 'where is the limit?'),
+      await claudeIs('busy')(simulatedClaude({ ...start, queue: ['later'] })).takeBackQueue(session),
+      await rewinding('Add a price filter', 'conversation')(claudeIs('idle')(rewound)),
+    ];
+
+    const inTheWay = { ok: false, error: 'box-not-empty' };
+    // /rewind is typed into the box: the draft there goes first
+    assert.deepEqual({ outcomes, left: rewound.box() }, { outcomes: [inTheWay, inTheWay, { ok: true, restoredPrompt: true }], left: '' });
+  });
+}
+
+for (const [where, start] of panelsOfClaude) {
+  test(`Claude Code: no key meant for the box goes to the panel of a side question open ${where}`, async () => {
+    const terminal = simulatedClaude({ ...start, queue: ['Check the limits'] });
+    const [atWork, atRest] = [claudeIs('busy')(terminal), claudeIs('idle')(terminal)];
+
+    const outcomes = [await atWork.clearInput(session), await atWork.takeBackQueue(session), await atWork.send(session, '/model'), await rewinding('Add a price filter', 'conversation')(atRest)];
+
+    assert.deepEqual({ outcomes: outcomes.map((one) => (one.ok ? 'ok' : one.error)), sent: terminal.sent }, { outcomes: ['asking', 'asking', 'asking', 'screen-unreadable'], sent: [] });
   });
 }
 
@@ -683,19 +762,18 @@ for (const { name, starts, over, command } of commands.filter((one) => one.name 
   });
 }
 
-// Left in the box, a tall prompt shows its end alone, and a long one the mark of a paste: sent again, each is there already
-for (const [what, prompt] of /** @type {const} */ ([['taller than its box', Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n')], ['taken for a paste', 'Water the beds. '.repeat(60).trim()]])) {
-  test(`Claude Code: a prompt ${what} is not typed again once what was asked over it is answered`, async () => {
-    const terminal = simulatedClaude({ trouble: { at: 1, what: 'asked' } });
-    const composer = claudeIs('busy')(terminal);
+// Left in the box, a tall prompt shows its end alone: sent again, it is there already
+test('Claude Code: a prompt taller than its box is not typed again once what was asked over it is answered', async () => {
+  const terminal = simulatedClaude({ trouble: { at: 1, what: 'asked' } });
+  const composer = claudeIs('busy')(terminal);
+  const prompt = Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n');
 
-    const first = await composer.send(session, prompt);
-    await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
-    const second = await composer.send(session, prompt);
+  const first = await composer.send(session, prompt);
+  await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+  const second = await composer.send(session, prompt);
 
-    assert.deepEqual({ first, second, queued: terminal.queued(), left: terminal.box() }, { first: refused, second: queued, queued: [prompt], left: '' });
-  });
-}
+  assert.deepEqual({ first, second, queued: terminal.queued(), left: terminal.box() }, { first: refused, second: queued, queued: [prompt], left: '' });
+});
 
 // Changed in the page before it is sent again, the prompt takes the place of the one in the terminal's box; typed behind it,
 // both would go as one. A draft of someone's own there it joins, as ever. Codex has a long text erased by its lines, and the ! of a
@@ -721,6 +799,111 @@ for (const [agent, what, left] of leftInTheBox) {
   });
 }
 
+// Of a tall one the end alone shows, and what someone wrote before it, out of view even, is theirs
+const tallWithKeys = `${tall}\n\tand the path C:\\beds\\`;
+for (const [place, screen] of screensOfClaude) {
+  for (const [what, draft, left] of /** @type {const} */ ([
+    [`a prompt taller than ${place}`, '', tallWithKeys],
+    [`a prompt taller than ${place}, behind a draft,`, 'Mind the frost. ', tallWithKeys],
+    [`a prompt behind a draft taller than ${place}`, `${tall} `, 'Rake the paths'],
+  ])) {
+    test(`Claude Code: ${what} changed since something was asked over it goes in its place`, async () => {
+      const terminal = simulatedClaude({ ...screen, box: draft, trouble: { at: 1, what: 'asked' } });
+      const composer = claudeIs('busy')(terminal);
+
+      const first = await composer.send(session, left);
+      await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+      const second = await composer.send(session, 'Water the pots');
+
+      assert.deepEqual({ first, second, queued: terminal.queued(), left: terminal.box() }, { first: refused, second: queued, queued: [`${draft}Water the pots`], left: '' });
+    });
+  }
+}
+
+// Claude Code takes away whole what reads as its mark for a paste, whoever wrote it; and the words of a draft may stand in the prompt, too
+for (const [what, draft, left] of [
+  ['that quotes a mark of a paste', 'Mind the frost, and the mice. ', 'What is [Pasted text #1 +3 lines] in the box?'],
+  ['that quotes a mark of a picture', 'Mind the frost. ', 'What is [Image #1]'],
+  ['with letters of several characters', 'Mind the frost. ', 'Ask the \u{1f469}\u200d\u{1f33e} in the cafe\u0301 \u{1f1eb}\u{1f1ee}'],
+  ['that has the words before it, too,', 'Water ', 'Water the pots'],
+  ['taller than its box, which has them in its middle,', 'Water bed 5 ', tall],
+]) {
+  test(`Claude Code: somebody's words stay whole as a prompt ${what} is taken out from behind them`, async () => {
+    const terminal = simulatedClaude({ box: draft, trouble: { at: 1, what: 'asked' } });
+    const composer = claudeIs('busy')(terminal);
+    await composer.send(session, left ?? '');
+    await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+
+    const second = await composer.send(session, 'the roses');
+
+    assert.deepEqual({ second, queued: terminal.queued() }, { second: queued, queued: [`${draft}the roses`] });
+  });
+}
+
+// It cannot be taken out from among other words, and both would go as one. From behind them it can in Claude Code, where what a Backspace
+// takes is known
+/** @type {readonly [Agent, where: string, before: string, behind: string][]} */
+const amongWords = [
+  ['Claude Code', 'before', '', ' and the beans'],
+  ['Claude Code', 'between', 'Mind the frost. ', ' and the beans'],
+  ['agy', 'before', '', ' and the beans'],
+  ['agy', 'behind', 'Mind the frost. ', ''],
+];
+for (const [agent, where, before, behind] of amongWords) {
+  test(`${agent}: a changed prompt does not go with the one that stands ${where} somebody's words`, async () => {
+    const terminal = atWork[agent].starts({ box: before, trouble: { at: 1, what: 'asked' } });
+    const composer = atWork[agent].over(terminal);
+    await composer.send(session, 'Water the pots');
+    await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+    if (behind !== '') await terminal.run(['pane', 'send-text', 'w1:p1', behind]);
+
+    const second = await composer.send(session, 'Rake the paths');
+
+    assert.deepEqual({ second, queued: terminal.queued(), left: terminal.box() }, { second: { ok: false, error: 'box-not-empty' }, queued: [], left: `${before}Water the pots${behind}` });
+  });
+}
+
+// What a box has out of view nobody knows: the prompt may be there, though what shows is not its end
+for (const [place, screen] of screensOfClaude) {
+  for (const [what, next] of /** @type {const} */ ([['a changed prompt', 'Rake the paths'], ['the same prompt', tall]])) {
+    test(`Claude Code: ${what} does not go with the one that stands before somebody's words, taller than ${place}`, async () => {
+      const terminal = simulatedClaude({ ...screen, trouble: { at: 1, what: 'asked' } });
+      const composer = claudeIs('busy')(terminal);
+      await composer.send(session, tall);
+      await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+      await terminal.run(['pane', 'send-text', 'w1:p1', ' and the beans']);
+
+      const second = await composer.send(session, next);
+
+      assert.deepEqual({ second, queued: terminal.queued(), left: terminal.box() }, { second: { ok: false, error: 'box-not-empty' }, queued: [], left: `${tall} and the beans` });
+    });
+  }
+}
+
+// Both would go as one
+test('Claude Code: a changed prompt is not typed behind the one that does not leave the box', async () => {
+  const terminal = simulatedClaude({ trouble: { at: 1, what: 'asked' } });
+  const composer = claudeIs('busy')({ ...terminal, run: async (args) => (args.includes('backspace') ? { ok: true, json: undefined, text: '' } : terminal.run(args)) });
+  await composer.send(session, tall);
+  await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+
+  const second = await composer.send(session, 'Water the pots');
+
+  assert.deepEqual({ second, queued: terminal.queued(), left: terminal.box() }, { second: { ok: false, error: 'box-not-empty' }, queued: [], left: tall });
+});
+
+test('Claude Code: a changed prompt is not typed behind what is left of the one before it, behind somebody\'s words', async () => {
+  const terminal = simulatedClaude({ box: 'Mind the frost. ', trouble: { at: 1, what: 'asked' } });
+  // it takes three of the keys alone
+  const composer = claudeIs('busy')({ ...terminal, run: (args) => terminal.run(args.includes('backspace') ? args.slice(0, 6) : args) });
+  await composer.send(session, 'Water the beds');
+  await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+
+  const second = await composer.send(session, 'Water the pots');
+
+  assert.deepEqual({ second, queued: terminal.queued(), left: terminal.box() }, { second: { ok: false, error: 'box-not-empty' }, queued: [], left: 'Mind the frost. Water the b' });
+});
+
 // A paste shows by a mark alone, and words by what they are but for the breaks a narrow box puts in: neither is the page's own for that
 test('What someone else left in the box is not taken for a prompt of the page', async () => {
   const pasted = simulatedCodex({ box: '[Pasted Content 3456 chars]' });
@@ -743,6 +926,19 @@ test('What someone else left in the box is not taken for a prompt of the page', 
     { outcomes, codex: [pasted.box(), pasted.sent], claude: [almost, alike, changed].map((terminal) => terminal.queued()) },
     { outcomes: [refusal, refusal, queued], codex: ['[Pasted Content 3456 chars]', []], claude: [['Deploy nowhere, but now here'], ['Deploy nowhereDeploy now here'], ['prefix its name, fix it']] },
   );
+});
+
+// Left there by a viewer that was started anew since, say
+test('Claude Code: a prompt that stands in the box already is not typed there once more, whatever it has that nobody sees', async () => {
+  const prompts = ['Water the bed', 'Water\u200b the bed\u00ad', 'Water the cafe\u0301'];
+
+  const sent = await Promise.all(prompts.map(async (prompt) => {
+    const terminal = simulatedClaude({ box: prompt });
+    const { ok } = await claudeIs('busy')(terminal).send(session, prompt);
+    return { ok, queued: terminal.queued() };
+  }));
+
+  assert.deepEqual(sent, ['Water the bed', 'Water the bed', 'Water the caf\u00e9'].map((words) => ({ ok: true, queued: [words] })));
 });
 
 // An agent hung, or slower than anyone waits, takes no keys: the page is told what became of its command, and the terminal is free
@@ -843,7 +1039,7 @@ for (const [agent, what, prompt] of drawnInPart) {
 
     const outcome = await atWork[agent].over(terminal).send(session, prompt);
 
-    assert.deepEqual({ outcome, queued: terminal.queued().map((one) => one.trimEnd()), left: terminal.box() }, { outcome: { ok: true, pane: 'w1:p1' }, queued: [prompt], left: '' });
+    assert.deepEqual({ outcome, queued: terminal.queued().map((one) => one.trimEnd()), left: terminal.box() }, { outcome: { ok: true, pane: 'w1:p1' }, queued: [prompt.normalize('NFC')], left: '' });
   });
 }
 
@@ -866,6 +1062,14 @@ test('Another draft in the place of a prompt for Codex is not sent', async () =>
   const composer = codexIs('busy')(showing(terminal, ({ sent }) => (sent === 1 ? theirs : undefined)));
 
   assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: false, error: 'box-not-empty' }, ['fix the flaky test']]);
+});
+
+test('Claude Code: a paste of someone else\'s in the box is not the prompt either', async () => {
+  const theirs = '[Pasted text #1 +40 lines]';
+  const terminal = simulatedClaude({ box: theirs });
+  const composer = claudeIs('busy')(showing(terminal, ({ sent }) => (sent === 1 ? ['──────────', `❯ ${theirs}`, '──────────', '  ⏵⏵ auto mode on'] : undefined)));
+
+  assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: false, error: 'not-typed' }, ['fix the flaky test']]);
 });
 
 // A ! that came before it makes a prompt a command for the shell, which Enter would run
@@ -911,6 +1115,132 @@ test('A side conversation is told archived only once it is gone', async () => {
 });
 
 // agy puts nothing back into its box: what it had not begun on is the last prompt of its conversation, till the next one is there
+// A prompt that Claude had not begun on goes back into its box, where a tall one shows a part of it alone, what was pasted a mark, and any
+// its line breaks as blanks. The transcript has it whole
+/** @type {readonly [what: string, start: NonNullable<Parameters<typeof simulatedClaude>[0]> & { stopped: string }][]} */
+const stoppedAtOnce = [
+  ['of several lines', { stopped: 'Water the beds\nand the pots' }],
+  ['taller than its box', { stopped: tall }],
+  ['taller than the terminal', { stopped: tall, isOnOwnScreen: true }],
+  ['that was pasted', { stopped: tall, pasted: tall }],
+  ['pasted in part', { stopped: `Water these:\n${tall}`, pasted: tall }],
+  ['too long to be shown whole', { stopped: endless }],
+  ['that quotes the tags about a pasted text', { stopped: 'What does\n<pasted_content id="ab12"> mean?' }],
+  ['that ends in such a tag, taller than its box', { stopped: `${tall}\nstood before </pasted_content id="ab12">` }],
+];
+for (const [what, start] of stoppedAtOnce) {
+  test(`Claude Code: a prompt ${what} comes back whole from the terminal, stopped before its answer`, async () => {
+    const terminal = simulatedClaude(start);
+
+    const told = await claudeIs('busy')(terminal).interrupt(session, async () => ({ uuid: 'p1', text: start.stopped }));
+
+    assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, pane: 'w1:p1', prompt: start.stopped }, left: '' });
+  });
+}
+
+// Stopped at once, a prompt may not be written down yet
+for (const [place, screen] of screensOfClaude) {
+  test(`Claude Code: a prompt of the page's taller than ${place} comes back whole though the transcript does not have it`, async () => {
+    const terminal = simulatedClaude({ ...screen, stopped: tall });
+    const composer = claudeIs('busy')(terminal);
+    await composer.sendNow(session, tall);
+
+    assert.deepEqual({ told: await composer.interrupt(session), left: terminal.box() }, { told: { ok: true, pane: 'w1:p1', prompt: tall }, left: '' });
+  });
+
+  test(`Claude Code: a stopped prompt taller than ${place} stays there where nobody has it whole`, async () => {
+    const terminal = simulatedClaude({ ...screen, stopped: tall });
+    const composer = claudeIs('busy')(terminal);
+    await composer.sendNow(session, 'Water bed 30');
+
+    const told = await composer.interrupt(session, async () => { throw new Error('EACCES'); });
+
+    assert.deepEqual({ told, left: terminal.box() }, { told: { ok: false, error: 'box-not-cleared' }, left: tall });
+  });
+}
+
+test('Claude Code: a stopped prompt comes back with all that the page sent, what nobody sees too', async () => {
+  const prompt = 'Water\u200b the beds\nand the \u00adpots';
+  const terminal = simulatedClaude({ stopped: 'Water the beds\nand the pots' });
+  const composer = claudeIs('busy')(terminal);
+  await composer.sendNow(session, prompt);
+
+  const told = await composer.interrupt(session, async () => ({ uuid: 'p1', text: 'Water the beds\nand the pots' }));
+
+  assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, pane: 'w1:p1', prompt }, left: '' });
+});
+
+// Claude Code puts the prompt back into an empty box alone
+test('Claude Code: a draft of someone\'s is not taken for the prompt that was stopped', async () => {
+  const terminal = simulatedClaude({ box: 'half a thought', stopped: 'Water the beds' });
+  const composer = createComposer({ herdr: terminal.run, find: (id) => inPane({ agent: 'claude', pane: 'w1:p1', status: terminal.sent.includes('esc') ? 'idle' : 'busy' })(id) });
+
+  const told = await composer.interrupt(session, async () => ({ uuid: 'p1', text: 'Water the beds' }));
+
+  assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, pane: 'w1:p1', prompt: undefined }, left: 'half a thought' });
+});
+
+// ↑ puts all that waits in the queue into the box, a message to a line, where a part of it alone may show. The transcript tells the
+// messages, and how many there are
+for (const [place, screen] of screensOfClaude) {
+  test(`Claude Code: a queue taller than ${place} comes back whole`, async () => {
+    const terminal = simulatedClaude({ ...screen, queue: ['Mind the frost\nin the morning'] });
+    const composer = claudeIs('busy')(terminal);
+    // the page's own is the last of them, and what the box shows is the end of that one alone, too
+    await composer.send(session, tall);
+
+    const told = await composer.takeBackQueue(session, undefined, queueOf(['Mind the frost\nin the morning', tall]));
+
+    assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, text: `Mind the frost\nin the morning\n\n${tall}` }, left: '' });
+  });
+
+  test(`Claude Code: a queue taller than ${place} stays in the terminal where nobody has it whole`, async () => {
+    const terminal = simulatedClaude({ ...screen, queue: ['Mind the frost', tall] });
+
+    const told = await claudeIs('busy')(terminal).takeBackQueue(session, undefined, async () => { throw new Error('EACCES'); });
+
+    assert.deepEqual({ told, left: terminal.box() }, { told: { ok: false, error: 'box-not-cleared' }, left: `Mind the frost\n${tall}` });
+  });
+}
+
+// Keys may be lost on the way, and then blank lines alone be in view, with more over them
+test('Claude Code: a queue is out of the box once nothing is left there, out of view either', async () => {
+  const message = `Water the beds${'\n'.repeat(30)}and the pots`;
+  const terminal = simulatedClaude({ queue: [message] });
+  let isWhole = true;
+  const composer = claudeIs('busy')({
+    ...terminal,
+    run(args) {
+      const isCut = isWhole && args.includes('backspace');
+      if (isCut) isWhole = false;
+      return terminal.run(isCut ? args.slice(0, 25) : args);
+    },
+  });
+
+  const told = await composer.takeBackQueue(session, undefined, queueOf([message]));
+
+  assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, text: message }, left: '' });
+});
+
+test('Claude Code: a message that was pasted comes back out of the queue as what was pasted', async () => {
+  const terminal = simulatedClaude({ queue: ['Mind the frost', `Water these:\n\n\n<pasted_content id="0cf2">\n${tall}\n</pasted_content id="0cf2">`] });
+
+  const told = await claudeIs('busy')(terminal).takeBackQueue(session, undefined, queueOf(['Mind the frost', `Water these:\n${tall}`]));
+
+  assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, text: `Mind the frost\n\nWater these:\n${tall}` }, left: '' });
+});
+
+// The last one alone is the page's, and the transcript does not have it yet
+test('Claude Code: messages too long to be shown whole come back out of the queue', async () => {
+  const [known, late] = [simulatedClaude({ queue: ['Mind the frost'] }), simulatedClaude()];
+  const composers = [known, late].map(claudeIs('busy'));
+  for (const composer of composers) await composer.send(session, endless);
+
+  const told = await Promise.all(composers.map((composer, at) => composer.takeBackQueue(session, undefined, queueOf(at === 0 ? ['Mind the frost', endless] : []))));
+
+  assert.deepEqual({ told, left: [known.box(), late.box()] }, { told: [{ ok: true, text: `Mind the frost\n\n${endless}` }, { ok: true, text: endless }], left: ['', ''] });
+});
+
 const [stoppedAt, next] = [{ uuid: 'p1', text: 'Count the shop tests' }, { uuid: 'p2', text: 'Water the beans' }];
 
 test('The prompt agy was stopped at is told before another goes in from the page', async () => {
@@ -988,14 +1318,62 @@ for (const agent of agents) {
   });
 }
 
-// A side question of many words is taken for a paste, and a paste is a prompt to the agent, no command: it is not entered, to go
-// into the conversation, but taken out again
-test('A side question too long for a command is not sent as a prompt', async () => {
-  const terminal = simulatedClaude();
+// Claude Code takes more than so much that comes at once for a paste: the model is told that the words may not be its user's, and no
+// command is read out of them
+const sentences = (/** @type {number} */ length) => Array.from({ length }, (_, at) => (at % 40 === 39 ? '\n' : 'Water the beds. '[at % 16])).join('');
+/** @type {readonly [what: string, prompt: string, reads?: string][]} */
+const longPrompts = [
+  ['of as much as it takes for typed', `${sentences(799)}.`],
+  ['of a character more', `${sentences(800)}.`],
+  ['of many times that', `${sentences(5000)}.`],
+  ['of one word', 'w'.repeat(3000)],
+  ['of emoji', `Beds:${'🌱'.repeat(1500)}`],
+  ['of emoji, a letter further on', `Beds: ${'🌱'.repeat(1500)}`],
+  ['with tabs', 'Beds:\n\tsunny\n\tshady', 'Beds:\n    sunny\n    shady'],
+  ['with what nobody sees at its end', 'Look at the bed\u200b by the \u00adshed\ufeff', 'Look at the bed by the shed'],
+  ['with what turns the direction of the writing', 'Look at \u2066bed 5\u2069 by \u200ethe shed', 'Look at bed 5 by the shed'],
+  ['with what nobody sees before a !', '\ufeff!important: water the beds', ' !important: water the beds'],
+  ['with a control character before a !', '\u0007!important: water the beds', ' !important: water the beds'],
+];
+for (const [what, prompt, reads = prompt] of longPrompts) {
+  test(`Claude Code: a prompt ${what} is its user's own words`, async () => {
+    const terminal = simulatedClaude();
 
-  const outcome = await claudeIs('busy')(terminal).btw(session, 'Is the soil in this bed too dry for tomatoes? '.repeat(20));
+    const outcome = await claudeIs('busy')(terminal).send(session, prompt);
 
-  assert.deepEqual({ outcome, entered: terminal.sent.includes('enter'), left: terminal.box() }, { outcome: { ok: false, error: 'not-asked' }, entered: false, left: '' });
+    assert.deepEqual({ outcome, queued: terminal.queued(), left: terminal.box() }, { outcome: queued, queued: [reads], left: '' });
+  });
+}
+
+// A phone makes one character of three dots, one that a terminal ends the lines with that it cuts
+test('A prompt that is an ellipsis alone goes once', async () => {
+  const outcomes = await Promise.all(agents.map(async (agent) => {
+    const terminal = atWork[agent].starts();
+    const { ok } = await atWork[agent].over(terminal).send(session, '…');
+    return { agent, ok, enters: terminal.sent.filter((one) => one === 'enter' || one === 'tab').length, queued: terminal.queued() };
+  }));
+
+  assert.deepEqual(outcomes, agents.map((agent) => ({ agent, ok: true, enters: 1, queued: ['…'] })));
+});
+
+// An agent would send nothing for it, or an empty message. What waits in the queue goes at once all the same
+test('A prompt with nothing in it to see is none', async () => {
+  const outcomes = await Promise.all(agents.map(async (agent) => {
+    const terminal = atWork[agent].starts({ queue: ['Check the limits'] });
+    const composer = atWork[agent].over(terminal);
+    const told = [await composer.send(session, '\u200b'), await composer.send(session, ' \u00ad\n\u200e'), await composer.btw(session, '\ufeff\u200b')];
+    const sent = [...terminal.sent];
+    return { told, sent, now: (await composer.sendNow(session, '\u200b')).ok, queued: terminal.queued() };
+  }));
+
+  const empty = { ok: false, error: 'empty' };
+  assert.deepEqual(outcomes, agents.map(() => ({ told: [empty, empty, empty], sent: [], now: true, queued: [] })));
+});
+
+test('Claude Code: a side question of any length is asked', async () => {
+  const outcome = await claudeIs('busy')(simulatedClaude()).btw(session, 'Is the soil in this bed too dry for tomatoes? '.repeat(40));
+
+  assert.deepEqual(outcome, { ok: true, answer: 'It is in src/config.ts.' });
 });
 
 // The view of the transcript has no use for a command's letters — but for a q, which closes it: the letters after it would stand
@@ -1036,11 +1414,11 @@ test('A prompt that shows nowhere on the screen is not entered', async () => {
 
 // A prompt that went into a question of choices stands on its line for words of one's own, the cursor there, where a digit picks no
 // answer: the letters are taken out again, and the page can answer the question. One of many lines makes the question taller than
-// the screen: its keys alone tell of it then
+// the screen: its keys alone tell of it then. Four blanks stand there for a tab, and one more behind a \ at the end
 test('A question a prompt went into is left to be answered', async () => {
   const short = 'fix the flaky test';
   const tall = Array.from({ length: 60 }, (_, at) => `Water bed ${at + 1}`).join('\n');
-  const outcomes = await Promise.all([short, tall].map(async (prompt) => {
+  const outcomes = await Promise.all([short, tall, 'if (dry) {\n\twater(bed);\n}\nin C:\\beds\\'].map(async (prompt) => {
     const terminal = simulatedClaude({ shows: 'question' });
     const composer = claudeIs('busy')(showing(terminal, ({ look, sent }) => {
       // the question comes up right after the look at the box
@@ -1049,12 +1427,13 @@ test('A question a prompt went into is left to be answered', async () => {
     }));
 
     const sent = await composer.send(session, prompt);
+    const line = (await askedIn(composer))?.options.at(-1)?.label;
     const answered = await answering('Green')(composer);
-    return { sent, answered, asksStill: (await askedIn(composer)) !== undefined, entered: terminal.sent.includes('enter'), last: terminal.sent.slice(-2) };
+    return { sent, line, answered, asksStill: (await askedIn(composer)) !== undefined, entered: terminal.sent.includes('enter'), last: terminal.sent.slice(-2) };
   }));
 
-  const left = { sent: { ok: false, error: 'asking' }, answered: { ok: true }, asksStill: false, entered: false, last: ['up', '2'] };
-  assert.deepEqual(outcomes, [left, left]);
+  const left = { sent: { ok: false, error: 'asking' }, line: 'Type something.', answered: { ok: true }, asksStill: false, entered: false, last: ['up', '2'] };
+  assert.deepEqual(outcomes, [left, left, left]);
 });
 
 // Answered in the terminal while the letters are taken out of it, the question is gone: no key goes after them, into the box — ↑ would
@@ -1078,16 +1457,19 @@ test('A prompt given back to the box by a question is sent', async () => {
   assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: true, pane: 'w1:p1' }, ['fix the flaky test', 'enter']]);
 });
 
-// Claude Code asks already: in view; under a pane scrolled up in herdr, where what is in view tells nothing, its last lines do; or
-// with more to tell than the screen has lines for, its top out of view, and the keys under it broken in two in a narrow one
+// Claude Code asks already: in view; under a pane scrolled up in herdr, where what is in view tells nothing, or ends within a box that was
+// there before, its last lines do; or with more to tell than the screen has lines for, its top out of view, and the keys under it broken in
+// two in a narrow one
 test('A prompt is not typed into what Claude Code asks, however it shows', async () => {
   /** @typedef {Parameters<typeof showing>[1]} Instead */
   /** @type {Instead} */
   const scrolledUp = ({ isInView }) => (isInView ? ['● An earlier answer'] : undefined);
   /** @type {Instead} */
+  const scrolledToABox = ({ isInView }) => (isInView ? ['● An earlier answer', '────────', '❯ half a', '  thought'] : undefined);
+  /** @type {Instead} */
   const tooTall = () => ['  and the last of its forty lines', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'];
   const tooTallAndNarrow = () => ['  and the last of its lines', '', ' ❯ 1. Yes', '   2. No', '', ' Tab to amend · Esc to', ' cancel'];
-  const outcomes = await Promise.all([() => undefined, scrolledUp, tooTall, tooTallAndNarrow].map(async (/** @type {Instead} */ instead) => {
+  const outcomes = await Promise.all([() => undefined, scrolledUp, scrolledToABox, tooTall, tooTallAndNarrow].map(async (/** @type {Instead} */ instead) => {
     const terminal = simulatedClaude({ shows: 'question' });
     const composer = claudeIs('busy')(showing(terminal, instead));
     return { sent: await composer.send(session, 'fix the flaky test'), now: await composer.sendNow(session, ''), typed: terminal.sent };
@@ -1146,24 +1528,22 @@ test('An answer tells what it rewound though the message stays in the terminal',
   assert.deepEqual({ outcome, left: terminal.box() }, { outcome: { ok: true, rewind: { rewoundFrom: 'p1', lastPrompt: 'p2' } }, left: 'Add a price filter' });
 });
 
-// A message with more lines than the box has room for comes back with its first ones out of view, and a long one as the mark of a
-// paste. Left in the box, it would go to Claude once more, in front of the next prompt
+// A message with more lines than the box has room for comes back with its first ones out of view, and one pasted in the terminal as
+// the mark of a paste. Left in the box, it would go to Claude once more, in front of the next prompt
 test('A rewound message is taken out of the terminal however its box shows it', async () => {
-  const things = (/** @type {number} */ count) => Array.from({ length: count }, (_, at) => `- the thing number ${at + 1}`).join('\n');
   const rewind = { rewoundFrom: 'p1', lastPrompt: 'p2' };
-  const [tall, long] = [things(20), things(60)];
+  const things = Array.from({ length: 60 }, (_, at) => `- the thing number ${at + 1}`).join('\n');
+  const message = `Go through these:\n${things}`;
 
-  const seen = await Promise.all([tall, long].map(async (message) => {
-    const [byButton, byCard] = [simulatedClaude({ message }), simulatedClaude({ message, shows: 'confirmation' })];
+  const seen = await Promise.all(['', things, message].map(async (pasted) => {
+    const [byButton, byCard] = [simulatedClaude({ message, pasted }), simulatedClaude({ message, pasted, shows: 'confirmation' })];
     const button = await rewinding(message, 'conversation')(claudeIs('idle')(byButton));
     const card = await answering('Restore conversation', undefined, async () => [{ prompt: message, sentAt: undefined, rewind }])(claudeIs('idle')(byCard));
     return { button, card, left: [byButton.box(), byCard.box()] };
   }));
 
-  assert.deepEqual(seen, [
-    { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: tall, rewind }, left: ['', ''] },
-    { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: long, rewind }, left: ['', ''] },
-  ]);
+  const taken = { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: message, rewind }, left: ['', ''] };
+  assert.deepEqual(seen, [taken, taken, taken]);
 });
 
 // The message that the confirmation is about is looked up in the transcript, and a long one takes a while to read. The key goes
@@ -1210,20 +1590,23 @@ for (const [agent, simulated, is] of /** @type {const} */ ([['Claude Code', simu
   }
 }
 
-// Its box has a part of it in view alone, and says so in the rule over it: that part may be blank
-for (const [what, tall] of [
-  ['of many lines', Array.from({ length: 30 }, (_, at) => `Water bed ${at + 1}`).join('\n')],
-  ['with blank lines alone in view', `Water the beds${'\n'.repeat(30)}`],
-  ['with blank lines in its middle', `Water the beds${'\n'.repeat(30)}and the pots`],
-]) {
-  test(`Claude Code: a draft taller than its box, ${what}, is cleared with all that is out of view; the model picker is not opened over it`, async () => {
-    const [cleared, asked] = [simulatedClaude({ box: tall }), simulatedClaude({ box: tall })];
+// A part of it alone is in view, and that part may be blank
+for (const [place, screen] of screensOfClaude) {
+  for (const [what, box] of [
+    ['of many lines', tall],
+    ['of a thousand lines', Array.from({ length: 1000 }, (_, at) => `Water bed ${at + 1}`).join('\n')],
+    ['with blank lines alone in view', `Water the beds${'\n'.repeat(30)}`],
+    ['with blank lines in its middle', `Water the beds${'\n'.repeat(30)}and the pots`],
+  ]) {
+    test(`Claude Code: a draft taller than ${place}, ${what}, is cleared with all that is out of view; the model picker is not opened over it`, async () => {
+      const [cleared, asked] = [simulatedClaude({ ...screen, box }), simulatedClaude({ ...screen, box })];
 
-    const outcomes = [await claudeIs('busy')(cleared).clearInput(session), await claudeIs('busy')(asked).send(session, '/model')];
+      const outcomes = [await claudeIs('busy')(cleared).clearInput(session), await claudeIs('busy')(asked).send(session, '/model')];
 
-    assert.deepEqual(outcomes, [{ ok: true, cleared: true }, { ok: false, error: 'box-not-empty' }]);
-    assert.deepEqual([cleared.box(), asked.box(), asked.sent], ['', tall, []]);
-  });
+      assert.deepEqual(outcomes, [{ ok: true, cleared: true }, { ok: false, error: 'box-not-empty' }]);
+      assert.deepEqual([cleared.box(), asked.box(), asked.sent], ['', box, []]);
+    });
+  }
 }
 
 // Someone types in the terminal just as the page clears its box: what is being typed is let be
@@ -1245,6 +1628,8 @@ test('Own words are sent though they push the question out of view', async () =>
   const one = claudeAsks(['    1. The beds', '  ❯ 2. Type something else']);
   const several = claudeAsks(['    1. [ ] The beds', '  ❯ 2. [ ] Type something else', '       Submit']);
   const plan = ['▔▔▔▔▔▔▔▔', '   Ready to code?', '   Water the beds', '  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', '   ❯ 2. Tell Claude what to change', '        shift+tab to approve with this feedback', '', '   esc to cancel'];
+  const [toCode, ...toProceed] = plan.slice(1);
+  const tallPlan = ['▔▔▔▔▔▔▔▔', toCode ?? '', '', '   1. Rake the paths', '   2. Mind the frost', '', ...toProceed];
   const agyAsks = ['Question', '────────', '', 'Question 1/1: What first?', '', '  1. The beds', '> 2. Write-in...', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'];
   const [ofClaude, ofAgy] = [() => simulatedClaude({ shows: 'question' }), () => simulatedAgy({ shows: 'question' })];
   /** @type {readonly { what: string, starts: () => SimulatedAgent, over: (agent: SimulatedAgent) => Composer, asked: readonly string[], typed: readonly string[], key?: string }[]} */
@@ -1254,6 +1639,10 @@ test('Own words are sent though they push the question out of view', async () =>
     { what: 'Claude Code, among answers to tick', starts: ofClaude, over: claudeIs('busy'), asked: several, typed: [...rest.map((row) => `           ${row}`), '       Submit', ' ↑ 5 more lines · +1 more option · Option 2 selected', '  enter to confirm · esc to cancel'], key: 'up' },
     { what: 'Claude Code 2.1.296', starts: ofClaude, over: claudeIs('busy'), asked: one, typed: [...rest.map((row) => `     ${row}`), '────────', '  3. Chat about this', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'] },
     { what: 'Claude Code, a plan', starts: ofClaude, over: claudeIs('busy'), asked: plan, typed: ['▔▔▔▔▔▔▔▔', '   Ready to code?       ↓', '  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', `   ❯ 2. ${first}`, `        ${rest[0]}`] },
+    // the more rows they take, the fewer of the plan are in view: its blank lines go first, then its end
+    ...[['   1. Rake the paths', '   2. Mind the frost', '   Water the beds'], ['   1. Rake the paths                     ↓'], ['                     ↓']].map((inView) => (
+      { what: `Claude Code, a plan, ${inView.length} lines of it in view`, starts: ofClaude, over: claudeIs('busy'), asked: tallPlan, typed: ['▔▔▔▔▔▔▔▔', toCode ?? '', '', ...inView, '  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', `   ❯ 2. ${first}`, ...rest.map((row) => `        ${row}`), '        shift+tab to approve with this feedback', '', '   esc to cancel'] }
+    )),
     { what: 'Claude Code, a plan, all of them in view', starts: ofClaude, over: claudeIs('busy'), asked: plan, typed: ['  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', `   ❯ 2. ${first}`, ...rest.map((row) => `        ${row}`), '        shift+tab to approve with'] },
     { what: 'agy', starts: ofAgy, over: agyIs('busy'), asked: agyAsks, typed: ['  Your answer:', ...rows.map((row) => `  ${row}`), '', '  enter Submit · esc Back', 'esc to cancel'] },
     { what: 'agy, their beginning out of view', starts: ofAgy, over: agyIs('busy'), asked: agyAsks, typed: [...rest.map((row) => `  ${row}`), '', '  enter Submit · esc Back', 'esc to cancel'] },
@@ -1272,6 +1661,7 @@ test('Own words are sent though they push the question out of view', async () =>
 // thing, which may have the same words among its answers, or be too tall for the screen with but the row under its cursor in view
 test('The key that sends own words is not pressed once the question they answer is gone', async () => {
   const claudeRow = ['────────', '  Ask · Beds', '', '  Water them?', '    1. Yes, all of them', '  ❯ 2. Type something else', '', '  enter to submit · esc to cancel'];
+  const planWith = (/** @type {string} */ step, /** @type {string} */ words) => ['▔▔▔▔▔▔▔▔', '   Ready to code?', `   ${step}`, '  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', `   ❯ 2. ${words}`, '        shift+tab to approve with this feedback', '', '   esc to cancel'];
   const agyRow = ['Question', '────────', '', 'Question 1/1: Water them?', '', '  1. Yes', '> 2. Write-in...', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'];
   const codexRow = ['', '  Water them?', '', '  Type your answer', '', '  enter submit   ^] skip   shift+→ main prompt'];
   /** @type {readonly { agent: Agent, asked: readonly string[], words: string, next: readonly string[] }[]} */
@@ -1279,6 +1669,8 @@ test('The key that sends own words is not pressed once the question they answer 
     { agent: 'Claude Code', asked: claudeRow, words: 'No, let them be until the evening', next: ['────────', '❯ No, let them be until the evening', '────────'] },
     { agent: 'Claude Code', asked: claudeRow, words: 'No', next: ['────────', ' Bash command', ' rm -rf garden', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to cancel'] },
     { agent: 'Claude Code', asked: claudeRow, words: 'Yes', next: [' rm -rf garden', '╌╌╌╌╌╌╌╌', ' Do you want to proceed?', ' ❯ 1. Yes', ' ↑ 3 more lines', ' esc to cancel'] },
+    // another plan, though someone typed the same there
+    { agent: 'Claude Code', asked: planWith('1. Rake the paths', 'Tell Claude what to change'), words: 'Mind the frost', next: planWith('1. Water the beds', 'Mind the frost') },
     { agent: 'Claude Code', asked: claudeRow, words: 'No, let them be until the evening', next: [' Water the beds by the wall?', ' ❯ 1. Yes', '   2. No, let them be until the evening', ' ↑ 3 more lines', ' esc to cancel'] },
     { agent: 'agy', asked: agyRow, words: 'No', next: ['────────', 'Run command?', '  rm -rf garden', '', '> Yes', '  No', '', '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command', 'esc to cancel'] },
     { agent: 'agy', asked: agyRow, words: 'No', next: ['  2. No', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'] },

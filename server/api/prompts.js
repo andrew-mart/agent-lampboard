@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { withAttachedImages } from '../../public/model/attachments.js';
 import { parseDialogAnswer } from '../../public/model/dialog.js';
 import { text } from '../../public/model/narrow.js';
+import { queueAfter, takenBack, waitingPrompts } from '../../public/model/queue.js';
 import { unansweredPrompt } from '../branch.js';
 import { fieldsOf, readBody, refuse, sendJson, sendOnceDone, sendPicture } from '../http.js';
 import { needsPromptFileForImages, readPromptLine } from '../prompt-files.js';
@@ -55,7 +56,7 @@ export function promptAddresses({ composer, transcripts, state }) {
     /** @param {string} session @param {import('../transcripts.js').Mark} mark */
     written: (session, mark) => transcripts.of(session).promptsSince(mark),
     hold: cutPrompts.hold,
-    stop: (session) => composer.interrupt(session),
+    stop: (session) => composer.interrupt(session, unansweredIn(session)),
     // a watch keeps nothing running: the server closed, it goes with it
     wait: (ms) => delay(ms, undefined, { ref: false }),
     now: Date.now,
@@ -81,7 +82,7 @@ export function promptAddresses({ composer, transcripts, state }) {
         '/api/side/archive': ({ session, response }) => sendOnceDone(response, composer.archiveSide(session)),
         // what waits in the session's queue, taken out of its terminal for the page's box (composer.js: takeBackQueue)
         '/api/queue/back': async ({ session, body, response }) => {
-          const outcome = await composer.takeBackQueue(session, text(fieldsOf(body).shown));
+          const outcome = await composer.takeBackQueue(session, text(fieldsOf(body).shown), () => queueOf(session));
           if (outcome.ok) cuts.givenBack(session, outcome.text);
           return sendJson(response, outcome);
         },
@@ -176,16 +177,17 @@ export function promptAddresses({ composer, transcripts, state }) {
     const line = isInFile ? readPromptLine(await promptFiles.save(whole), paths.length) : whole;
     // where the transcript stands before the prompt goes: what the agent writes down past it is read for the prompt
     const mark = await transcripts.of(session).end();
+    if (mark !== undefined) {
+      void cuts.watch(session, line, mark).catch((error) => console.error(`Watching session ${session} for its prompt failed`, error));
+    }
     const outcome = await (isNow ? composer.sendNow(session, line) : composer.send(session, line));
     if (!outcome.ok) {
+      cuts.notSent(session, line);
       // the page sends its own again; those uploaded ahead stay, for it not to upload them anew
       await uploads.remove(saved);
       return outcome;
     }
     if (isPhrase) await phrases.sent(typed, Date.now());
-    if (mark !== undefined) {
-      void cuts.watch(session, line, mark).catch((error) => console.error(`Watching session ${session} for its prompt failed`, error));
-    }
     return outcome;
   }
 
@@ -196,12 +198,32 @@ export function promptAddresses({ composer, transcripts, state }) {
    * @param {ToldOfSession} told
    */
   async function interrupt({ session, response }) {
-    const reply = await composer.interrupt(session, async () => unansweredPrompt((await conversationOf(session)).entries));
+    const reply = await composer.interrupt(session, unansweredIn(session));
     if (reply.ok && reply.prompt !== undefined) {
       cuts.givenBack(session, reply.prompt);
       await transcripts.of(session).noteStopped(reply.prompt);
     }
     return sendJson(response, reply);
+  }
+
+  /** @param {string} session @returns {import('../composer.js').Unanswered} */
+  function unansweredIn(session) {
+    return async () => unansweredPrompt((await conversationOf(session)).entries);
+  }
+
+  /** Claude Code's queue, as its transcript tells of it now, and of what goes back into the box. @param {string} session */
+  async function queueOf(session) {
+    const { entries } = await conversationOf(session);
+    const backBefore = allTakenBack(entries).length;
+    return {
+      waiting: waitingPrompts(entries.reduce((/** @type {import('../../public/model/queue.js').Queue} */ queue, { slim }) => queueAfter(queue, slim), [])),
+      takenBack: async () => waitingPrompts(allTakenBack((await conversationOf(session)).entries).slice(backBefore)),
+    };
+  }
+
+  /** @param {import('../branch.js').Recorded['entries']} entries */
+  function allTakenBack(entries) {
+    return entries.flatMap(({ slim }) => takenBack(slim) ?? []);
   }
 
   /**

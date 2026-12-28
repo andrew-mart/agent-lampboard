@@ -2,6 +2,7 @@
 // An agent's terminal in a herdr pane, as the viewer drives it: its screen read, keys pressed, text typed. An agent draws
 // what it was told in its own time, so a step is followed by looks at the screen until it shows what the step was for.
 import { setTimeout as delay } from 'node:timers/promises';
+import { asCompared } from '../public/model/pasted.js';
 import { succeeded } from './herdr.js';
 
 /**
@@ -17,6 +18,9 @@ import { succeeded } from './herdr.js';
  * @property {(screen: string) => string | undefined} textIn — the text in it, or the part in view of one taller than it; none
  *   while something else takes its place
  * @property {(screen: string) => boolean} isCutAbove — whether the text begins out of view, over the part that shows
+ * @property {(screen: string) => number} [lettersBelow] - how many letters of it may be out of view under that part, where a low
+ *   terminal cuts the box off
+ * @property {(screen: string) => boolean} isForShell — whether it is a command that the agent has its shell run: a ! was typed first
  * @property {(screen: string) => import('./dialog-steps.js').TerminalDialog | undefined} dialogOf — what the agent asks
  *   there instead
  * @property {(screen: string) => boolean} asks — whether it asks anything there, a question too tall for the screen to be read
@@ -24,9 +28,9 @@ import { succeeded } from './herdr.js';
  * @property {(screen: string) => string | undefined} [ownWordsIn] - what is typed on the line for one's own words, as much of it as is
  *   in view, where long ones push the question over them off a small screen
  *
- * @typedef {Terminal & { pane: string, box: PromptBox, status: () => Promise<string | undefined> }} AgentTerminal — with the
- *   agent's prompt box, to type into; status: what the agent does there now, as it tells itself (busy, idle); none: it has the
- *   pane's keys no more
+ * @typedef {Terminal & { pane: string, box: PromptBox, status: () => Promise<string | undefined>, typedAs?: (text: string) => string }} AgentTerminal —
+ *   with the agent's prompt box, to type into; status: what the agent does there now, as it tells itself (busy, idle); none: it has
+ *   the pane's keys no more; typedAs: the words that a text goes there as, where those are others
  */
 
 /**
@@ -142,11 +146,12 @@ export async function settleWhileChanging(terminal, ready, watched, { still, mos
 
 /**
  * Text without whitespace, frame bars and ellipses: the terminal wraps and frames lines at its own width. A letter and its
- * accent, two characters in the name of a file on a Mac, are the one letter they make: an agent may show them so.
+ * accent, two characters in the name of a file on a Mac, are the one letter they make, and what nobody sees is left out: an agent
+ * may show them so.
  * @param {string} text
  */
-function squash(text) {
-  return text.normalize('NFC').replace(/[\s│…]/g, '');
+export function squash(text) {
+  return asCompared(text.replace(/[\s│…]/g, ''));
 }
 
 // What a screen shows is compared with a text known to have gone there, or to be in the conversation, as a terminal draws it:
@@ -173,6 +178,13 @@ export function hasDrawn(text, part) {
   return squash(text).includes(squash(part));
 }
 
+/** How many letters of it follow such a part, where that stands last; Infinity where it has none. @param {string} text @param {string} part */
+export function lettersBehind(text, part) {
+  const [whole, shown] = [squash(text), squash(part)];
+  const at = whole.lastIndexOf(shown);
+  return at === -1 ? Infinity : whole.length - at - shown.length;
+}
+
 /** How many letters of it are drawn. @param {string} text */
 export function lettersDrawn(text) {
   return squash(text).length;
@@ -184,7 +196,9 @@ export function lettersDrawn(text) {
  * @param {string} text
  */
 export function showsEndOf(shown, text) {
-  return squash(shown).includes(squash(text).slice(-24));
+  const end = squash(text).slice(-24);
+  // of an ellipsis alone nothing is left to look for
+  return end === '' ? shown.includes(text.trim()) : squash(shown).includes(end);
 }
 
 /** A terminal's escape sequence: a style or a cursor move (CSI), a link or a title (OSC). */

@@ -1,6 +1,7 @@
 // @ts-check
 import { splitAttachedImages, uploadUrl } from './attachments.js';
 import { isRecord, text } from './narrow.js';
+import { withoutPasteTags } from './pasted.js';
 
 // A Claude Code transcript line (~/.claude/projects/<project>/<session>.jsonl) → display events.
 
@@ -163,11 +164,12 @@ function interpretUser(stamp, entry, message) {
 /**
  * A prompt sent from the page lists its attached images at the end; the feed shows them as pictures, not as paths.
  * A list with a path the viewer did not save is left as text.
- * @param {string} body
+ * @param {string} written
  * @param {readonly Image[]} images — images the prompt carries itself
  * @returns {{ text: string, images: readonly Image[] }}
  */
-function promptParts(body, images) {
+function promptParts(written, images) {
+  const body = withoutPasteTags(written);
   const { text: rest, paths } = splitAttachedImages(body);
   const uploaded = paths.flatMap((path) => {
     const url = uploadUrl(path);

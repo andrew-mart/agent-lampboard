@@ -52,6 +52,8 @@ export function codexSessions({ lengthOf, sideToggle = process.platform === 'win
       sendNow: (prompt, how) => focused(terminal, 'asking', () => (prompt === '' ? sendLastNow(terminal) : prompts.send(session, terminal, prompt, { ...how, key: 'enter' }))),
       async takeOut(text) {
         if ((await terminal.focus()) !== undefined) await takeOut(terminal, text);
+        // one that stays there is in the way of the next, which goes into an empty box alone
+        return true;
       },
       takeBackQueue: (asked) => focused(terminal, 'asking', () => takeBackLast(terminal, asked)),
       clearInput() {
