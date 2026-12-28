@@ -7,6 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord } from '../public/model/narrow.js';
 
 const execute = promisify(execFile);
+/** PowerShell answers within a second, but on a busy computer it takes some ten to start. */
+const powershellMs = 30_000;
 
 /**
  * On Windows npm's launcher can be the foreground process of a native program. Closing just the
@@ -17,7 +19,7 @@ const execute = promisify(execFile);
 async function windowsProgram(pid, program) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return undefined;
   const query = `(Get-CimInstance Win32_Process -Filter "Name='${program}.exe' AND (ProcessId=${pid} OR ParentProcessId=${pid})" -ErrorAction Stop).ProcessId`;
-  const result = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { windowsHide: true, timeout: 10000 }).catch(() => undefined);
+  const result = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { windowsHide: true, timeout: powershellMs }).catch(() => undefined);
   const clients = result?.stdout.trim().split(/\s+/).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) ?? [];
   if (clients.includes(pid)) return pid;
   return clients.length === 1 ? clients[0] : undefined;
