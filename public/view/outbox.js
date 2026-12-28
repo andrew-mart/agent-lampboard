@@ -3,7 +3,7 @@
 // kept by the browser, so that a page opened anew still has them, and sent in the order sent once the viewer answers,
 // each gone only once the viewer says it went. One refused stops those behind it and says why, to be sent again or
 // taken back to the box. The page's tabs send what the browser keeps one after another, under one of its locks, so each
-// goes once — and the viewer types a prompt sent again under its id once as well (server/sent-prompts.js). Where the
+// goes once — and the viewer types a prompt sent again under its id once as well (server/told-once.js). Where the
 // browser keeps nothing — a private window — the page holds them.
 import { outcomeMessage } from '../model/composer.js';
 import { isRecord, text } from '../model/narrow.js';

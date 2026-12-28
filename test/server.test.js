@@ -1674,6 +1674,56 @@ test('notes_Should_BeSharedBySessionsOfOneFolder_AndRefuseChangeOfUnknownShape',
   assert.deepEqual({ added: [added.status, added.body], listed, refused: refused.status }, { added: [200, JSON.stringify([note])], listed: [JSON.stringify([note]), '[]'], refused: 400 });
 });
 
+/** The page's changes of what the viewer keeps, by where they are told: one made, one that takes it back, and what is kept after. */
+const thisFile = fileURLToPath(import.meta.url);
+/** @type {[address: string, made: Record<string, unknown>, takenBack: Record<string, unknown>, after: unknown][]} */
+const changesTakenBack = [
+  ['/api/notes', { change: { action: 'add', note } }, { change: { action: 'remove', id: note.id } }, []],
+  ['/api/bookmarks', { change: { action: 'add', bookmark: report } }, { change: { action: 'remove', id: report.id } }, []],
+  ['/api/checks', { change: { action: 'check', id: 'a1' } }, { change: { action: 'uncheck', id: 'a1' } }, []],
+  ['/api/later', { change: { action: 'add', prompt: setAside } }, { change: { action: 'remove', id: setAside.id } }, []],
+  ['/api/pins', { scope: 'folder', change: { action: 'add', pin: { path: thisFile, at: note.at } } }, { scope: 'folder', change: { action: 'remove', path: thisFile } }, { folder: [], session: [] }],
+];
+
+// Its answer lost on the way, a change is told again; the one told first may come after all, late, over a slow line
+for (const [address, made, takenBack, after] of changesTakenBack) {
+  test(`A change told to ${address} again under its id is made once: it does not undo what was changed since`, async (t) => {
+    const { port } = await withServer(t);
+    /** @param {string} id @param {Record<string, unknown>} change */
+    const tell = (id, change) => post(port, address, { ...pageHeaders(port), 'x-viewer-change': id }, JSON.stringify({ session: sessionId, ...change }));
+
+    const first = await tell('c1', made);
+    await tell('c2', takenBack);
+    const late = await tell('c1', made);
+
+    assert.notDeepEqual(JSON.parse(first.body), after);
+    assert.deepEqual([late.status, JSON.parse(late.body)], [200, after]);
+  });
+}
+
+test('A change refused and told again under its id is looked at anew', async (t) => {
+  const { port, root } = await withServer(t);
+  const path = join(root, 'todo.md');
+  const pin = () => post(port, '/api/pins', { ...pageHeaders(port), 'x-viewer-change': 'c1' }, JSON.stringify({ session: sessionId, scope: 'session', change: { action: 'add', pin: { path, at: note.at } } }));
+
+  const refused = await pin();
+  await writeFile(path, 'Ask Ben\n');
+  const pinned = await pin();
+
+  assert.deepEqual([refused.status, pinned.status, JSON.parse(pinned.body).session.length], [404, 200, 1]);
+});
+
+// The page tells its reader why a change was not kept, in the viewer's words, and goes on over the same connection
+test('A change longer than the viewer takes is refused for that, and what is asked next is answered', async (t) => {
+  const { port } = await withServer(t);
+  /** @param {string} text */
+  const add = (text) => post(port, '/api/notes', pageHeaders(port), JSON.stringify({ session: sessionId, change: { action: 'add', note: { ...note, text } } }));
+
+  const [tooLong, next] = [await add('x'.repeat(300 * 1024)), await add('Ask Ben')];
+
+  assert.deepEqual([tooLong, next.status], [{ status: 413, body: 'Too long: the viewer takes 256 KB at once' }, 200]);
+});
+
 // The history of a folder's notes, asked for from one of its sessions: each change, the latest first — a note removed
 // there to be put back; a session whose folder has no notes has no history
 test('notesHistory_Should_TellFolderChanges_LatestFirst', async (t) => {

@@ -86,7 +86,7 @@ function noteOpen() {
       others: () => desks.others,
       move: async (path) => {
         asked.push(['to desk', path]);
-        return desks.moves;
+        return desks.moves ? 'moved' : 'refused';
       },
     },
     editorOf: ({ text, save }) => {
@@ -330,12 +330,12 @@ test('notePanel_Should_MoveNoteToAnotherDesk_PickedAmongThoseAround', async () =
 
 // What a button of the note opens — the file to save it to, the desks to move it to, the question whether to remove it —
 // Escape closes alone, wherever the focus is: the note stays open in the panel, which the page would put away. A press
-// elsewhere, in the note's text, leaves it
-for (const [what, button, inIt, told] of /** @type {const} */ ([
-  ['the file to save the note to', '.note-to-file', '.note-file-path', 'true'],
-  ['the desks to move the note to', '.note-to-desk', '.note-desk-row', 'true'],
+// elsewhere, in the note's text, leaves the file and the desks, and keeps a note asked about
+for (const [what, button, inIt, { told, stays }] of /** @type {const} */ ([
+  ['the file to save the note to', '.note-to-file', '.note-file-path', { told: 'true', stays: true }],
+  ['the desks to move the note to', '.note-to-desk', '.note-desk-row', { told: 'true', stays: true }],
   // the question takes the place of its button
-  ['the question whether to remove the note', '.note-panel-remove', '.note-confirm-remove', undefined],
+  ['the question whether to remove the note', '.note-panel-remove', '.note-confirm-remove', { told: undefined, stays: false }],
 ])) {
   test(`Escape closes ${what} and leaves the note open`, () => {
     const { asked, element, editor } = noteOpen();
@@ -349,6 +349,7 @@ for (const [what, button, inIt, told] of /** @type {const} */ ([
     const expanded = window.document.querySelector(button)?.getAttribute('aria-expanded');
     page.press(editor.element);
     const pressedElsewhere = isOpen();
+    if (!pressedElsewhere) page.press(element(button));
     page.escape(window.document.body);
     const onPage = isOpen();
     page.press(element(button));
@@ -357,7 +358,7 @@ for (const [what, button, inIt, told] of /** @type {const} */ ([
 
     assert.deepEqual(
       { expanded, pressedElsewhere, onPage, inIt: isOpen(), focus: window.document.activeElement === element(button), leftToPage: page.agentStopped() - before, asked },
-      { expanded: told, pressedElsewhere: true, onPage: false, inIt: false, focus: true, leftToPage: 0, asked: [] },
+      { expanded: told, pressedElsewhere: stays, onPage: false, inIt: false, focus: true, leftToPage: 0, asked: [] },
     );
   });
 }

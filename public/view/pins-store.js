@@ -33,6 +33,7 @@ export function createPinsStore(sessionId, onChange, onDeskWrite) {
     /** @param {SessionPins} now @param {{ scope: PinScope, change: PinChange }} made @returns {SessionPins} */
     apply: (now, { scope, change }) => ({ ...now, [scope]: changePins(now[scope], change) }),
     body: (made) => made,
+    refusals: pinRefusals,
   });
   pins.onChange(onChange);
   /** @param {PinScope} scope @param {PinChange} change @returns {Promise<PinOutcome>} */
@@ -45,6 +46,8 @@ export function createPinsStore(sessionId, onChange, onDeskWrite) {
   return {
     /** The pins as they stand now. */
     now: pins.now,
+    /** What was changed told at once: whether the viewer has all of it. */
+    flush: pins.flush,
     /** The pins read anew: another desk taken up. */
     reload: pins.reload,
     /**

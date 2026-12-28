@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSentPrompts } from '../server/sent-prompts.js';
+import { createToldOnce } from '../server/told-once.js';
 
 /** @typedef {import('../public/model/composer.js').SendOutcome} SendOutcome */
 
 // A prompt sent again under the id it went by — its reply lost on the way, or two tabs sending what one waited with —
 // is typed once: the reply it had comes back, and one asked for while it is being sent waits for it. One refused goes
 // again — nothing was typed; another id, or another session's, is another prompt; the oldest are let go past the limit
-test('sentPrompts_Should_SendPromptOnceUnderItsId_AndAgainOnceRefused', async () => {
-  const sent = createSentPrompts(2);
+test('A prompt is typed once under its id, and again once refused', async () => {
+  /** @type {import('../server/told-once.js').ToldOnce<SendOutcome>} */
+  const sent = createToldOnce(2);
   /** @type {string[]} */
   const typed = [];
   /** @param {string} text @param {SendOutcome} outcome */
