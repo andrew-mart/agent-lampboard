@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, File: window.File });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 
@@ -27,7 +26,7 @@ async function escapeWhile(status, { repeat = false } = {}) {
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId);
   window.document.body.append(composer.element);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const box = composer.element.querySelector('.composer-input');
@@ -41,7 +40,7 @@ async function escapeWhile(status, { repeat = false } = {}) {
   window.document.removeEventListener('keydown', page);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const fromBox = asked.filter((path) => path === '/api/interrupt');
-  const fromPage = composer.stop();
+  const fromPage = composer.box.stop();
   composer.dispose();
   composer.element.remove();
   return { fromBox, fromPage, pageGotIt };

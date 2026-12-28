@@ -65,7 +65,7 @@ const chips = (element) => (element.hidden ? [] : [...element.querySelectorAll('
 // A finger's swipe the browser scrolls by itself
 test('phraseBar_Should_ScrollSidewaysByWheelAndByDrag_PuttingNothingAfterADrag', async () => {
   const { bar, put } = barOf(true);
-  await bar.refresh();
+  await settled();
   const [first] = bar.element.querySelectorAll('button');
   if (first === undefined) assert.fail('no phrase');
   const wheel = new window.WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
@@ -95,7 +95,7 @@ test('phraseBar_Should_ScrollSidewaysByWheelAndByDrag_PuttingNothingAfterADrag',
 // moved over the row with no button held, the row stays where the wheel put it
 test('phraseBar_Should_DragNothing_When_TheMouseMovesWithNoButtonHeld', async () => {
   const { bar } = barOf(true);
-  await bar.refresh();
+  await settled();
   const [first] = bar.element.querySelectorAll('button');
   if (first === undefined) assert.fail('no phrase');
   first.dispatchEvent(new window.PointerEvent('pointerdown', { pointerType: 'mouse', clientX: 300, button: 0, buttons: 1, bubbles: true }));
@@ -109,7 +109,6 @@ test('phraseBar_Should_DragNothing_When_TheMouseMovesWithNoButtonHeld', async ()
 // is told nothing more
 test('phraseBar_Should_FollowTheRowTurnedOnAndOffFromTheMenu_TillLetGoOf', async () => {
   const { bar, turnElsewhere, listening } = barOf(false);
-  await bar.refresh();
 
   turnElsewhere(true);
   await settled();
@@ -133,25 +132,23 @@ test('phraseBar_Should_DrawThePagesPhrasesAtOnce_AskingTheViewerNothing_When_Ano
   assert.deepEqual({ chips: chips(next.bar.element), reads: page.reads() }, { chips: ['давай', '/clear', 'проверь'], reads: 1 });
 });
 
-// A prompt sent from one tab's box counts anew: the viewer is asked again, and every tab's row shows its answer
-test('phraseBar_Should_RedrawEveryTabsRow_When_APromptIsSentFromOne', async () => {
+// A prompt sent, the phrases are counted anew: the viewer is asked again, and every tab's row shows its answer
+test('phraseBar_Should_RedrawEveryTabsRow_When_ThePhrasesAreCountedAnew', async () => {
   const page = countOf([sentMost, [{ text: '/clear', count: 13 }, ...sentMost.filter((phrase) => phrase.text !== '/clear')]]);
-  const sentFrom = barOf(true, page);
-  const other = barOf(true, page);
+  const rows = [barOf(true, page), barOf(true, page)];
   await settled();
 
-  await sentFrom.bar.refresh();
+  await page.count.reread();
 
-  assert.deepEqual({ sentFrom: chips(sentFrom.bar.element), other: chips(other.bar.element) }, { sentFrom: ['/clear', 'давай', 'проверь'], other: ['/clear', 'давай', 'проверь'] });
+  assert.deepEqual(rows.map(({ bar }) => chips(bar.element)), [['/clear', 'давай', 'проверь'], ['/clear', 'давай', 'проверь']]);
 });
 
 // The row over the box is on or off as it was last on this device; on, the phrases sent most, the most first, each a
 // button that puts it into the box; off, nothing is asked of the viewer
 test('phraseBar_Should_ShowPhrasesSentMost_AsLastOnThisDevice_PuttingOnePressedIntoTheBox', async () => {
   const off = barOf(false);
-  await off.bar.refresh();
   const on = barOf(true);
-  await on.bar.refresh();
+  await settled();
   on.bar.element.querySelectorAll('button')[1]?.click();
 
   assert.deepEqual(

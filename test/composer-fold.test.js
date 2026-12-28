@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, File: window.File });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 
@@ -16,7 +15,7 @@ test('composer_Should_FoldTallBox_ToReadConversation', async () => {
     matchMedia: () => ({ matches: false }),
     fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
   });
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId);
   window.document.body.append(composer.element);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const box = composer.element.querySelector('.composer-input');
@@ -30,7 +29,7 @@ test('composer_Should_FoldTallBox_ToReadConversation', async () => {
     box.value = text;
     box.dispatchEvent(new window.Event('input', { bubbles: true }));
   };
-  const look = () => ({ button: !fold.hidden, folded: form.classList.contains('folded') });
+  const look = () => ({ button: !fold.hidden, folded: form.classList.contains('folded'), offers: fold.getAttribute('aria-label')?.split(' ')[0] });
 
   type('A short question');
   const short = look();
@@ -46,10 +45,10 @@ test('composer_Should_FoldTallBox_ToReadConversation', async () => {
   composer.dispose();
 
   assert.deepEqual({ short, tall, folded, unfolded, emptied }, {
-    short: { button: false, folded: false },
-    tall: { button: true, folded: false },
-    folded: { button: true, folded: true },
-    unfolded: { button: true, folded: false },
-    emptied: { button: false, folded: false },
+    short: { button: false, folded: false, offers: 'Fold' },
+    tall: { button: true, folded: false, offers: 'Fold' },
+    folded: { button: true, folded: true, offers: 'Unfold' },
+    unfolded: { button: true, folded: false, offers: 'Fold' },
+    emptied: { button: false, folded: false, offers: 'Fold' },
   });
 });
