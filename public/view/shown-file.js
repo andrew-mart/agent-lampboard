@@ -1,0 +1,454 @@
+// @ts-check
+// The file in the side panel's body: drawn by file-views by what it is, or its text edited in its place (file-editor.js),
+// with the buttons for how it shows — its source or the document, a page's scripts, a document's own colours, long lines
+// wrapped, who last changed each line — and the one that copies its text. One file at a time: what comes late — file-views
+// itself, a text, a blame — is for the file asked for last, or for none.
+import { folderAddress } from '../model/folder-address.js';
+import { isRecord, text } from '../model/narrow.js';
+import { createCodeNames } from './code-names.js';
+import { copyTicked } from './copy-ticked.js';
+import { h } from './dom.js';
+import { createFileBlame } from './file-blame.js';
+import { createFileEditor } from './file-editor.js';
+import { linkFileRefs, linkRelativeRefs, markFileLink } from './file-links.js';
+import { wrapFileLines } from './file-wrap.js';
+import { icon } from './icons.js';
+import { panelButton } from './panel-button.js';
+import { recall, remember } from './remembered.js';
+
+/**
+ * @typedef {import('file-views').FileKind} FileKind
+ * @typedef {import('./file-links.js').FileTarget} FileTarget
+ * @typedef {import('./panel-trail.js').FileStep} FileStep
+ * @typedef {import('./panel-trail.js').ReadingPlace} ReadingPlace
+ * @typedef {ReadingPlace['view']} Mode — how a file shows: drawn, or its text, at a line a link names
+ * @typedef {'pdf' | 'docx'} OwnColoured — a kind of document with colours of its own: a PDF's pages, a Word document's paper
+ */
+
+/**
+ * @typedef {object} ShownFile
+ * @property {readonly HTMLElement[]} looks — the buttons for how it shows, for the panel's head: out of sight while there
+ *   is no file for them
+ * @property {HTMLElement} copy — the button that copies its text
+ * @property {readonly HTMLElement[]} under — what comes up under it: a name a finger selected, the commit behind a line
+ * @property {(step: FileStep) => void} show — as it was left; with no place to show it from, from its line or its beginning
+ * @property {() => void} reload — read and drawn again
+ * @property {() => void} leave — let go of, before the panel shows something else
+ * @property {() => { place: ReadingPlace | undefined, isEdited: boolean }} reader — how it is read now: there is no place
+ *   while it is not drawn, and while its text is edited
+ * @property {() => void} remakeEditor — a markdown file being edited made anew in the notes' editor chosen now, its text
+ *   kept
+ * @property {() => boolean} closeCommit — the commit behind a line put away; whether one was shown
+ */
+
+/**
+ * What the body holds, until something else is asked of it.
+ * @typedef {object} Drawing
+ * @property {import('file-views').FileView | undefined} fileView
+ * @property {(() => ReadingPlace) | undefined} place — where the reader is in the file, once it is drawn
+ * @property {(() => void) | undefined} unwrap
+ */
+
+/** @type {Readonly<Record<string, string>>} */
+const refusals = {
+  'not-found': 'File not found: it was deleted, renamed, or the path is not exact.',
+  'too-large': 'The file is larger than 20 MB and is not shown.',
+  binary: 'This is not a text file.',
+  'not-a-file': 'This is a folder, not a file.',
+  'not-absolute': 'The path is not absolute — it is unclear which folder it is relative to.',
+};
+
+/** Why there is no blame beside the code. */
+/** @type {Readonly<Record<Exclude<import('./file-blame.js').BlameOutcome, 'shown' | 'left'>, string>>} */
+const blameRefusals = {
+  'no-history': 'git has no history of this file: it is not committed yet.',
+  'not-a-repository': 'The file is not in a git repository.',
+  'no-git': "git is not installed on the viewer's computer.",
+  'too-slow': "git did not finish in a minute: the file's history is too long.",
+  'not-found': 'The file is no longer there.',
+  'not-a-file': 'This is a folder, not a file.',
+  'not-absolute': 'The path is not absolute — it is unclear which folder it is relative to.',
+  unanswered: 'Could not get the blame from the viewer.',
+};
+
+const wrapKey = 'viewer.panelWrap';
+/** Where it is kept whether files open with their blame beside the code. */
+const blameKey = 'viewer.panelBlame';
+/**
+ * Where it is kept, for each kind of document with colours of its own, whether it shows in them in the dark theme, not
+ * dimmed: a PDF in its own colours does not decide for a Word document.
+ * @type {Readonly<Record<OwnColoured, string>>}
+ */
+const coloursKeys = { pdf: 'viewer.pdfColours', docx: 'viewer.docxColours' };
+
+/**
+ * @param {object} parts
+ * @param {HTMLElement} parts.body — the panel's, which scrolls the file
+ * @param {(message: string) => void} parts.say — a word to the reader, over the file
+ * @param {(path: string) => void} parts.onFolder — the file turned out to be a folder
+ * @param {import('./file-editor.js').OnName} parts.onName — a name in the code, or in the text edited, gone from
+ * @param {(as: { isText: boolean, isEdited: boolean }) => void} parts.onDress — known what the file is, and as what it
+ *   shows: isText: not a picture, a PDF, a Word document
+ * @param {import('./file-editor.js').MakeEditor} parts.markdownEditor
+ * @param {import('./file-editor.js').NotesEngine} parts.notesEngine
+ * @returns {ShownFile}
+ */
+export function createShownFile({ body, say, onFolder, onName, onDress, markdownEditor, notesEngine }) {
+  // a document drawn, or its text: one button, showing and named for the view it switches to
+  const viewButton = panelButton('file-code', 'Show the source', 'panel-view-toggle');
+  // a page's scripts: off until asked
+  const scripts = panelButton('skill', "Run the page's scripts", 'panel-scripts');
+  // a PDF or a Word document in the dark theme: dimmed — a PDF's pages inverted, a Word document's paper dark
+  // (style.css) — or in its own colours, as this browser keeps it for the kind
+  const dim = panelButton('sun', '', 'panel-dim');
+  // the file's text edited here, and back to the file shown
+  const edit = panelButton('edit', 'Edit the file here', 'panel-edit');
+  const wrap = panelButton('wrap', 'Wrap long lines', 'panel-wrap');
+  wrap.setAttribute('aria-label', wrap.title);
+  // who last changed each line, beside the code
+  const blame = panelButton('blame', 'Blame: who last changed each line', 'panel-blame');
+  blame.setAttribute('aria-label', 'Blame');
+  // the file's text copied — the text edited, while it is edited here
+  const copy = panelButton('copy', "Copy the file's text", 'panel-copy');
+  const looks = [scripts, dim, viewButton, edit, wrap, blame];
+  const undress = () => {
+    for (const button of [...looks, copy]) button.hidden = true;
+  };
+  undress();
+
+  /** The file asked for, none while the panel shows something else. */
+  /** @type {FileTarget | undefined} */
+  let file;
+  /** How the file shows. It is not known while the file is opened afresh, until file-views tells what the file is. */
+  /** @type {Mode | undefined} */
+  let mode;
+  let isEdited = false;
+  /** Whether the page shown runs its scripts. */
+  let runsScripts = false;
+  /** @type {Drawing} */
+  let drawing = nothingDrawn();
+  /** The count of drawings: in a picture's address, it makes ↻ fetch it again — a page reuses a picture it has loaded from
+   * the same address. */
+  let drawings = 0;
+
+  let isWrapped = recall(wrapKey) === 'on';
+  const showWrap = () => {
+    wrap.setAttribute('aria-pressed', String(isWrapped));
+    wrap.title = isWrapped ? 'Scroll long lines sideways' : 'Wrap long lines';
+  };
+  showWrap();
+  wrap.addEventListener('click', () => {
+    if (file === undefined) return;
+    isWrapped = !isWrapped;
+    drawing.unwrap?.();
+    drawing.unwrap = isWrapped ? wrapFileLines(body, file) : undefined;
+    showWrap();
+    remember(wrapKey, isWrapped ? 'on' : '');
+  });
+
+  const blameBeside = createFileBlame({ body });
+  const pressBlame = (/** @type {boolean} */ on) => {
+    blame.setAttribute('aria-pressed', String(on));
+    blame.title = on ? 'Hide who last changed each line' : 'Blame: who last changed each line';
+  };
+  pressBlame(false);
+  const showBlame = async (/** @type {FileTarget} */ target) => {
+    pressBlame(true);
+    const outcome = await blameBeside.show(target);
+    if (outcome !== 'shown' && outcome !== 'left') pressBlame(false);
+    return outcome;
+  };
+  blame.addEventListener('click', async () => {
+    if (file === undefined) return;
+    if (blame.getAttribute('aria-pressed') === 'true') {
+      blameBeside.hide();
+      pressBlame(false);
+      remember(blameKey, '');
+      return;
+    }
+    const outcome = await showBlame(file);
+    // files opened after show it too, once it has shown
+    if (outcome === 'shown') remember(blameKey, 'on');
+    else if (outcome !== 'left') say(blameRefusals[outcome]);
+  });
+
+  /** Whether each kind of document with colours of its own shows in them in the dark theme, as this browser keeps it. */
+  /** @type {Record<OwnColoured, boolean>} */
+  const inOwnColours = { pdf: recall(coloursKeys.pdf) === 'own', docx: recall(coloursKeys.docx) === 'own' };
+  /** The kind of the document shown, when it has colours of its own. */
+  /** @type {OwnColoured | undefined} */
+  let coloured;
+  /** The document's look on the panel, and the button saying what a press does: over a document with colours of its own. */
+  const showColours = () => {
+    dim.hidden = coloured === undefined;
+    if (coloured === undefined) return;
+    const own = inOwnColours[coloured];
+    body.classList.toggle('own-colours', own);
+    dim.replaceChildren(icon(own ? 'moon' : 'sun'));
+    dim.title = own ? 'Dim the document for the dark theme' : 'Show the document in its own colours';
+  };
+  dim.addEventListener('click', () => {
+    if (coloured === undefined) return;
+    inOwnColours[coloured] = !inOwnColours[coloured];
+    remember(coloursKeys[coloured], inOwnColours[coloured] ? 'own' : '');
+    showColours();
+  });
+
+  const names = createCodeNames({
+    body,
+    onName: (intent, { name, line, column, owner, role }, text) => {
+      if (file !== undefined) onName(intent, { name, path: file.path, line, column, owner, role, text });
+    },
+  });
+  // a diagram drawn smaller to fit the panel shows at its own size on a click — scrolling sideways — and fits again on
+  // the next (style.css)
+  body.addEventListener('click', (event) => {
+    const picture = event.target instanceof window.Element ? event.target.closest('.fv-diagram > img') : null;
+    picture?.parentElement?.classList.toggle('natural-size');
+  });
+
+  /** The file's text edited in the panel, in place of the file drawn. */
+  const editor = createFileEditor({
+    fetchFile: (url, init) => fetch(url, init),
+    // a markdown file as a note is edited, any other as code
+    makeEditor: async (host, options) => {
+      if (/\.(?:md|markdown)$/i.test(options.path)) return markdownEditor(host, options);
+      const { createCodeEditor } = await import('./code-editor.js');
+      return createCodeEditor(host, options);
+    },
+    onName,
+    notesEngine,
+  });
+
+  /**
+   * file-views, which draws the files — 300 KB that runs a start of its own as it loads, and most pages never show a
+   * file here — asked for the first time one is shown; out of the viewer's reach, asked for again the next time.
+   * @type {Promise<typeof import('file-views')> | undefined}
+   */
+  let loaded;
+  const fileViews = () => {
+    loaded ??= import('file-views').catch((error) => {
+      loaded = undefined;
+      throw error;
+    });
+    return loaded;
+  };
+
+  /** @type {import('file-views').Host} */
+  const host = {
+    text: async (path) => {
+      const reply = await readText(path);
+      if (!reply.ok && reply.folder && file?.path === path) onFolder(path);
+      return reply;
+    },
+    documentUrl: folderAddress,
+    imageUrl: (path) => `/api/file/image?path=${encodeURIComponent(path)}&load=${drawings}`,
+    assets: new URL('../vendor/file-views/', import.meta.url).href,
+    fileLink: markFileLink,
+    theme: () => {
+      const chosen = document.documentElement.dataset.theme;
+      return chosen === 'dark' || (chosen !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    },
+  };
+  // Text views replace the loading message in the next handler of the same promise.
+  /** @param {FileTarget} target @param {() => void} ready @returns {import('file-views').Host} */
+  const hostFor = (target, ready) => ({
+    ...host,
+    // paths in the document's text open in the panel too: whole ones, and those from a folder it does not tell
+    decorate(page) {
+      linkFileRefs(page);
+      void linkRelativeRefs(page, target.path).catch((error) => console.warn("A document's paths were not linked", error));
+    },
+    text(path) {
+      const pending = host.text(path);
+      void pending.then((reply) => {
+        if (reply.ok) queueMicrotask(ready);
+      });
+      return pending;
+    },
+  });
+
+  /** What was drawn let go of: what still comes for it is for no one. */
+  const release = () => {
+    drawing.unwrap?.();
+    drawing.fileView?.dispose();
+    drawing = nothingDrawn();
+    blameBeside.leave();
+    names.leave();
+    wrap.hidden = true;
+    blame.hidden = true;
+  };
+  /** Changes left unsaved stay with the editor, for the next time the file is edited. */
+  const stopEditing = () => {
+    if (!isEdited) return;
+    editor.leave();
+    isEdited = false;
+    body.classList.remove('editing');
+  };
+
+  /**
+   * The buttons for what the file is and how it shows.
+   * @param {FileKind} kind
+   * @param {boolean} hasSource — besides its drawing
+   */
+  const dress = (kind, hasSource) => {
+    const isText = kind !== 'image' && kind !== 'pdf' && kind !== 'docx';
+    copy.hidden = !isText;
+    edit.hidden = !isText;
+    edit.classList.toggle('on', isEdited);
+    edit.title = isEdited ? 'Show the file' : 'Edit the file here';
+    const other = mode === 'document' ? { icon: 'file-code', title: 'Show the source' } : { icon: 'file-text', title: 'Show as a document' };
+    viewButton.hidden = isEdited || !hasSource;
+    viewButton.replaceChildren(icon(other.icon));
+    viewButton.title = other.title;
+    viewButton.setAttribute('aria-label', other.title);
+    scripts.hidden = isEdited || kind !== 'html' || mode !== 'document';
+    scripts.classList.toggle('on', runsScripts);
+    scripts.title = runsScripts ? "Stop the page's scripts" : "Run the page's scripts — in a sandbox, out of reach of this page";
+    coloured = kind === 'pdf' || kind === 'docx' ? kind : undefined;
+    showColours();
+    onDress({ isText, isEdited });
+  };
+
+  /**
+   * The file read and drawn.
+   * @param {FileTarget} target
+   * @param {number} [scrollTop] where it is scrolled to once it is drawn
+   */
+  const draw = (target, scrollTop) => {
+    drawings++;
+    release();
+    stopEditing();
+    const mine = drawing;
+    void fileViews().then(
+      ({ hasSource, kindOfPath, renderFile }) => {
+        if (drawing !== mine) return;
+        const kind = kindOfPath(target.path);
+        const view = (mode ??= firstMode(kind, target));
+        dress(kind, hasSource(kind));
+        // on a touch screen a page's frame grows as tall as the page and the panel scrolls it: an iPhone scrolls no
+        // frame in the sheet, the swipe going to the session behind it
+        const frames = window.matchMedia('(pointer: coarse)').matches ? 'grow' : 'scroll';
+        /** @param {import('file-views').PageScroll} [scroll] */
+        const ready = (scroll) => {
+          if (drawing !== mine) return;
+          mine.place = () => ({ view, scrollTop: scroll?.get() ?? body.scrollTop });
+          const isCode = body.querySelector('.fv-text > .fv-code') !== null;
+          wrap.hidden = !isCode;
+          blame.hidden = !isCode;
+          pressBlame(false);
+          if (isCode && recall(blameKey) === 'on') void showBlame(target);
+          if (isCode && isWrapped) mine.unwrap = wrapFileLines(body, target);
+          if (scrollTop === undefined) return;
+          if (scroll) scroll.set(scrollTop);
+          else body.scrollTop = scrollTop;
+        };
+        body.scrollTop = 0;
+        mine.fileView = renderFile(body, target, { view, scripts: runsScripts ? 'on' : 'off', frames }, hostFor(target, ready));
+        if (kind === 'image') body.querySelector('img')?.addEventListener('load', () => ready(), { once: true });
+        void mine.fileView.document.then((page) => {
+          if (page) ready(page.scroll);
+        });
+      },
+      () => {
+        if (drawing === mine) body.replaceChildren(h('div', { className: 'panel-message', text: 'The file cannot be shown: the viewer is out of reach.' }));
+      },
+    );
+  };
+  /** The file's text in the editor, at its line. @param {FileTarget} target */
+  const startEditing = (target) => {
+    release();
+    const mine = drawing;
+    isEdited = true;
+    body.classList.add('editing');
+    body.replaceChildren(editor.element);
+    void editor.open(target);
+    void fileViews().then(
+      ({ hasSource, kindOfPath }) => {
+        if (drawing !== mine) return;
+        const kind = kindOfPath(target.path);
+        dress(kind, hasSource(kind));
+      },
+      () => undefined, // the buttons stay as the file shown had them
+    );
+  };
+  const redraw = () => {
+    if (file !== undefined) draw(file);
+  };
+
+  viewButton.addEventListener('click', () => {
+    mode = mode === 'document' ? 'source' : 'document';
+    redraw();
+  });
+  scripts.addEventListener('click', () => {
+    runsScripts = !runsScripts;
+    redraw();
+  });
+  edit.addEventListener('click', () => {
+    if (isEdited) redraw();
+    else if (file !== undefined) startEditing(file);
+  });
+  copy.addEventListener('click', async () => {
+    if (file === undefined) return;
+    // the text edited, saved or not, else the file's as the viewer reads it
+    const edited = editor.text();
+    if (edited !== undefined) return copyTicked(copy, edited);
+    const read = await readText(file.path);
+    if (read.ok) return copyTicked(copy, read.text);
+    say(read.message);
+  });
+
+  return {
+    looks,
+    copy,
+    under: [names.bar, blameBeside.card],
+    show({ target, place, isEdited: wasEdited = false }) {
+      file = target;
+      mode = place?.view;
+      runsScripts = false;
+      if (wasEdited) startEditing(target);
+      else draw(target, place?.scrollTop);
+    },
+    reload: redraw,
+    leave() {
+      file = undefined;
+      release();
+      stopEditing();
+      undress();
+    },
+    reader: () => ({ place: drawing.place?.(), isEdited }),
+    remakeEditor: () => void editor.remake(),
+    closeCommit: blameBeside.closeCommit,
+  };
+}
+
+/** @returns {Drawing} */
+function nothingDrawn() {
+  return { fileView: undefined, place: undefined, unwrap: undefined };
+}
+
+/**
+ * How a file opened shows first: a page linked at a line, its source there; a markdown document is read drawn — the feed
+ * links it at a line mostly — its source, the line marked, a press away.
+ * @param {FileKind} kind
+ * @param {FileTarget} target
+ * @returns {Mode}
+ */
+function firstMode(kind, target) {
+  return target.line !== undefined && kind !== 'markdown' ? 'source' : 'document';
+}
+
+/**
+ * A file's text from the viewer, or why it is not there — and whether it is a folder.
+ * @param {string} path
+ * @returns {Promise<{ ok: true, text: string } | { ok: false, message: string, folder: boolean }>}
+ */
+async function readText(path) {
+  const response = await fetch(`/api/file?path=${encodeURIComponent(path)}`).catch(() => undefined);
+  /** @type {unknown} */
+  const json = await response?.json().catch(() => undefined);
+  const content = isRecord(json) && json.ok === true ? text(json.content) : undefined;
+  if (content !== undefined) return { ok: true, text: content };
+  const reason = (isRecord(json) ? text(json.error) : undefined) ?? '';
+  return { ok: false, message: refusals[reason] ?? 'Could not get the file from the server.', folder: reason === 'not-a-file' };
+}

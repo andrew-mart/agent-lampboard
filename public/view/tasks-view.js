@@ -4,14 +4,26 @@
 // subagent its own transcript as it works.
 import { parseTasks, tasksSummary, taskState } from '../model/tasks.js';
 import { isRecord, text } from '../model/narrow.js';
-import { h } from './dom.js';
+import { arrange, h } from './dom.js';
 import { icon } from './icons.js';
 
 /**
  * @typedef {import('../model/tasks.js').Task} Task
- * @typedef {{ element: HTMLElement, size: number | undefined, reading: boolean }} Output — a command's output shown: size:
- *   where it was read to; reading: it is being read on
- * @typedef {{ element: HTMLDetailsElement, title: HTMLElement, detail: HTMLElement, state: HTMLElement, body: HTMLElement, task: Task, opened: boolean, output: Output | undefined }} TaskRow
+ * @typedef {{ element: HTMLElement, size: number | undefined, reading: boolean, next: ReturnType<typeof setTimeout> | undefined }} Output
+ *   — a command's output shown: size: where it was read to; reading: it is being read on; next: the time it is read again
+ */
+
+/**
+ * @typedef {object} TaskRow
+ * @property {HTMLDetailsElement} element
+ * @property {HTMLElement} title
+ * @property {HTMLElement} detail
+ * @property {HTMLElement} state
+ * @property {HTMLElement} body
+ * @property {Task} task
+ * @property {boolean} opened
+ * @property {Output | undefined} output
+ * @property {AbortController} life — ended as the row goes: what is followed in it is let go of
  */
 
 /**
@@ -27,9 +39,9 @@ const namedRunning = 3;
 const notKept = 'The output is no longer kept: Claude Code clears it after a while.';
 
 /**
- * @param {{ sessionId: string, load: (path: string) => Promise<unknown>, openSubagent: (toolUseId: string, holder: HTMLElement) => void }} deps —
+ * @param {{ sessionId: string, load: (path: string) => Promise<unknown>, openSubagent: (toolUseId: string, holder: HTMLElement, signal: AbortSignal) => void }} deps —
  *   load: the viewer's JSON reply at a path, none if it did not answer; openSubagent: a subagent's live transcript into
- *   the holder
+ *   the holder, followed until the signal
  */
 export function createTasksView({ sessionId, load, openSubagent }) {
   const summary = h('span', { className: 'tasks-summary' });
@@ -39,9 +51,6 @@ export function createTasksView({ sessionId, load, openSubagent }) {
   const element = h('section', { className: 'tasks', attrs: { hidden: '', 'aria-label': 'Background work' } }, [bar, list]);
   /** @type {Map<string, TaskRow>} */
   const rows = new Map();
-  /** Timers of the outputs being read on: they stop with the view. */
-  /** @type {Set<ReturnType<typeof setTimeout>>} */
-  const outputTimers = new Set();
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   let disposed = false;
@@ -51,6 +60,12 @@ export function createTasksView({ sessionId, load, openSubagent }) {
     bar.setAttribute('aria-expanded', String(!list.hidden));
     element.classList.toggle('open', !list.hidden);
   });
+
+  /** A row gone, by itself or with the view. @param {TaskRow} row */
+  const letGo = (row) => {
+    row.life.abort();
+    clearTimeout(row.output?.next);
+  };
 
   /**
    * A command's output from where it was read last, and on while its row is open: while the command runs, and once
@@ -62,7 +77,7 @@ export function createTasksView({ sessionId, load, openSubagent }) {
     output.reading = true;
     const from = output.size;
     const reply = await load(`/api/tasks/output?session=${encodeURIComponent(sessionId)}&task=${encodeURIComponent(row.task.id)}${from === undefined ? '' : `&from=${from}`}`);
-    if (disposed) return;
+    if (row.life.signal.aborted) return;
     const chunk = isRecord(reply) && typeof reply.size === 'number' ? { text: text(reply.text) ?? '', size: reply.size } : undefined;
     if (chunk === undefined) {
       output.reading = false;
@@ -77,11 +92,7 @@ export function createTasksView({ sessionId, load, openSubagent }) {
       output.reading = false;
       return;
     }
-    const next = setTimeout(() => {
-      outputTimers.delete(next);
-      void readOutput(row, output);
-    }, outputEveryMs);
-    outputTimers.add(next);
+    output.next = setTimeout(() => void readOutput(row, output), outputEveryMs);
   };
 
   /** @param {TaskRow} row */
@@ -93,7 +104,7 @@ export function createTasksView({ sessionId, load, openSubagent }) {
     row.opened = true;
     if (row.task.note !== undefined) row.body.append(h('div', { className: 'task-note', text: row.task.note }));
     if (row.task.kind === 'agent') {
-      openSubagent(row.task.id, row.body);
+      openSubagent(row.task.id, row.body, row.life.signal);
       return;
     }
     if (row.task.detail !== undefined) row.body.append(h('pre', { className: 'task-command', text: row.task.detail }));
@@ -101,7 +112,7 @@ export function createTasksView({ sessionId, load, openSubagent }) {
       row.body.append(h('div', { className: 'task-note', text: notKept }));
       return;
     }
-    row.output = { element: h('pre', { className: 'task-output' }), size: undefined, reading: false };
+    row.output = { element: h('pre', { className: 'task-output' }), size: undefined, reading: false, next: undefined };
     row.body.append(row.output.element);
     void readOutput(row, row.output);
   };
@@ -116,7 +127,7 @@ export function createTasksView({ sessionId, load, openSubagent }) {
     const body = h('div', { className: 'task-body' });
     const rowElement = h('details', { className: 'task-row' }, [h('summary', { className: 'task-head' }, [icon(task.kind === 'shell' ? 'shell' : 'agent'), title, detail, state]), body]);
     /** @type {TaskRow} */
-    const row = { element: rowElement, title, detail, state, body, task, opened: false, output: undefined };
+    const row = { element: rowElement, title, detail, state, body, task, opened: false, output: undefined, life: new AbortController() };
     rowElement.addEventListener('toggle', () => {
       if (rowElement.open) openRow(row);
     });
@@ -145,7 +156,14 @@ export function createTasksView({ sessionId, load, openSubagent }) {
       writeText(row.state, taskState(task, now));
       return row.element;
     });
-    if (rowElements.length !== list.children.length || rowElements.some((row, at) => list.children[at] !== row)) list.replaceChildren(...rowElements);
+    arrange(list, rowElements);
+    // a session rewound past the start of a task has it no longer
+    const listed = new Set(tasks.map((task) => task.id));
+    for (const [id, row] of rows) {
+      if (listed.has(id)) continue;
+      letGo(row);
+      rows.delete(id);
+    }
   };
 
   /** Asking for the list now; told the session wrote something meanwhile, asked again as the answer comes. */
@@ -179,7 +197,7 @@ export function createTasksView({ sessionId, load, openSubagent }) {
     dispose() {
       disposed = true;
       clearTimeout(timer);
-      for (const pending of outputTimers) clearTimeout(pending);
+      for (const row of rows.values()) letGo(row);
     },
   };
 }

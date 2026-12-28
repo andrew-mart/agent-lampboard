@@ -72,9 +72,10 @@ const aheadFolders = 40;
 /**
  * @param {ProjectSource} source
  * @param {() => void} [onChosen] what is chosen in the tree changed: a folder clicked, a file shown
- * @returns {{ element: HTMLElement, actions: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined, showName: (asked: NameAsked, found: NameFound) => void, select: (path: string) => void, chosen: () => { path: string, kind: 'folder' | 'file' } }}
+ * @returns {{ element: HTMLElement, actions: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined, showName: (asked: NameAsked, found: NameFound) => () => void, select: (path: string) => void, chosen: () => { path: string, kind: 'folder' | 'file' } }}
  *   — actions: the download and the upload, to stand over the tree; reload: the tree read again, and the search done again; summary: the project's folder, for the panel's header;
- *   showName: a name looked up in a file's code, in place of a search's matches — where it is defined and used; select: the file shown beside the tree, marked in it; chosen: what is chosen in the project — a folder
+ *   showName: a name looked up in a file's code, in place of a search's matches — where it is defined and used; what it
+ *   returns puts back the search it took the place of; select: the file shown beside the tree, marked in it; chosen: what is chosen in the project — a folder
  *   clicked, the file shown — else the project's folder
  */
 export function createProjectView({ root, listFolder, search, lookUp, openFile, iconOf, transfer, order }, onChosen = () => undefined) {
@@ -392,6 +393,17 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
     await readAhead(path);
   };
 
+  /**
+   * @param {SearchQuery} query
+   * @param {NameAsked | undefined} name — the name the query is for, when one was looked up
+   */
+  const setSearch = ({ text, mode, caseSensitive, wholeWord }, name) => {
+    named = name;
+    field.value = text;
+    caseToggle.setAttribute('aria-pressed', String(caseSensitive));
+    wordToggle.setAttribute('aria-pressed', String(wholeWord));
+    patternToggle.setAttribute('aria-pressed', String(mode === 'regex'));
+  };
   /** @returns {SearchQuery} */
   const query = () => ({ text: field.value, mode: pressed(patternToggle) ? 'regex' : 'text', caseSensitive: pressed(caseToggle), wholeWord: pressed(wordToggle) });
   /** What is searched for — a text, or the name shown — searched for again. */
@@ -507,16 +519,17 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
       markChosen();
     },
     showName: (asked, found) => {
+      const before = { query: query(), named };
       clearTimeout(typing);
       searches++;
-      named = asked;
-      field.value = asked.place.name;
-      caseToggle.setAttribute('aria-pressed', 'true');
-      wordToggle.setAttribute('aria-pressed', 'true');
-      patternToggle.setAttribute('aria-pressed', 'false');
+      setSearch({ text: asked.place.name, mode: 'text', caseSensitive: true, wholeWord: true }, asked);
       tree.hidden = true;
       results.hidden = false;
       results.replaceChildren(...drawName(asked, found));
+      return () => {
+        setSearch(before.query, before.named);
+        void runSearch();
+      };
     },
   };
 }

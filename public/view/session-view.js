@@ -365,6 +365,8 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
   const showFeed = () => {
     keptThread.replaceChildren();
     keptThread.hidden = true;
+    keptFeed?.dispose();
+    keptFeed = undefined;
     updating.hidden = true;
     loadingEarlier.hidden = true;
     thread.hidden = false;
@@ -409,6 +411,9 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     }
     showKeptCopy(await keeping.load(), viewer);
   };
+  /** The feed of the copy kept the last time, while that is what is shown. */
+  /** @type {ReturnType<typeof createFeed> | undefined} */
+  let keptFeed;
   /**
    * The copy kept the last time, in a feed of its own until the session the viewer sends is in.
    * @param {import('./offline-store.js').SavedFeed | undefined} saved
@@ -423,7 +428,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       }
       return;
     }
-    const keptFeed = createFeed({ thread: keptThread, waitingBox: h('div') }, sessionId, { loadEntry, queue: undefined, anchor: (_, content) => content, onPrompt: () => {}, openFeed, skills });
+    keptFeed = createFeed({ thread: keptThread, waitingBox: h('div') }, sessionId, { loadEntry, queue: undefined, anchor: (_, content) => content, onPrompt: () => {}, openFeed, skills });
     const update = keptFeed.apply(saved.entries);
     if (Object.keys(update).length > 0) listener.onMeta(metaWithStatus({ ...update, ...meta }, sessionStatus));
     keptThread.after(updating);
@@ -579,6 +584,8 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       stopWaiting?.();
       document.removeEventListener('visibilitychange', onHidden);
       source?.close();
+      feed.dispose();
+      keptFeed?.dispose();
       onReady = [];
       clearInterval(timer);
       document.removeEventListener(activityModeEvent, relayout);
@@ -867,9 +874,8 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
     }
     return activity;
   };
-  const openSubagent = (/** @type {string} */ toolUseId, /** @type {HTMLElement} */ holder) => {
-    void openSubagentTranscript(sessionId, toolUseId, holder, hooks.openFeed);
-  };
+  /** Ended as the rows shown go: the subagents' transcripts opened in them are followed until then. */
+  let rowsLife = new AbortController();
 
   /**
    * What /model or /effort set, told until the next answer tells it itself. The conversation is as long as it was, so its
@@ -930,7 +936,11 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
         break;
       }
       case 'tool-call': {
-        const row = createToolRow(event, { openSubagent, loadEntry: hooks.loadEntry });
+        const { signal } = rowsLife;
+        const row = createToolRow(event, {
+          openSubagent: (toolUseId, holder) => void openSubagentTranscript({ sessionId, toolUseId, holder, openFeed: hooks.openFeed, signal }),
+          loadEntry: hooks.loadEntry,
+        });
         const group = currentActivity();
         tools.set(event.id, { row, group });
         group.appendTool(row);
@@ -1028,6 +1038,8 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       for (const group of groups) group.refresh();
     },
     reset() {
+      rowsLife.abort();
+      rowsLife = new AbortController();
       thread.replaceChildren();
       tools.clear();
       groups.length = 0;
@@ -1040,6 +1052,8 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       queue = [];
       showWaiting();
     },
+    /** The feed is shown no longer: what is followed in its rows is let go of. */
+    dispose: () => rowsLife.abort(),
     isWorking: () => working,
     lastActivity: () => lastActivity,
     /** A prompt sent from the page, shown until Claude Code writes it down. @param {string} text */
@@ -1294,20 +1308,16 @@ function card(title, body, variant) {
 }
 
 /**
- * A subagent transcript inside an Agent call row: finds it by the call id and subscribes the same way as for a session.
- * @param {string} sessionId
- * @param {string} toolUseId
- * @param {HTMLElement} holder
- * @param {OpenFeed} openFeed
+ * A subagent's transcript where its reader asked for it — in the row of its call, in its task's: found by the call's id
+ * and followed as a session is, until the signal tells that the place it was opened in is gone.
+ * @param {{ sessionId: string, toolUseId: string, holder: HTMLElement, openFeed: OpenFeed, signal: AbortSignal }} opening
  */
-export async function openSubagentTranscript(sessionId, toolUseId, holder, openFeed) {
-  const response = await fetch(`/api/subagents?session=${encodeURIComponent(sessionId)}`);
-  /** @type {unknown} */
-  const list = await response.json();
-  const agents = Array.isArray(list) ? list.filter(isRecord) : [];
-  const agentId = text(agents.find((agent) => agent.toolUseId === toolUseId)?.agentId);
+export async function openSubagentTranscript({ sessionId, toolUseId, holder, openFeed, signal }) {
+  const agents = await fetchSubagents(sessionId);
+  if (signal.aborted) return;
+  const agentId = text(agents?.find((agent) => agent.toolUseId === toolUseId)?.agentId);
   if (agentId === undefined) {
-    holder.append(notice('Subagent transcript not found', 'warning'));
+    holder.append(notice(agents === undefined ? "Could not get the subagent's transcript: the viewer did not answer." : 'Subagent transcript not found', 'warning'));
     return;
   }
   const scroller = h('div', { className: 'subagent' });
@@ -1325,7 +1335,19 @@ export async function openSubagentTranscript(sessionId, toolUseId, holder, openF
     listener: { onMeta: () => {}, onStatus: () => {}, onPrompt: () => {}, onEarlierPrompts: () => {}, onReset: () => {} },
     openFeed,
   });
+  signal.addEventListener('abort', () => view.dispose(), { once: true });
   scroller.append(view.element);
+}
+
+/**
+ * The subagents of a session, by the calls that started them.
+ * @param {string} sessionId
+ * @returns {Promise<readonly Record<string, unknown>[] | undefined>} — none when the viewer did not answer
+ */
+async function fetchSubagents(sessionId) {
+  const response = await fetch(`/api/subagents?session=${encodeURIComponent(sessionId)}`).catch(() => undefined);
+  const json = await response?.json().catch(() => undefined);
+  return Array.isArray(json) ? json.filter(isRecord) : undefined;
 }
 
 /**

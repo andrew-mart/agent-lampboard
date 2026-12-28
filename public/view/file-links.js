@@ -16,7 +16,8 @@ import { h } from './dom.js';
  * @param {DocumentFragment | HTMLElement} root
  */
 export function linkFileRefs(root) {
-  for (const link of root.querySelectorAll('a[href^="file:"]')) {
+  // one marked already names its file by its whole path
+  for (const link of root.querySelectorAll('a[href^="file:"]:not(.file-link)')) {
     const target = fileRefFromHref(link.getAttribute('href') ?? '');
     if (target !== undefined) markFileLink(link, target);
   }
@@ -165,12 +166,22 @@ function linkText(node, refs) {
  */
 export function markFileLink(link, target) {
   link.classList.add('file-link');
-  link.setAttribute('href', `file:///${encodeURI(target.path.replaceAll('\\', '/'))}`);
+  link.setAttribute('href', fileAddress(target.path));
   link.setAttribute('data-path', target.path);
   if (target.line !== undefined) link.setAttribute('data-line', String(target.line));
   if (target.endLine !== undefined) link.setAttribute('data-end-line', String(target.endLine));
   link.removeAttribute('target');
   link.removeAttribute('rel');
+}
+
+/**
+ * A path as an address, to show on hover: a drive's after a slash of its own, one from the root as it starts.
+ * @param {string} path
+ * @returns {string}
+ */
+function fileAddress(path) {
+  const plain = encodeURI(path.replaceAll('\\', '/')).replaceAll('#', '%23');
+  return plain.startsWith('/') ? `file://${plain}` : `file:///${plain}`;
 }
 
 /**

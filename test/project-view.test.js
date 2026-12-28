@@ -545,6 +545,40 @@ test('projectView_Should_ShowNamesDefinitionsBeforeItsUses_OrWhatImplementsItFir
   );
 });
 
+// A name looked up takes the place of what was searched for, and gives it back once its places are left
+test('A name gives back the search whose place it took: the tree, or a text with its options', async () => {
+  const project = projectOf([{ path: 'D:/dev/shop/src/app.ts', line: 7, column: 9, text: '  store.save(order);' }]);
+  await project.view.reload();
+  const { element } = project.view;
+  const [field, tree] = [element.querySelector('.project-query'), element.querySelector('.project-tree')];
+  assert.ok(field instanceof window.HTMLInputElement && tree instanceof window.HTMLElement);
+  const now = () => ({
+    text: field.value,
+    options: [...element.querySelectorAll('.project-toggle')].map((option) => option.getAttribute('aria-pressed')),
+    tree: !tree.hidden,
+    matches: element.querySelectorAll('.project-results:not([hidden]) .project-match').length,
+  });
+  const place = { name: 'order', path: 'D:/dev/shop/src/app.ts', line: 7, column: 14, owner: /** @type {const} */ ('other'), role: /** @type {const} */ ('any'), text: '' };
+  const look = () => project.view.showName({ place, intent: 'uses' }, { ok: true, by: 'server', root: 'D:/dev/shop', definitions: [], implementations: [], uses: [], more: false });
+
+  look()();
+  await project.settle();
+  const treeAgain = now();
+  field.value = 'store';
+  field.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+  await project.settle();
+  const giveBack = look();
+  const named = now();
+  giveBack();
+  await project.settle();
+
+  const off = ['false', 'false', 'false'];
+  assert.deepEqual(
+    { treeAgain, named, textAgain: now() },
+    { treeAgain: { text: '', options: off, tree: true, matches: 0 }, named: { text: 'order', options: ['true', 'true', 'false'], tree: false, matches: 0 }, textAgain: { text: 'store', options: off, tree: false, matches: 1 } },
+  );
+});
+
 // A name found by the words while the language server could not answer says so: the list may miss the one meant. Where
 // there is no server to wait for, nothing is said
 test('projectView_Should_SayNameWasFoundByWords_WhenServerMayTellMore', async () => {

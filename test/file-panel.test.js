@@ -16,11 +16,14 @@ window.Element.prototype.scrollIntoView = noScroll;
 const { createFilePanel } = await import('../public/view/file-panel.js');
 const { icon } = await import('../public/view/icons.js');
 const { lookUpName } = await import('../public/model/name-lookup.js');
+const { nameAt } = await import('../public/model/code-name.js');
 // file-views, which the panel asks for the first time it shows a file, loaded here once: in the tests as in the page, a
 // file shown is drawn a moment after it is opened
 await import('file-views');
 /** Lets the panel draw the file opened: file-views comes to it a moment after. */
 const drawn = () => new Promise((done) => setTimeout(done, 0));
+/** Lets what the viewer is asked for come, and what waits for it be done. */
+const settled = () => new Promise((done) => setTimeout(done, 10));
 
 /** @typedef {import('../public/view/editor-opener.js').EditorOpener} EditorOpener */
 
@@ -49,20 +52,41 @@ function keptInMemory() {
 }
 
 /**
- * The panel as app.js creates it, in a page of its own; a file's project is D:/dev/shop, its search finding these lines.
- * @param {EditorOpener} [editor]
- * @param {readonly Match[]} [lines]
- * @param {Promise<import('../public/view/file-panel.js').OpenInVsCode | undefined>} [vscode] - none: the viewer runs no
- *   VS Code
- * @param {import('../public/view/file-panel.js').FileManager} [fileManager] - the browser elsewhere by default
- * @param {() => void} [onDocs] - its documents changed, or it was opened or put away
- * @param {{ kept: import('../public/view/file-panel.js').KeptDocs, openKeptNote: (id: string, session: string) => void }} [keeping]
- *   - where the documents put away are kept — by default a store of this panel's own — and how a note kept is opened
- * @param {import('../public/view/pin-button.js').PinFiles} [pins] - the files pinned beside the open session: by default
- *   no session open, nothing to pin a file beside
- * @param {import('../public/view/file-panel.js').OtherComputers} [computers] - by default every file is on the viewer's own
+ * What a test gives the panel of its page; what it does not give is not there.
+ * @typedef {object} PanelPage
+ * @property {EditorOpener} editor - the editor of the viewer's computer
+ * @property {readonly Match[]} lines - the lines the project's search finds a name among
+ * @property {Promise<import('../public/view/file-panel.js').OpenInVsCode | undefined>} vscode - VS Code run by the viewer
+ * @property {import('../public/view/file-panel.js').FileManager} fileManager - the computer's; the browser is elsewhere
+ * @property {() => void} onDocs - its documents changed, or it was opened or put away
+ * @property {import('../public/view/file-panel.js').KeptDocs} kept - where the documents put away are kept: by default a
+ *   store of this panel's own
+ * @property {(id: string, session: string) => void} openKeptNote - a note kept, opened by the page
+ * @property {import('../public/view/pin-button.js').PinFiles} pins - the files pinned beside the open session: by default
+ *   no session is open to pin a file beside
+ * @property {import('../public/view/file-editor.js').MakeEditor} markdownEditor - the notes' editor over a markdown file
+ * @property {import('../public/view/file-panel.js').PanelParts['computers']} computers - by default every file is on the
+ *   viewer's own
  */
-function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undefined), fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined }, onDocs = () => undefined, keeping = { kept: keptInMemory(), openKeptNote: () => undefined }, pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined }, computers = { nameOf: () => undefined, answers: async () => true }) {
+
+/**
+ * The panel as app.js creates it, in a page of its own; a file's project is D:/dev/shop.
+ * @param {Partial<PanelPage>} [page]
+ */
+function filePanel({
+  editor = noEditor,
+  lines = [],
+  vscode = Promise.resolve(undefined),
+  fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined },
+  onDocs = () => undefined,
+  kept = keptInMemory(),
+  openKeptNote = () => undefined,
+  pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined },
+  markdownEditor = async () => {
+    throw new Error('this test gives no editor for a markdown file');
+  },
+  computers = { nameOf: () => undefined, answers: async () => true },
+} = {}) {
   /** @param {import('../public/model/project.js').SearchQuery} query @returns {Promise<import('../public/model/project.js').SearchFound>} */
   const searched = async (query) => ({ ok: true, root: 'D:/dev/shop', matches: lines.filter((line) => line.text.includes(query.text)), more: false });
   const layout = window.document.createElement('main');
@@ -72,13 +96,10 @@ function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undef
   window.document.body.append(layout);
   const files = createFilePanel({
     onDocs,
-    // no markdown file is edited in these
-    markdownEditor: async () => {
-      throw new Error('no markdown file is edited in these tests');
-    },
+    markdownEditor,
     notesEngine: { title: () => 'Edit notes as blocks, as Notion does (Milkdown)', switch: () => undefined },
-    keptDocs: keeping.kept,
-    openKeptNote: keeping.openKeptNote,
+    keptDocs: kept,
+    openKeptNote,
     panel,
     layout,
     editor,
@@ -87,8 +108,8 @@ function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undef
     fileManager,
     computers,
     folderOrder: { value: () => 'name', choose: () => undefined },
-    // a folder linked: its files, with nothing in them
-    folder: (root) => ({ root, listFolder: async (path) => ({ ok: true, path, entries: [], more: false }), search: async () => undefined, lookUp: async () => undefined, links: async () => undefined, transfer: noTransfer }),
+    // a folder linked: a project of its own, with one file in it
+    folder: (root) => ({ root, listFolder: async (path) => ({ ok: true, path, entries: [{ name: 'logo.svg', kind: 'file' }], more: false }), search: async () => undefined, lookUp: async () => undefined, links: async () => undefined, transfer: noTransfer }),
     // an icon that tells what it was asked for
     iconOf: (name, kind, open) => Object.assign(window.document.createElement('span'), { className: 'file-icon', title: `${kind}:${name}${open ? ':open' : ''}` }),
     project: () => ({
@@ -119,6 +140,63 @@ function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undef
     return image instanceof window.HTMLImageElement ? new URL(image.src).searchParams.get('path') : undefined;
   };
   return { panel, files, open, shownPicture };
+}
+
+/** The shop's files: two at the top of its folder. @type {import('../public/view/file-panel.js').ProjectSource} */
+const shop = {
+  root: 'D:/dev/shop',
+  listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }, { name: 'limits.ts', kind: 'file' }] : [], more: false }),
+  search: async () => undefined,
+  lookUp: async () => undefined,
+  transfer: noTransfer,
+};
+/** A branch that changed the shop's README. */
+const shopChanges = {
+  /** @returns {Promise<import('../public/model/branch-changes.js').BranchChanges>} */
+  load: async () => ({
+    ok: true,
+    root: 'D:/dev/shop',
+    branch: 'feat',
+    base: { name: 'main', sha: 'a'.repeat(40), how: 'made-from' },
+    commits: [],
+    files: [{ path: 'README.md', oldPath: undefined, status: 'modified', added: 1, removed: 0 }],
+    branches: ['main', 'feat'],
+  }),
+  loadDiff: async () => undefined,
+};
+/** A note as the page shows it in the panel. @param {string} id @param {() => Promise<void>} [reload] */
+const noteShown = (id, reload = async () => undefined) => ({ id, session: 'a1c2a10b-1111-4222-8333-000000000001', element: Object.assign(window.document.createElement('div'), { textContent: `What note ${id} says` }), actions: window.document.createElement('span'), name: () => `Note ${id}`, reload, summary: () => undefined });
+/** A link's target. @param {string} path @param {number} [line] */
+const at = (path, line) => ({ path, line, endLine: undefined });
+
+/** Presses what the selector finds in the panel, and lets the panel draw. @param {HTMLElement} panel @param {string} selector */
+async function press(panel, selector) {
+  const button = panel.querySelector(selector);
+  assert.ok(button instanceof window.HTMLElement && button.closest('[hidden]') === null, `no ${selector} to press`);
+  button.click();
+  await settled();
+}
+
+/**
+ * What the panel shows and leads back to, and which document it says that is.
+ * @param {{ panel: HTMLElement, files: import('../public/view/file-panel.js').FilePanel }} shown
+ */
+function standing({ panel, files }) {
+  const back = panel.querySelector('.panel-back');
+  return {
+    title: panel.hidden ? undefined : panel.querySelector('.panel-name')?.textContent,
+    back: back?.hasAttribute('hidden') ? undefined : back?.textContent,
+    beside: panel.querySelector('.panel-side:not([hidden]) .project') !== null,
+    document: files.shownDoc(),
+    kept: files.docs().map((doc) => doc.key),
+  };
+}
+
+/** The panel's body, which scrolls what it shows. @param {HTMLElement} panel */
+function bodyOf(panel) {
+  const body = panel.querySelector('.panel-body');
+  assert.ok(body instanceof window.HTMLElement);
+  return body;
 }
 
 /** @param {string} path */
@@ -168,6 +246,38 @@ test('filePanel_Should_KeepFileOpenedLater_When_EarlierPictureFails', async () =
   assert.equal(shownPicture(), 'D:/dev/x/docs/screenshot.png');
 });
 
+// A file's text may come late, or the word that its path is a folder's
+test('What comes for a file only once something else was opened changes nothing', async () => {
+  /** @param {object} reply — to the file opened first @param {(shown: ReturnType<typeof filePanel>) => void} openSince */
+  const after = async (reply, openSince) => {
+    /** @type {(value?: unknown) => void} */
+    let come = () => undefined;
+    const late = new Promise((resolve) => {
+      come = resolve;
+    });
+    globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
+      const isLate = new URL(String(address), 'http://localhost/').searchParams.get('path') === 'slow.txt';
+      if (isLate) await late;
+      return new Response(JSON.stringify(isLate ? reply : { ok: true, content: 'quick text' }));
+    };
+    const shown = filePanel();
+    shown.open('slow.txt');
+    await settled();
+    openSince(shown);
+    await settled();
+    come();
+    await settled();
+    return [standing(shown).title, (shown.panel.querySelector('.fv-code code') ?? bodyOf(shown.panel).firstElementChild)?.textContent];
+  };
+  const text = { ok: true, content: 'slow text' };
+  const folder = { ok: false, error: 'not-a-file' };
+
+  assert.deepEqual(
+    [await after(text, ({ open }) => open('quick.txt')), await after(text, ({ files }) => files.showNote(noteShown('n1'))), await after(folder, ({ files }) => files.showNote(noteShown('n1')))],
+    [['quick.txt', 'quick text'], ['Note n1', 'What note n1 says'], ['Note n1', 'What note n1 says']],
+  );
+});
+
 // A file opens in the editor at its marked line from a browser on the viewer's computer; one elsewhere gets no button;
 // one not known yet finds out on the press, and the button goes if the browser is elsewhere
 test('filePanel_Should_OpenFileInEditorAtItsLine_OnViewersComputerOnly', async () => {
@@ -182,7 +292,7 @@ test('filePanel_Should_OpenFileInEditorAtItsLine_OnViewersComputerOnly', async (
       return { ok: true };
     },
   });
-  const panels = [filePanel(editor('same', 'same')), filePanel(editor('elsewhere', 'elsewhere')), filePanel(editor('unknown', 'elsewhere')), filePanel(editor('unknown', 'same'))];
+  const panels = [editor('same', 'same'), editor('elsewhere', 'elsewhere'), editor('unknown', 'elsewhere'), editor('unknown', 'same')].map((one) => filePanel({ editor: one }));
   for (const { files } of panels) files.open({ path: 'D:/dev/x/App.cs', line: 21, endLine: undefined });
   const settle = () => new Promise((done) => setTimeout(done, 10));
   /** @param {HTMLElement} panel */
@@ -209,11 +319,13 @@ test('filePanel_Should_TellHowToLetPageIn_When_BrowserKeepsItFromThisComputersAp
   /** @type {(string | number)[][]} */
   const opened = [];
   const { panel, files } = filePanel({
-    reach: async () => 'unknown',
-    check: async () => checks.shift() ?? 'none',
-    open: async (path, line) => {
-      opened.push([path, line]);
-      return { ok: true };
+    editor: {
+      reach: async () => 'unknown',
+      check: async () => checks.shift() ?? 'none',
+      open: async (path, line) => {
+        opened.push([path, line]);
+        return { ok: true };
+      },
     },
   });
   files.open({ path: 'D:/dev/x/App.cs', line: 21, endLine: undefined });
@@ -241,8 +353,8 @@ test('filePanel_Should_ShowFileInItsFolder_FromBrowserOnViewersComputer', async 
   const shown = [];
   /** @param {import('../public/model/machine.js').EditorReach} place @returns {import('../public/view/file-panel.js').FileManager} */
   const at = (place) => ({ places: { known: async () => place, find: async () => place }, show: (path) => void shown.push(path) });
-  const here = filePanel(noEditor, [], undefined, at('same'));
-  const away = filePanel(noEditor, [], undefined, at('elsewhere'));
+  const here = filePanel({ fileManager: at('same') });
+  const away = filePanel({ fileManager: at('elsewhere') });
   for (const { files } of [here, away]) files.open({ path: 'D:/dev/x/App.cs', line: 21, endLine: undefined });
   await settled();
   /** @param {HTMLElement} panel */
@@ -265,8 +377,8 @@ test('filePanel_Should_ShowFileInItsFolder_FromBrowserOnViewersComputer', async 
 test('filePanel_Should_OpenFileInVsCodeAtItsLine_When_ViewerRunsIt', async () => {
   /** @type {(string | number | undefined)[][]} */
   const opened = [];
-  const withVsCode = filePanel(noEditor, [], Promise.resolve((path, line) => void opened.push([path, line])));
-  const without = filePanel(noEditor, [], Promise.resolve(undefined));
+  const withVsCode = filePanel({ vscode: Promise.resolve((path, line) => void opened.push([path, line])) });
+  const without = filePanel();
   for (const { files } of [withVsCode, without]) files.open({ path: 'D:/dev/x/App.cs', line: 21, endLine: undefined });
   await settled();
   /** @param {HTMLElement} panel */
@@ -291,11 +403,9 @@ function serveTexts(texts) {
   globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
     const path = new URL(String(address), 'http://localhost/').searchParams.get('path') ?? '';
     const content = texts[path];
-    return new Response(JSON.stringify(content === undefined ? { ok: false, error: 'not-found' } : { ok: true, content }));
+    return new Response(JSON.stringify(content === undefined ? { ok: false, error: 'not-found' } : { ok: true, content, version: 'v1' }));
   };
 }
-const settled = () => new Promise((done) => setTimeout(done, 10));
-
 test('The file panel remembers wrapping across files and reloads without changing the text or its links', async (t) => {
   Reflect.set(globalThis, 'localStorage', window.localStorage);
   t.after(() => {
@@ -734,9 +844,10 @@ test('filePanel_Should_OpenMarkdownLinkedAtLineAsDocument_And_ShowItsSourceAtTha
 });
 
 // A page opens drawn in a frame from its folder, in a sandbox that runs none of its scripts; the button over the
-// panel runs them — in an origin of its own, out of reach of the viewer's page — and the source is a button away
+// panel runs them — in an origin of its own, out of reach of the viewer's page — and the source is a button away. The
+// next page runs none again
 test('filePanel_Should_DrawPageInSandboxedFrame_And_RunScriptsOnlyWhenAsked', async () => {
-  serveTexts({ 'D:/dev/x/site/page.html': '<p>hi</p>\n' });
+  serveTexts({ 'D:/dev/x/site/page.html': '<p>hi</p>\n', 'D:/dev/x/site/next.html': '<p>next</p>\n' });
   const { panel, open } = filePanel();
   const frame = () => {
     const found = panel.querySelector('.panel-body iframe');
@@ -758,10 +869,14 @@ test('filePanel_Should_DrawPageInSandboxedFrame_And_RunScriptsOnlyWhenAsked', as
   const running = frame();
   press('.panel-view-toggle');
   await settled();
+  const source = panel.querySelector('.panel-body .fv-code code')?.textContent;
+  open('D:/dev/x/site/next.html');
+  await settled();
 
   assert.deepEqual(
-    { quiet, running, source: panel.querySelector('.panel-body .fv-code code')?.textContent },
+    { quiet, running, source, next: frame() },
     {
+      next: { sandbox: 'allow-same-origin allow-popups allow-popups-to-escape-sandbox', src: `/api/folder/${folder}/next.html` },
       quiet: { sandbox: 'allow-same-origin allow-popups allow-popups-to-escape-sandbox', src: `/api/folder/${folder}/page.html` },
       running: { sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox', src: `/api/folder/${folder}/page.html?scripts=1` },
       source: '<p>hi</p>',
@@ -769,6 +884,15 @@ test('filePanel_Should_DrawPageInSandboxedFrame_And_RunScriptsOnlyWhenAsked', as
   );
 });
 
+test('A page linked at a line of it opens as its source, there', async () => {
+  serveTexts({ 'D:/dev/x/site/page.html': '<p>\nhi\n</p>\n' });
+  const { panel, files } = filePanel();
+
+  files.open(at('D:/dev/x/site/page.html', 2));
+  await settled();
+
+  assert.deepEqual([panel.querySelector('.panel-body iframe'), panel.querySelector('.panel-body .fv-line-mark') !== null], [null, true]);
+});
 
 // On a touch screen a page's frame grows as tall as the page and the panel scrolls it, as it scrolls a markdown
 // document: an iPhone scrolls no frame in the sheet, the swipe going to the session behind it. With a mouse the frame
@@ -902,12 +1026,7 @@ test('filePanel_Should_OfferEditingOfTextFilesOnly', async () => {
 test('filePanel_Should_ShowProjectFiles_And_GoBackToThemFromFileOpenedThere', async () => {
   const { panel, files } = filePanel();
   const title = () => [panel.querySelector('.panel-name')?.textContent, panel.querySelector('.panel-path')?.textContent];
-  files.showProject({
-    root: 'D:/dev/shop',
-    listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }] : [], more: false }),
-    search: async () => undefined, lookUp: async () => undefined,
-    transfer: noTransfer,
-  });
+  files.showProject(shop);
   await new Promise((done) => setTimeout(done, 0));
   const shownFiles = title();
   const listed = panel.querySelector('.panel-body .project');
@@ -960,7 +1079,7 @@ const shopLines = Object.entries(shopFiles).flatMap(([path, text]) => text.split
  */
 async function codeShown(t, { path = 'D:/dev/shop/src/app.ts', lines = shopLines } = {}) {
   serveTexts(shopFiles);
-  const { panel, files, open } = filePanel(noEditor, lines);
+  const { panel, files, open } = filePanel({ lines });
   open(path);
   await settled();
   t.after(() => {
@@ -1115,8 +1234,10 @@ test('filePanel_Should_SayThereIsNoDefinition_StayingInTheCode', async (t) => {
 
   page.mouse('click', 'run', 4, { ctrlKey: true });
   await settled();
+  const stayed = { ...page.shown(), said: saidIn(page.panel)?.startsWith('No definition of “run” found') };
+  page.files.open(at('D:/dev/shop/src/limits.ts'));
 
-  assert.deepEqual({ ...page.shown(), said: page.panel.querySelector('.panel-note')?.textContent?.startsWith('No definition of “run” found') }, { title: 'app.ts', back: undefined, said: true });
+  assert.deepEqual({ stayed, saidOfTheNext: saidIn(page.panel) }, { stayed: { title: 'app.ts', back: undefined, said: true }, saidOfTheNext: undefined });
 });
 
 // Why there is none is told by what the language server said: it is reading the project still, and may know in a moment;
@@ -1255,12 +1376,7 @@ test('filePanel_Should_ShowFilesLinks_And_OpenImportedFile', async () => {
 // opened marked in the tree; another file from the tree takes its place; the way back to the files leaves the file
 test('filePanel_Should_ShowFileBesideProjectsTree_TreeStaying', async () => {
   const { panel, files } = filePanel();
-  files.showProject({
-    root: 'D:/dev/shop',
-    listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }, { name: 'limits.ts', kind: 'file' }] : [], more: false }),
-    search: async () => undefined, lookUp: async () => undefined,
-    transfer: noTransfer,
-  });
+  files.showProject(shop);
   await new Promise((done) => setTimeout(done, 0));
   /** @param {string} label */
   const row = (label) => [...panel.querySelectorAll('.project-entry')].find((one) => one.textContent === label);
@@ -1291,12 +1407,7 @@ test('filePanel_Should_ShowFileBesideProjectsTree_TreeStaying', async () => {
 // the tree shows beside it, going by that file; a file shown alone has none
 test('filePanel_Should_KeepProjectsDownloadAndUploadInHead_WhileItsTreeIsBeside', async () => {
   const { panel, files, open } = filePanel();
-  files.showProject({
-    root: 'D:/dev/shop',
-    listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }] : [], more: false }),
-    search: async () => undefined, lookUp: async () => undefined,
-    transfer: noTransfer,
-  });
+  files.showProject(shop);
   await drawn();
   const inHead = () => {
     const slot = panel.querySelector('.panel-head .panel-list-actions');
@@ -1318,12 +1429,7 @@ test('filePanel_Should_KeepProjectsDownloadAndUploadInHead_WhileItsTreeIsBeside'
 // list itself has no such button
 test('filePanel_Should_HideProjectsTreeBesideFile_AndShowItAgain', async () => {
   const { panel, files } = filePanel();
-  files.showProject({
-    root: 'D:/dev/shop',
-    listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }] : [], more: false }),
-    search: async () => undefined, lookUp: async () => undefined,
-    transfer: noTransfer,
-  });
+  files.showProject(shop);
   await new Promise((done) => setTimeout(done, 0));
   const toggle = () => panel.querySelector('.panel-tree');
   const state = () => ({ offered: toggle() instanceof window.HTMLElement && !toggle()?.hasAttribute('hidden'), treeHidden: panel.classList.contains('tree-hidden') });
@@ -1347,13 +1453,13 @@ test('filePanel_Should_HideProjectsTreeBesideFile_AndShowItAgain', async () => {
 });
 
 // A link to a folder opens its files: one written as a folder — its slash at the end — at once, one that turns out to be
-// a folder once the viewer says so
+// a folder once the viewer says so; neither is a document to keep among the others
 test('filePanel_Should_ShowFolderLinkedAsItsFiles', async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, error: 'not-a-file' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
   try {
-    const { panel, open } = filePanel();
-    const title = () => [panel.querySelector('.panel-name')?.textContent, panel.querySelector('.panel-path')?.textContent];
+    const { panel, open, files } = filePanel();
+    const title = () => [panel.querySelector('.panel-name')?.textContent, panel.querySelector('.panel-path')?.textContent, panel.querySelector('.project-entry')?.textContent];
 
     open('D:/Downloads/puzzle/unpacked/');
     await new Promise((done) => setTimeout(done, 0));
@@ -1361,7 +1467,7 @@ test('filePanel_Should_ShowFolderLinkedAsItsFiles', async () => {
     open('D:/Downloads/puzzle/assets');
     await new Promise((done) => setTimeout(done, 20));
 
-    assert.deepEqual({ slashed, plain: title() }, { slashed: ['Files', 'D:/Downloads/puzzle/unpacked'], plain: ['Files', 'D:/Downloads/puzzle/assets'] });
+    assert.deepEqual({ slashed, plain: title(), documents: files.docs() }, { slashed: ['Files', 'D:/Downloads/puzzle/unpacked', 'logo.svg'], plain: ['Files', 'D:/Downloads/puzzle/assets', 'logo.svg'], documents: [] });
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1372,13 +1478,15 @@ test('filePanel_Should_ShowFolderLinkedAsItsFiles', async () => {
 test('filePanel_Should_PinFolderShownAsItsFiles', async () => {
   /** @type {string[][]} */
   const pinned = [];
-  const { panel, files } = filePanel(undefined, undefined, undefined, undefined, undefined, undefined, {
-    scopesOf: () => [],
-    pin: async (path, scope) => {
-      pinned.push([path, scope]);
-      return 'pinned';
+  const { panel, files } = filePanel({
+    pins: {
+      scopesOf: () => [],
+      pin: async (path, scope) => {
+        pinned.push([path, scope]);
+        return 'pinned';
+      },
+      unpin: () => undefined,
     },
-    unpin: () => undefined,
   });
 
   files.showFolder('D:/dev/x/');
@@ -1390,8 +1498,12 @@ test('filePanel_Should_PinFolderShownAsItsFiles', async () => {
   pin.click();
   panel.querySelector('.panel-pin-to-session')?.dispatchEvent(new window.MouseEvent('click'));
   await drawn();
+  files.open(at('D:/dev/x/notes.txt'));
 
-  assert.deepEqual({ shown, pinned }, { shown: { hidden: false, title: 'Pin the folder x beside the session, in its outline' }, pinned: [['D:/dev/x', 'session']] });
+  assert.deepEqual(
+    { shown, pinned, overFile: pin.title },
+    { shown: { hidden: false, title: 'Pin the folder x beside the session, in its outline' }, pinned: [['D:/dev/x', 'session']], overFile: 'Pin the file notes.txt beside the session, in its outline' },
+  );
 });
 
 // The pin over a project's files pins what is chosen in its tree, as the download beside the search gives it: a folder
@@ -1399,13 +1511,15 @@ test('filePanel_Should_PinFolderShownAsItsFiles', async () => {
 test('filePanel_Should_PinFolderChosenInTree', async () => {
   /** @type {string[][]} */
   const pinned = [];
-  const { panel, files } = filePanel(undefined, undefined, undefined, undefined, undefined, undefined, {
-    scopesOf: () => [],
-    pin: async (path, scope) => {
-      pinned.push([path, scope]);
-      return 'pinned';
+  const { panel, files } = filePanel({
+    pins: {
+      scopesOf: () => [],
+      pin: async (path, scope) => {
+        pinned.push([path, scope]);
+        return 'pinned';
+      },
+      unpin: () => undefined,
     },
-    unpin: () => undefined,
   });
   files.showProject({
     root: 'D:/dev/shop',
@@ -1432,56 +1546,20 @@ test('filePanel_Should_PinFolderChosenInTree', async () => {
   );
 });
 
-// The panel closed keeps what it showed last: reopened — a phone's second swipe from the right edge — it shows it again,
-// a file or a note; with nothing shown yet, nothing reopens
-// What the side panel shows — a file, a note — stays among its documents once the panel is put away, the latest first,
-// each once: on a phone they wait docked under the feed, to be opened again as they were. × closes the one shown for
-// good; one closed from the dock goes too; one opened again comes first
-test('filePanel_Should_KeepDocumentsShown_LatestFirst_UntilClosedForGood', async () => {
-  /** @type {string[]} */
-  const told = [];
-  const { panel, files } = filePanel(undefined, [], undefined, undefined, () => void told.push('docs'));
-  const shown = window.document.createElement('div');
-  const note = { id: 'n3', session: 'a1c2a10b-1111-4222-8333-000000000001', element: shown, actions: window.document.createElement('span'), name: () => 'Plan for the week', reload: async () => undefined, summary: () => 'Written 27 Oct 2026, 09:05' };
-  const docs = () => files.docs().map((doc) => `${doc.kind} ${doc.name}`);
-
-  files.open({ path: 'D:/dev/shop/src/limits.ts', line: 42, endLine: undefined });
-  files.showNote(note);
-  files.open({ path: 'D:/dev/shop/README.md', line: undefined, endLine: undefined });
-  files.open({ path: 'D:/dev/shop/src/limits.ts', line: 7, endLine: undefined });
-  const opened = docs();
-  panel.querySelector('.panel-close')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  const closed = { docs: docs(), hidden: panel.hidden };
-  files.forgetDoc(files.docs()[0]?.key ?? '');
-  const forgotten = docs();
-  files.showDoc(files.docs()[0]?.key ?? '');
-  const again = { hidden: panel.hidden, note: panel.querySelector('.panel-body > div') === shown, docs: docs() };
-
-  assert.deepEqual(
-    { opened, closed, forgotten, again, told: told.length > 0 },
-    {
-      opened: ['file limits.ts', 'file README.md', 'note Plan for the week'],
-      closed: { docs: ['file README.md', 'note Plan for the week'], hidden: true },
-      forgotten: ['note Plan for the week'],
-      again: { hidden: false, note: true, docs: ['note Plan for the week'] },
-      told: true,
-    },
-  );
-});
 
 // The documents put away outlive the page: a panel made anew — the page reloaded — holds the same ones, the latest
 // first, as this browser kept them; a file opens again where it was, a note is opened again by the page, in the session
 // it was opened from; one closed for good is kept no longer
 test('filePanel_Should_KeepDocumentsPutAway_OverReload_FileOpenedAgain_NoteByThePage', async () => {
   const kept = keptInMemory();
-  const before = filePanel(undefined, [], undefined, undefined, undefined, { kept, openKeptNote: () => undefined });
+  const before = filePanel({ kept });
   before.files.open({ path: 'D:/dev/shop/src/limits.ts', line: 42, endLine: undefined });
   before.files.showNote({ id: 'n3', session: 'a1c2a10b-1111-4222-8333-000000000001', element: window.document.createElement('div'), actions: window.document.createElement('span'), name: () => 'Plan for the week', reload: async () => undefined, summary: () => undefined });
   before.files.close();
   /** @type {string[][]} */
   const notesOpened = [];
 
-  const after = filePanel(undefined, [], undefined, undefined, undefined, { kept, openKeptNote: (id, session) => void notesOpened.push([id, session]) });
+  const after = filePanel({ kept, openKeptNote: (id, session) => void notesOpened.push([id, session]) });
   /** @param {ReturnType<typeof filePanel>} one */
   const docs = (one) => one.files.docs().map((doc) => `${doc.kind} ${doc.name}`);
   const restored = docs(after);
@@ -1491,11 +1569,13 @@ test('filePanel_Should_KeepDocumentsPutAway_OverReload_FileOpenedAgain_NoteByThe
   after.files.forgetDoc(after.files.docs().find((doc) => doc.kind === 'note')?.key ?? '');
 
   assert.deepEqual(
-    { restored, notesOpened, fileShown, keptAfterClosing: docs(filePanel(undefined, [], undefined, undefined, undefined, { kept, openKeptNote: () => undefined })) },
+    { restored, notesOpened, fileShown, keptAfterClosing: docs(filePanel({ kept })) },
     { restored: ['note Plan for the week', 'file limits.ts'], notesOpened: [['n3', 'a1c2a10b-1111-4222-8333-000000000001']], fileShown: 'D:/dev/shop/src/limits.ts', keptAfterClosing: ['file limits.ts'] },
   );
 });
 
+// The panel closed keeps what it showed last: reopened — a phone's second swipe from the right edge — it shows it again,
+// a file or a note; with nothing shown yet, nothing reopens
 test('filePanel_Should_ReopenWhatItShowedLast', async () => {
   const fresh = filePanel();
   const nothing = fresh.files.reopen();
@@ -1581,22 +1661,6 @@ test('filePanel_Should_CopyFilesTextFromHead_AndItsPathFromBesideIt', async (t) 
   assert.deepEqual({ copied, offered }, { copied: ['export const perSecond = 10;\n', 'D:/dev/x/src/limits.ts'], offered: [false, false] });
 });
 
-// A document closed for good while the panel shows it — a note removed — puts the panel away; one closed while another
-// shows leaves the panel as it is
-test('filePanel_Should_PutPanelAway_When_DocumentItShowsIsClosedForGood', () => {
-  const { panel, files } = filePanel();
-  /** @param {string} id */
-  const note = (id) => ({ id, session: 'a1c2a10b-1111-4222-8333-000000000001', element: window.document.createElement('div'), actions: window.document.createElement('span'), name: () => `Note ${id}`, reload: async () => undefined, summary: () => undefined });
-  files.showNote(note('n1'));
-  files.showNote(note('n2'));
-
-  files.forgetDoc('note:n1');
-  const another = { hidden: panel.hidden, docs: files.docs().map((doc) => doc.key) };
-  files.forgetDoc('note:n2');
-
-  assert.deepEqual({ another, shown: { hidden: panel.hidden, docs: files.docs().map((doc) => doc.key) } }, { another: { hidden: false, docs: ['note:n2'] }, shown: { hidden: true, docs: [] } });
-});
-
 // A document is put away by the button beside × — Esc too — kept to open again from the dock: none is shown then; a list
 // in the panel — History — is not a document to put away; × closes the document for good
 test('filePanel_Should_PutDocumentAwayByItsButton_KeptToOpenAgain_CrossClosingItForGood', () => {
@@ -1610,8 +1674,10 @@ test('filePanel_Should_PutDocumentAwayByItsButton_KeptToOpenAgain_CrossClosingIt
   files.open({ path: 'D:/dev/shop/src/limits.ts', line: undefined, endLine: undefined });
   const open = { offered: !putAway().hidden, shown: files.shownDoc() };
 
+  const room = () => panel.parentElement?.classList.contains('with-panel');
+  const roomWhileOpen = room();
   putAway().click();
-  const away = { hidden: panel.hidden, docs: docs(), shown: files.shownDoc() };
+  const away = { hidden: panel.hidden, room: room(), docs: docs(), shown: files.shownDoc() };
   files.showHistory({ element: window.document.createElement('div'), reload: async () => undefined, summary: () => undefined });
   const list = { offered: !putAway().hidden, shown: files.shownDoc() };
   files.showDoc('file:D:/dev/shop/src/limits.ts');
@@ -1619,14 +1685,33 @@ test('filePanel_Should_PutDocumentAwayByItsButton_KeptToOpenAgain_CrossClosingIt
   panel.querySelector('.panel-close')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
   assert.deepEqual(
-    { open, away, list, again, closed: { hidden: panel.hidden, docs: docs() } },
+    { open, roomWhileOpen, away, list, again, closed: { hidden: panel.hidden, docs: docs() } },
     {
       open: { offered: true, shown: 'file:D:/dev/shop/src/limits.ts' },
-      away: { hidden: true, docs: ['file:D:/dev/shop/src/limits.ts'], shown: undefined },
+      roomWhileOpen: true,
+      away: { hidden: true, room: false, docs: ['file:D:/dev/shop/src/limits.ts'], shown: undefined },
       list: { offered: false, shown: undefined },
       again: 'file:D:/dev/shop/src/limits.ts',
       closed: { hidden: true, docs: [] },
     },
+  );
+});
+
+// A path from the root, as Linux and macOS have them, through a folder named as a language is
+test('A file linked in a document is the very file, one document with it opened otherwise', async () => {
+  serveTexts({ '/shop/C#/README.md': '# Shop\n\nSee [prices](prices.md).\n', '/shop/C#/prices.md': '# Prices\n' });
+  const { panel, files, open } = filePanel();
+  open('/shop/C#/prices.md');
+  await settled();
+  open('/shop/C#/README.md');
+  await settled();
+  const address = panel.querySelector('.panel-body a.file-link')?.getAttribute('href');
+
+  await press(panel, '.panel-body a.file-link');
+
+  assert.deepEqual(
+    { address, path: panel.querySelector('.panel-path')?.textContent, documents: files.docs().map((doc) => doc.key) },
+    { address: 'file:///shop/C%23/prices.md', path: '/shop/C#/prices.md', documents: ['file:/shop/C#/prices.md', 'file:/shop/C#/README.md'] },
   );
 });
 
@@ -1747,145 +1832,6 @@ test('A whole path with spaces in a document stays one link to its end', async (
   await settled();
 
   assert.deepEqual([...panel.querySelectorAll('.panel-body a')].map((link) => [link.textContent, link.getAttribute('data-path')]), [[whole, whole]]);
-});
-
-// A link followed from a file opened from Branch changes or Project files unwinds to the file first, then to the list
-test('filePanel_Should_UnwindToOriginList_After_ReturningFromLinkedDocument', async () => {
-  serveTexts({
-    'D:/dev/shop/README.md': '# Shop\n\nSee [Architecture](arch.md).\n',
-    'D:/dev/shop/arch.md': '# Architecture\n',
-  });
-  const backState = (/** @type {HTMLElement} */ panel) => {
-    const back = panel.querySelector('.panel-back');
-    assert.ok(back instanceof window.HTMLButtonElement);
-    return back.hidden ? undefined : { text: back.textContent, toDoc: back.classList.contains('to-doc') };
-  };
-  const clickBack = (/** @type {HTMLElement} */ panel) => {
-    const back = panel.querySelector('.panel-back');
-    assert.ok(back instanceof window.HTMLButtonElement);
-    back.click();
-  };
-  const clickArch = (/** @type {HTMLElement} */ panel) => {
-    const link = panel.querySelector('.panel-body a.file-link');
-    assert.ok(link instanceof window.HTMLAnchorElement);
-    link.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  };
-
-  // Non-split list: Branch changes
-  const changesPanel = filePanel();
-  changesPanel.files.showChanges({
-    load: async () => ({
-      ok: true,
-      root: 'D:/dev/shop',
-      branch: 'feat',
-      base: { name: 'main', sha: 'a'.repeat(40), how: 'made-from' },
-      commits: [],
-      files: [{ path: 'README.md', oldPath: undefined, status: 'modified', added: 1, removed: 0 }],
-      branches: ['main', 'feat'],
-    }),
-    loadDiff: async () => undefined,
-  });
-  await settled();
-  changesPanel.panel.querySelector('.change-open')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  await settled();
-  clickArch(changesPanel.panel);
-  await settled();
-  const changesAtArch = { name: changesPanel.panel.querySelector('.panel-name')?.textContent, back: backState(changesPanel.panel) };
-  clickBack(changesPanel.panel);
-  await settled();
-  const changesAtReadme = { name: changesPanel.panel.querySelector('.panel-name')?.textContent, back: backState(changesPanel.panel) };
-  clickBack(changesPanel.panel);
-  const changesBackToList = { name: changesPanel.panel.querySelector('.panel-name')?.textContent, back: backState(changesPanel.panel) };
-
-  // Split list: Project files
-  const projectPanel = filePanel();
-  projectPanel.files.showProject({
-    root: 'D:/dev/shop',
-    listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }, { name: 'arch.md', kind: 'file' }] : [], more: false }),
-    search: async () => undefined, lookUp: async () => undefined,
-    transfer: noTransfer,
-  });
-  await settled();
-  [...projectPanel.panel.querySelectorAll('.project-entry')].find((one) => one.textContent === 'README.md')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await settled();
-  clickArch(projectPanel.panel);
-  await settled();
-  const projectAtArch = { split: projectPanel.panel.classList.contains('split'), name: projectPanel.panel.querySelector('.panel-name')?.textContent, back: backState(projectPanel.panel) };
-  clickBack(projectPanel.panel);
-  await settled();
-  const projectAtReadme = { split: projectPanel.panel.classList.contains('split'), name: projectPanel.panel.querySelector('.panel-name')?.textContent, back: backState(projectPanel.panel) };
-  clickBack(projectPanel.panel);
-  const projectBackToList = { split: projectPanel.panel.classList.contains('split'), name: projectPanel.panel.querySelector('.panel-name')?.textContent, back: backState(projectPanel.panel) };
-
-  assert.deepEqual(
-    { changesAtArch, changesAtReadme, changesBackToList, projectAtArch, projectAtReadme, projectBackToList },
-    {
-      changesAtArch: { name: 'arch.md', back: { text: '← README.md', toDoc: true } },
-      changesAtReadme: { name: 'README.md', back: { text: '← Changes', toDoc: false } },
-      changesBackToList: { name: 'Branch changes', back: undefined },
-      projectAtArch: { split: true, name: 'arch.md', back: { text: '← README.md', toDoc: true } },
-      projectAtReadme: { split: true, name: 'README.md', back: { text: '← Files', toDoc: false } },
-      projectBackToList: { split: false, name: 'Files', back: undefined },
-    },
-  );
-});
-
-// Opening a file fresh from outside, picking another file in the project tree, or closing the panel clears the document
-// link trail; following a link to the exact file already shown adds no duplicate step
-test('filePanel_Should_ClearTrailOnFreshNavigation_And_IgnoreSameTargetFollow', async () => {
-  serveTexts({
-    'D:/dev/shop/README.md': '# Shop\n\nSee [Architecture](arch.md) and [self](README.md).\n',
-    'D:/dev/shop/arch.md': '# Architecture\n',
-    'D:/dev/shop/limits.ts': 'export const rate = 10;\n',
-  });
-  const backState = (/** @type {HTMLElement} */ panel) => {
-    const back = panel.querySelector('.panel-back');
-    assert.ok(back instanceof window.HTMLButtonElement);
-    return back.hidden ? undefined : { text: back.textContent, toDoc: back.classList.contains('to-doc') };
-  };
-
-  // Fresh open from outside clears trail; self-link adds no step
-  const fresh = filePanel();
-  fresh.open('D:/dev/shop/README.md');
-  await settled();
-  fresh.files.follow({ path: 'D:\\dev\\shop\\README.md', line: undefined, endLine: undefined });
-  const afterSelfLink = backState(fresh.panel);
-  fresh.files.follow({ path: 'D:/dev/shop/arch.md', line: undefined, endLine: undefined });
-  const afterFollow = backState(fresh.panel);
-  fresh.open('D:/dev/shop/limits.ts');
-  const afterFreshOpen = backState(fresh.panel);
-
-  // Close + reopen clears trail
-  fresh.files.follow({ path: 'D:/dev/shop/arch.md', line: undefined, endLine: undefined });
-  fresh.files.close();
-  fresh.files.reopen();
-  const afterCloseReopen = backState(fresh.panel);
-
-  // Picking another file directly from the project tree clears trail (reverts to ← Files)
-  const tree = filePanel();
-  tree.files.showProject({
-    root: 'D:/dev/shop',
-    listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }, { name: 'limits.ts', kind: 'file' }] : [], more: false }),
-    search: async () => undefined, lookUp: async () => undefined,
-    transfer: noTransfer,
-  });
-  await settled();
-  [...tree.panel.querySelectorAll('.project-entry')].find((one) => one.textContent === 'README.md')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await settled();
-  tree.files.follow({ path: 'D:/dev/shop/arch.md', line: undefined, endLine: undefined });
-  [...tree.panel.querySelectorAll('.project-entry')].find((one) => one.textContent === 'limits.ts')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  const afterTreePick = backState(tree.panel);
-
-  assert.deepEqual(
-    { afterSelfLink, afterFollow, afterFreshOpen, afterCloseReopen, afterTreePick },
-    {
-      afterSelfLink: undefined,
-      afterFollow: { text: '← README.md', toDoc: true },
-      afterFreshOpen: undefined,
-      afterCloseReopen: undefined,
-      afterTreePick: { text: '← Files', toDoc: false },
-    },
-  );
 });
 
 // Following a link from a note open in the panel leads back to that note; if the note is removed meanwhile, the way
@@ -2052,8 +1998,8 @@ test('filePanel_Should_RestoreViewModeAndScroll_When_GoingBackToDocument', async
 test('Putting a file away keeps its reading position and source view in the dock across a reload', async () => {
   const path = 'D:/dev/x/notes.md';
   serveTexts({ [path]: '# Notes\n\nA long document\n' });
-  const keeping = { kept: keptInMemory(), openKeptNote: () => undefined };
-  const before = filePanel(undefined, [], undefined, undefined, undefined, keeping);
+  const kept = keptInMemory();
+  const before = filePanel({ kept });
   before.open(path);
   await settled();
   before.panel.querySelector('.panel-view-toggle')?.dispatchEvent(new window.MouseEvent('click'));
@@ -2064,58 +2010,12 @@ test('Putting a file away keeps its reading position and source view in the dock
   before.panel.querySelector('.panel-put-away')?.dispatchEvent(new window.MouseEvent('click'));
   assert.equal(before.panel.hidden, true);
 
-  const after = filePanel(undefined, [], undefined, undefined, undefined, keeping);
+  const after = filePanel({ kept });
   assert.ok(after.files.reopen());
   await settled();
   const restored = after.panel.querySelector('.panel-body');
   assert.ok(restored instanceof window.HTMLElement);
   assert.deepEqual([restored.scrollTop, !!restored.querySelector('.fv-code')], [640, true]);
-});
-
-test('Each docked file keeps its own reading position and a fresh link still opens at its requested line', async () => {
-  const first = 'D:/dev/x/first.md';
-  const second = 'D:/dev/x/second.md';
-  serveTexts({ [first]: '# First\n\nText', [second]: '# Second\n\nMore' });
-  const { open, files, panel } = filePanel();
-  const body = panel.querySelector('.panel-body');
-  assert.ok(body instanceof window.HTMLElement);
-  open(first);
-  await settled();
-  body.scrollTop = 320;
-  open(second);
-  await settled();
-  body.scrollTop = 710;
-  files.showDoc('file:' + first);
-  await settled();
-  assert.equal(body.scrollTop, 320);
-  files.showDoc('file:' + second);
-  await settled();
-  assert.equal(body.scrollTop, 710);
-  files.close();
-  files.open({ path: second, line: 2, endLine: undefined });
-  await settled();
-  assert.equal(body.scrollTop, 0);
-  assert.match(panel.querySelector('.panel-path')?.textContent ?? '', /second.md/);
-});
-
-test('A minimized note restores its reading position separately from the file shown in between', async () => {
-  const { panel, files, open } = filePanel();
-  const body = panel.querySelector('.panel-body');
-  assert.ok(body instanceof window.HTMLElement);
-  const note = { id: 'n5', session: 's', element: window.document.createElement('div'), actions: window.document.createElement('span'), name: () => 'Trip', reload: async () => undefined, summary: () => undefined };
-  files.showNote(note);
-  body.scrollTop = 515;
-  files.close();
-  serveTexts({ 'D:/dev/x/notes.md': '# Other' });
-  open('D:/dev/x/notes.md');
-  await settled();
-  body.scrollTop = 212;
-  files.showDoc('note:n5');
-  await settled();
-  assert.equal(body.scrollTop, 515);
-  files.forgetDoc('note:n5');
-  files.showNote(note);
-  assert.equal(body.scrollTop, 0);
 });
 
 test('Putting a file away again before it loads preserves the last reading position', async () => {
@@ -2148,8 +2048,376 @@ test('Putting a file away again before it loads preserves the last reading posit
   assert.equal(body.scrollTop, 810);
 });
 
-/** The files from the root are on the server, those from a drive on the viewer's own computer. @param {boolean} answers */
-const withServer = (answers) => ({ nameOf: (/** @type {string} */ path) => (path.startsWith('/') ? 'server' : undefined), answers: async () => answers });
+// Gone back to the list a file was opened from, the panel shows the list: the file is put away among the documents, and
+// × closes the list, not the file for good
+test('A list gone back to is what the panel shows, the file opened from it put away, and × closes the list alone', async () => {
+  serveTexts({ 'D:/dev/shop/README.md': '# Shop\n' });
+  /** What the dock was told is shown, the latest last. @type {string[]} */
+  const told = [];
+  const shown = filePanel({ onDocs: () => void told.push(shown.files.shownDoc() ?? 'no document') });
+  const { panel, files } = shown;
+  files.showProject(shop);
+  await settled();
+  await press(panel, '.project-entry');
+
+  await press(panel, '.panel-back');
+  const list = { ...standing(shown), offeredToPutAway: !panel.querySelector('.panel-put-away')?.hasAttribute('hidden'), dockTold: told.at(-1) };
+  await press(panel, '.panel-close');
+
+  const readme = 'file:D:/dev/shop/README.md';
+  assert.deepEqual(
+    { list, closed: standing(shown) },
+    {
+      list: { title: 'Files', back: undefined, beside: false, document: undefined, kept: [readme], offeredToPutAway: false, dockTold: 'no document' },
+      closed: { title: undefined, back: undefined, beside: false, document: undefined, kept: [readme] },
+    },
+  );
+});
+
+test('A list opens from its beginning; going back to it leaves the file at the place it was read, and finds the list at its own', async () => {
+  serveTexts({ 'D:/dev/shop/README.md': '# Shop\n\nA long document\n', 'D:/dev/x/other.md': '# Other\n' });
+  const { panel, files, open } = filePanel();
+  const body = bodyOf(panel);
+  open('D:/dev/x/other.md');
+  await settled();
+  body.scrollTop = 900;
+  files.showChanges(shopChanges);
+  await settled();
+  const opened = body.scrollTop;
+  body.scrollTop = 300;
+  await press(panel, '.change-open');
+  const { back } = standing({ panel, files });
+  body.scrollTop = 640;
+
+  await press(panel, '.panel-back');
+  const list = body.scrollTop;
+  body.scrollTop = 120;
+  files.close();
+  files.showDoc('file:D:/dev/shop/README.md');
+  await settled();
+
+  assert.deepEqual({ opened, back, list, file: body.scrollTop }, { opened: 0, back: '← Changes', list: 300, file: 640 });
+});
+
+test("Back from a name's uses to the code it was in leads to it as it was, beside the project's files", async (t) => {
+  const page = await codeShown(t, { path: 'D:/dev/shop/src/limits.ts' });
+  page.files.showProject({ ...shop, listFolder: async (path) => ({ ok: true, path, entries: [{ name: 'src/app.ts', kind: 'file' }], more: false }) });
+  await settled();
+  await press(page.panel, '.project-entry');
+
+  page.put('allow', 4);
+  await page.press('F12', { shiftKey: true });
+  const uses = standing(page);
+  await press(page.panel, '.panel-back');
+  const code = standing(page);
+  const files = { searched: page.panel.querySelector('.panel-side .project-found')?.closest('[hidden]') === null, tree: page.panel.querySelector('.panel-side .project-tree')?.hasAttribute('hidden') === false };
+
+  assert.deepEqual(
+    { uses: [uses.title, uses.back, uses.beside], code: [code.title, code.back, code.beside], files },
+    { uses: ['Files', '← app.ts', false], code: ['app.ts', '← Files', true], files: { searched: false, tree: true } },
+  );
+});
+
+// Beside the project's files a way back to them alone is not needed, and style.css leaves it out. One that leads further is
+// marked, and shows: it leads to a file, or to the uses of a name and through them to the code
+test("Beside the project's files Back is marked once it leads to more than them", async (t) => {
+  const page = await codeShown(t);
+  const back = () => [standing(page).beside, standing(page).back, page.panel.querySelector('.panel-back')?.classList.contains('to-doc')];
+  page.files.showProject({ ...shop, listFolder: async (path) => ({ ok: true, path, entries: [{ name: 'src/app.ts', kind: 'file' }], more: false }) });
+  await settled();
+  await press(page.panel, '.project-entry');
+  const toFiles = back();
+
+  page.put('allow', 4);
+  await page.press('F12', { shiftKey: true });
+  await press(page.panel, '.project-match');
+  const toUses = back();
+  page.files.follow(at('D:/dev/shop/src/app.ts'));
+
+  assert.deepEqual({ toFiles, toUses, toFile: back() }, { toFiles: [true, '← Files', false], toUses: [true, '← Files', true], toFile: [true, '← limits.ts', true] });
+});
+
+// The dock's cards close documents while another is read
+test('Closing the card of another document leaves the one shown as it is: read to where it was, or being edited', async () => {
+  serveTexts({ 'D:/dev/x/a.md': '# A\n', 'D:/dev/x/b.md': '# B\n', 'D:/dev/x/c.md': '# C\n' });
+  const { panel, files, open } = filePanel({ markdownEditor: editorAt('C').make });
+  for (const path of ['D:/dev/x/a.md', 'D:/dev/x/b.md', 'D:/dev/x/c.md']) {
+    open(path);
+    await settled();
+  }
+  const body = bodyOf(panel);
+  body.scrollTop = 640;
+
+  files.forgetDoc('file:D:/dev/x/a.md');
+  await settled();
+  const read = body.scrollTop;
+  await press(panel, '.panel-edit');
+  files.forgetDoc('file:D:/dev/x/b.md');
+  await settled();
+
+  assert.deepEqual({ read, edited: body.querySelector('.code-edit') !== null, kept: files.docs().map((doc) => doc.key) }, { read: 640, edited: true, kept: ['file:D:/dev/x/c.md'] });
+});
+
+test('A link followed in the history of the notes leads back to the history', async () => {
+  serveTexts({ 'D:/dev/shop/limits.ts': 'export const rate = 10;\n' });
+  const { panel, files } = filePanel();
+  const history = window.document.createElement('div');
+  history.innerHTML = '<a class="file-link" data-path="D:/dev/shop/limits.ts">limits.ts</a>';
+  files.showNotesHistory({ element: history, reload: async () => undefined, summary: () => undefined });
+  await settled();
+
+  await press(panel, 'a.file-link');
+  const file = standing({ panel, files });
+  await press(panel, '.panel-back');
+
+  assert.deepEqual([file.title, file.back, standing({ panel, files }).title], ['limits.ts', '← Notes history', 'Notes history']);
+});
+
+// A note put away and removed since — on another device — is found gone as its card is opened: nothing is left of it, no
+// empty note in the panel, no card
+test('A note removed since it was put away goes from the documents once its card is opened, the panel staying closed', async () => {
+  const shown = filePanel();
+  const note = { removed: false };
+  // read again and gone, a note has the panel leave it (note-panel.js)
+  shown.files.showNote(
+    noteShown('n1', async () => {
+      if (note.removed) shown.files.forgetDoc('note:n1');
+    }),
+  );
+  shown.files.close();
+  note.removed = true;
+
+  shown.files.showDoc('note:n1');
+  await settled();
+
+  assert.deepEqual(standing(shown), { title: undefined, back: undefined, beside: false, document: undefined, kept: [] });
+});
+
+test('A document opened again while it is on the screen stays where it was read', async () => {
+  serveTexts({ 'D:/dev/x/guide.md': '# Guide\n' });
+  const { panel, files, open } = filePanel();
+  const body = bodyOf(panel);
+  open('D:/dev/x/guide.md');
+  await settled();
+  body.scrollTop = 640;
+
+  files.reopen();
+  await settled();
+  const file = body.scrollTop;
+  files.showNote(noteShown('n1'));
+  body.scrollTop = 515;
+  // its name pressed again among the notes: the page draws the note anew
+  files.showNote(noteShown('n1'));
+
+  assert.deepEqual({ file, note: body.scrollTop }, { file: 640, note: 515 });
+});
+
+test('Over a list the head has none of the buttons of the file shown before it, but to read it again and to close', async () => {
+  serveTexts({ 'D:/dev/x/limits.ts': 'export const rate = 10;\n', 'D:/dev/x/page.html': '<p>hi</p>\n' });
+  const { panel, files, open } = filePanel();
+  const buttons = () => [...panel.querySelectorAll('.panel-head button')].filter((one) => one.closest('[hidden]') === null).map((one) => one.getAttribute('title'));
+  /** @type {(string | null)[][]} */
+  const overList = [];
+
+  for (const path of ['D:/dev/x/spec.pdf', 'D:/dev/x/limits.ts', 'D:/dev/x/page.html']) {
+    open(path);
+    await settled();
+    files.showHistory({ element: window.document.createElement('div'), reload: async () => undefined, summary: () => undefined });
+    overList.push(buttons());
+  }
+
+  assert.deepEqual(overList, [['Reload', 'Close'], ['Reload', 'Close'], ['Reload', 'Close']]);
+});
+
+test("A file opened from the feed comes beside the project's files in place of the one there, Back leading to them alone", async () => {
+  serveTexts({ 'D:/dev/shop/README.md': '# Shop\n', 'D:/dev/shop/arch.md': '# Architecture\n', 'D:/dev/x/other.md': '# Other\n' });
+  const shown = filePanel();
+  shown.files.showProject(shop);
+  await settled();
+  await press(shown.panel, '.project-entry');
+  shown.files.follow(at('D:/dev/shop/arch.md'));
+  await settled();
+
+  shown.open('D:/dev/x/other.md');
+  await settled();
+  const { title, back, beside } = standing(shown);
+
+  assert.deepEqual({ title, back, beside }, { title: 'other.md', back: '← Files', beside: true });
+});
+
+// What a file is, file-views tells, which comes a moment after the first file of a page is opened
+test('↻ pressed before a file is drawn draws it as it was opened: at its line, or as it was left', async () => {
+  serveTexts({ 'D:/dev/x/page.html': '<p>\nhi\n</p>\n' });
+  const kept = keptInMemory();
+  const linked = filePanel({ kept });
+  linked.files.open(at('D:/dev/x/page.html', 2));
+  await press(linked.panel, '.panel-reload');
+  linked.files.close();
+  // the page loaded anew, the file opened from its card
+  const again = filePanel({ kept });
+  again.files.reopen();
+  await press(again.panel, '.panel-reload');
+
+  assert.deepEqual([linked, again].map(({ panel }) => [panel.querySelector('.panel-body iframe'), panel.querySelector('.panel-body .fv-code') !== null]), [[null, true], [null, true]]);
+});
+
+test('↻ reads again what is shown, a list or a file', async () => {
+  const path = 'D:/dev/x/build.log';
+  const texts = { [path]: 'first run' };
+  serveTexts(texts);
+  const { panel, files, open } = filePanel();
+  const list = { read: 0 };
+  files.showHistory({ element: window.document.createElement('div'), reload: async () => void list.read++, summary: () => undefined });
+  await settled();
+  const opened = list.read;
+
+  await press(panel, '.panel-reload');
+  open(path);
+  await settled();
+  texts[path] = 'second run';
+  await press(panel, '.panel-reload');
+
+  assert.deepEqual({ opened, again: list.read, file: panel.querySelector('.fv-code code')?.textContent }, { opened: 1, again: 2, file: 'second run' });
+});
+
+test('A name found only once the reader went on to another file leaves them there', async (t) => {
+  t.after(() => void (languageServer.says = { ok: false, error: 'no-server' }));
+  const page = await codeShown(t);
+  /** @type {(says: unknown) => void} */
+  let answer = () => undefined;
+  languageServer.says = new Promise((resolve) => {
+    answer = resolve;
+  });
+  page.mouse('click', 'allow', 4, { ctrlKey: true });
+  page.files.open(at('D:/dev/shop/src/limits.ts'));
+  await settled();
+
+  answer({ ok: false, error: 'no-server' });
+  await settled();
+
+  assert.deepEqual(page.shown(), { title: 'limits.ts', back: undefined });
+});
+
+/** The notes' editor over a markdown file, its cursor on a word of the text. @param {string} word */
+function editorAt(word) {
+  /** The lines the text was opened at, in turn. @type {(number | undefined)[]} */
+  const openedAt = [];
+  const keys = { look: (/** @type {import('../public/model/name-lookup.js').NameIntent} */ _intent) => {} };
+  /** @type {import('../public/view/file-editor.js').MakeEditor} */
+  const make = async (_host, { text, line, onLook }) => {
+    openedAt.push(line);
+    keys.look = onLook;
+    const nothing = () => undefined;
+    return { tools: 'code', text: () => text, replace: nothing, nameAtCursor: () => nameAt(text, text.indexOf(word)), search: nothing, undo: nothing, redo: nothing, focus: nothing, dispose: nothing };
+  };
+  return { make, openedAt, keys };
+}
+
+// From the text being edited a name is gone from as from the code shown: Back leads into the text again, at the name,
+// though the file was opened at another line; the file shows then as it does, not as the one gone to did
+test('Back from a name gone from in a text being edited leads into the text again, at the name', async () => {
+  serveTexts({ ...shopFiles, 'D:/dev/shop/notes.md': '# Limits\n\nWhat may pass:\nsee allow in the code\n' });
+  const editor = editorAt('allow');
+  const shown = filePanel({ lines: shopLines, markdownEditor: editor.make });
+  shown.files.open(at('D:/dev/shop/notes.md', 2));
+  await settled();
+  await press(shown.panel, '.panel-edit');
+
+  editor.keys.look('definition');
+  await settled();
+  const gone = standing(shown);
+  await press(shown.panel, '.panel-back');
+  const back = [standing(shown).title, shown.panel.querySelector('.panel-line')?.textContent];
+  const edited = shown.panel.querySelector('.panel-body .code-edit') !== null;
+  await press(shown.panel, '.panel-edit');
+
+  assert.deepEqual(
+    { gone: [gone.title, gone.back], back, edited, openedAt: editor.openedAt, drawn: shown.panel.querySelector('.panel-body .fv-markdown') !== null },
+    { gone: ['limits.ts', '← notes.md'], back: ['notes.md', 'line 4'], edited: true, openedAt: [2, 4], drawn: true },
+  );
+});
+
+test('✎ gives the text to edit in place of the file, with no ↻ and no other view of it, and pressed again shows the file', async () => {
+  serveTexts({ 'D:/dev/shop/notes.md': '# Limits\n' });
+  const { panel, files, open } = filePanel({ markdownEditor: editorAt('Limits').make });
+  open('D:/dev/shop/notes.md');
+  await settled();
+  const now = () => ({
+    edited: panel.querySelector('.panel-body .code-edit') !== null,
+    drawn: panel.querySelector('.panel-body .fv-markdown') !== null,
+    offered: ['.panel-reload', '.panel-view-toggle', '.panel-copy'].filter((selector) => !panel.querySelector(selector)?.hasAttribute('hidden')),
+  });
+  const before = now();
+
+  await press(panel, '.panel-edit');
+  const editing = now();
+  await press(panel, '.panel-edit');
+  const after = now();
+  await press(panel, '.panel-edit');
+  files.showHistory({ element: window.document.createElement('div'), reload: async () => undefined, summary: () => undefined });
+
+  const drawn = { edited: false, drawn: true, offered: ['.panel-reload', '.panel-view-toggle', '.panel-copy'] };
+  assert.deepEqual(
+    { before, editing, after, editedOverList: bodyOf(panel).classList.contains('editing') },
+    { before: drawn, editing: { edited: true, drawn: false, offered: ['.panel-copy'] }, after: drawn, editedOverList: false },
+  );
+});
+
+// A link to the very file shown leads nowhere further; a name does, down the same file: Back leads up to where it was
+test('A name defined at the line its file was opened at leads there, and Back to where the name was', async (t) => {
+  const path = 'D:/dev/shop/src/rates.ts';
+  const text = 'export function rate() {\n  return 10;\n}\n\nexport const twice = () => rate() * 2;\n';
+  const page = await codeShown(t, { lines: text.split('\n').map((line, index) => ({ path, line: index + 1, column: 1, text: line })) });
+  serveTexts({ [path]: text });
+  page.files.open(at(path, 1));
+  await settled();
+  bodyOf(page.panel).scrollTop = 400;
+
+  page.mouse('click', 'rate', 5, { ctrlKey: true });
+  await settled();
+  const gone = page.shown();
+  await page.goBack();
+
+  assert.deepEqual({ gone, back: page.shown(), scrollTop: bodyOf(page.panel).scrollTop }, { gone: { title: 'rates.ts line 1', back: '← rates.ts' }, back: { title: 'rates.ts line 1', back: undefined }, scrollTop: 400 });
+});
+
+test('The text being edited is what is copied, saved or not, and of the next file its own', async (t) => {
+  serveTexts({ 'D:/dev/shop/notes.md': '# Limits\n', 'D:/dev/shop/next.md': '# Next\n' });
+  /** @type {string[]} */
+  const copied = [];
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (/** @type {string} */ text) => void copied.push(text) }, configurable: true });
+  t.after(() => Reflect.deleteProperty(navigator, 'clipboard'));
+  const editor = editorAt('Limits');
+  const { panel, open } = filePanel({ markdownEditor: async (host, options) => ({ ...(await editor.make(host, options)), text: () => '# Limits, typed over' }) });
+  open('D:/dev/shop/notes.md');
+  await settled();
+  await press(panel, '.panel-edit');
+
+  await press(panel, '.panel-copy');
+  open('D:/dev/shop/next.md');
+  await settled();
+  await press(panel, '.panel-copy');
+
+  assert.deepEqual(copied, ['# Limits, typed over', '# Next\n']);
+});
+
+test("A project's files are shown again as they were left, though the panel was put away since", async () => {
+  const { panel, files } = filePanel();
+  const shown = () => panel.querySelector('.panel-body > .project');
+  files.showProject(shop);
+  await settled();
+  const left = shown();
+  files.close();
+
+  files.showProject(shop);
+  const again = shown();
+  files.showFolder('D:/dev/other/');
+
+  assert.deepEqual({ again: again === left, another: shown() === left }, { again: true, another: false });
+});
+
+/** The files from the root are on the server, those from a drive on the viewer's own computer. */
+const nameOf = (/** @type {string} */ path) => (path.startsWith('/') ? 'server' : undefined);
 
 /** The words of an element in sight. @param {HTMLElement} panel @param {string} selector */
 const inSight = (panel, selector) => {
@@ -2159,9 +2427,12 @@ const inSight = (panel, selector) => {
 
 // The viewer's editor, its VS Code and its file manager are on the viewer's computer, and the file is not
 test("A file on another computer says which, and has no buttons to open it on the viewer's own", async () => {
-  /** @type {EditorOpener} */
-  const editor = { reach: async () => 'same', check: async () => 'same', open: async () => ({ ok: true }) };
-  const { panel, files, open } = filePanel(editor, [], Promise.resolve(() => undefined), { places: { known: async () => 'same', find: async () => 'same' }, show: () => undefined }, undefined, undefined, undefined, withServer(true));
+  const { panel, files, open } = filePanel({
+    editor: { reach: async () => 'same', check: async () => 'same', open: async () => ({ ok: true }) },
+    vscode: Promise.resolve(() => undefined),
+    fileManager: { places: { known: async () => 'same', find: async () => 'same' }, show: () => undefined },
+    computers: { nameOf, answers: async () => true },
+  });
   const seen = async () => {
     await settled();
     return { computer: inSight(panel, '.panel-computer'), buttons: ['.panel-editor', '.panel-vscode', '.panel-folder'].filter((button) => inSight(panel, button) !== undefined) };
@@ -2184,15 +2455,26 @@ test("A file on another computer says which, and has no buttons to open it on th
 });
 
 // The file's own message tells only that it did not come; a computer asleep, or a tunnel down, is not the file's fault
-test('A file on a computer that does not answer says so over it, unless another was opened meanwhile', async () => {
-  const { panel, open } = filePanel(undefined, undefined, undefined, undefined, undefined, undefined, undefined, withServer(false));
+test('A file on a computer that does not answer says so over it, until it is read again with the computer back', async () => {
+  let isAwake = false;
+  const { panel, open } = filePanel({ computers: { nameOf, answers: async () => isAwake } });
 
   open('/srv/shop/app.ts');
   await settled();
-  assert.match(inSight(panel, '.panel-away') ?? '', /server/);
+  const asleep = inSight(panel, '.panel-away');
+  isAwake = true;
+  await press(panel, '.panel-reload');
+
+  assert.match(asleep ?? '', /server/);
+  assert.equal(inSight(panel, '.panel-away'), undefined);
+});
+
+test('That a computer does not answer is not said over a file opened meanwhile', async () => {
+  const { panel, open } = filePanel({ computers: { nameOf, answers: async () => false } });
 
   open('/srv/shop/app.ts');
   open('D:/dev/shop/app.ts');
   await settled();
+
   assert.equal(inSight(panel, '.panel-away'), undefined);
 });

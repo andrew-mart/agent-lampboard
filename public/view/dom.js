@@ -23,6 +23,38 @@ export function h(tag, props = {}, children = []) {
 }
 
 /**
+ * Gives an element these children, in this order, and no others. A child that already stands in its place is left alone:
+ * taken out of the page, even to be put back at once, it would lose the focus and show everything scrolled in it from the
+ * top again. A child that has to move does lose the focus, but it is scrolled back to where it was.
+ * @param {Element} parent
+ * @param {readonly Node[]} children
+ */
+export function arrange(parent, children) {
+  const wanted = new Set(children);
+  for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
+  children.forEach((child, at) => {
+    const there = parent.childNodes[at] ?? null;
+    if (there === child) return;
+    const scrolled = scrolledIn(child);
+    parent.insertBefore(child, there);
+    for (const { element, top, left } of scrolled) {
+      element.scrollTop = top;
+      element.scrollLeft = left;
+    }
+  });
+}
+
+/**
+ * @param {Node} node
+ * @returns {{ element: Element, top: number, left: number }[]} — what is scrolled in it, and how far
+ */
+function scrolledIn(node) {
+  if (!(node instanceof window.Element)) return [];
+  const all = [node, ...node.querySelectorAll('*')].map((element) => ({ element, top: element.scrollTop, left: element.scrollLeft }));
+  return all.filter(({ top, left }) => top !== 0 || left !== 0);
+}
+
+/**
  * The nearest element that scrolls what is inside it: the feed, or the panel of a subagent's transcript.
  * @param {Element} element
  * @returns {Element | undefined}

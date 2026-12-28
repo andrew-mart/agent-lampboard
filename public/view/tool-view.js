@@ -4,7 +4,7 @@ import { diffRows, firstChangedLine, summarizeCall, summarizeResult } from '../m
 import { interpretEntry } from '../model/entry.js';
 import { isRecord, text } from '../model/narrow.js';
 import { diffTable } from './diff-table.js';
-import { h } from './dom.js';
+import { arrange, h } from './dom.js';
 import { inlineImage } from './picture.js';
 import { fileLink } from './file-links.js';
 import { icon } from './icons.js';
@@ -14,7 +14,7 @@ import { codeFrame, highlightInto, languageOfPath, numberLines, renderMarkdown }
  * @typedef {import('../model/entry.js').ToolCallEvent} ToolCallEvent
  * @typedef {import('../model/entry.js').ToolResultEvent} ToolResultEvent
  * @typedef {import('../model/entry.js').TaskNotificationEvent} TaskNotificationEvent
- * @typedef {(toolUseId: string, holder: HTMLElement) => void} OpenSubagent
+ * @typedef {(toolUseId: string, holder: HTMLElement) => void} OpenSubagent — a subagent's transcript into the holder
  * @typedef {(full: number) => Promise<unknown>} LoadEntry — the whole transcript entry on the line that starts at full
  * @typedef {'pending' | 'done' | 'error'} ToolState
  * @typedef {{ mount: () => HTMLDetailsElement, family: import('../model/tool.js').ToolFamily, state: () => ToolState, cutShort: (on: boolean) => void, applyResult: (result: ToolResultEvent) => void, applyNotification: (event: TaskNotificationEvent) => void }} ToolRow — mount: the row's element, built the first time it is shown: a folded group of calls costs no DOM
@@ -44,6 +44,10 @@ export function createToolRow(call, { openSubagent, loadEntry }) {
   /** @type {ToolResultEvent | undefined} */
   let wholeResult;
   let loading = false;
+  const startsSubagent = agentTools.has(call.name);
+  /** The task and the subagent's work stay in the row of an Agent call, however often its body is drawn anew. */
+  /** @type {readonly HTMLElement[]} */
+  let standing = [];
   /** @param {import('../model/entry.js').DisplayEvent} event @returns {event is ToolCallEvent} */
   const isThisCall = (event) => event.kind === 'tool-call' && event.id === call.id;
   /** @param {import('../model/entry.js').DisplayEvent} event @returns {event is ToolResultEvent} */
@@ -60,10 +64,11 @@ export function createToolRow(call, { openSubagent, loadEntry }) {
     row.rendered = true;
     const resultShown = result?.deferred === undefined ? result : wholeResult;
     if (wholeCall !== undefined && (result === undefined || resultShown !== undefined)) {
-      row.body.replaceChildren(...toolBody(wholeCall, resultShown, openSubagent));
+      if (startsSubagent && standing.length === 0) standing = agentParts(wholeCall, openSubagent);
+      arrange(row.body, startsSubagent ? [...standing, ...agentReport(resultShown)] : toolBody(wholeCall, resultShown));
       return;
     }
-    row.body.replaceChildren(h('div', { className: 'tool-loading', text: 'Loading…' }));
+    arrange(row.body, [...standing, h('div', { className: 'tool-loading', text: 'Loading…' })]);
     if (loading) return;
     loading = true;
     loadWhole().then(
@@ -73,7 +78,7 @@ export function createToolRow(call, { openSubagent, loadEntry }) {
       },
       () => {
         loading = false;
-        row.body.replaceChildren(h('div', { className: 'tool-loading', text: 'Could not load the output — the viewer server did not answer.' }));
+        arrange(row.body, [...standing, h('div', { className: 'tool-loading', text: 'Could not load the output — the viewer server did not answer.' })]);
       },
     );
   };
@@ -178,16 +183,25 @@ function targetElement(call, label) {
 }
 
 const fileTools = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'NotebookRead', 'NotebookEdit']);
+/** Tools that start a subagent; Task is the name earlier versions of Claude Code gave it. */
+const agentTools = new Set(['Agent', 'Task']);
+
+/**
+ * @param {ToolResultEvent | undefined} result
+ * @returns {string} — the text of the result, empty while there is none
+ */
+function outputOf(result) {
+  return result === undefined ? '' : result.parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+}
 
 /**
  * @param {ToolCallEvent} call
  * @param {ToolResultEvent | undefined} result
- * @param {OpenSubagent} openSubagent
  * @returns {Node[]}
  */
-function toolBody(call, result, openSubagent) {
+function toolBody(call, result) {
   const input = isRecord(call.input) ? call.input : {};
-  const output = result === undefined ? '' : result.parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+  const output = outputOf(result);
   const images = result === undefined ? [] : result.parts.flatMap((part) => (part.type === 'image' ? [inlineImage(part.image)] : []));
   const diff = diffRows(call.name, call.input, result?.details);
   /** @type {Node[]} */
@@ -200,10 +214,6 @@ function toolBody(call, result, openSubagent) {
     case 'Read':
       if (result !== undefined && !result.isError) return [numberedFile(output, text(input.file_path) ?? ''), ...images];
       break;
-    case 'Agent':
-    case 'Task':
-      // For a background agent the call result is just a launch marker; its report arrives later as a separate message.
-      return agentBody(call, input, isRecord(result?.details) && result.details.status === 'async_launched' ? '' : output, openSubagent);
     default:
       if (diff === undefined) parts.push(inputBlock(input));
   }
@@ -282,20 +292,32 @@ function numberedFile(output, path) {
 }
 
 /**
+ * What stands over an Agent call's report: the task the subagent was given, and its work. The work is a button until it is
+ * pressed, and the subagent's transcript then.
  * @param {ToolCallEvent} call
- * @param {Readonly<Record<string, unknown>>} input
- * @param {string} output
  * @param {OpenSubagent} openSubagent
- * @returns {Node[]}
+ * @returns {HTMLElement[]}
  */
-function agentBody(call, input, output, openSubagent) {
-  const task = h('details', { className: 'agent-task' }, [h('summary', { text: 'Task for the subagent' }), h('div', { className: 'md' }, [renderMarkdown(text(input.prompt) ?? '')])]);
-  const holder = h('div', { className: 'subagent-holder' });
+function agentParts(call, openSubagent) {
+  const prompt = isRecord(call.input) ? text(call.input.prompt) : undefined;
+  const task = h('details', { className: 'agent-task' }, [h('summary', { text: 'Task for the subagent' }), h('div', { className: 'md' }, [renderMarkdown(prompt ?? '')])]);
   const open = h('button', { className: 'open-subagent', text: "Show the subagent's work", attrs: { type: 'button' } });
+  const work = h('div', { className: 'subagent-holder' }, [open]);
   open.addEventListener('click', () => {
     open.remove();
-    openSubagent(call.id, holder);
+    openSubagent(call.id, work);
   });
-  const report = output.trim() === '' ? [] : [h('div', { className: 'md agent-report' }, [renderMarkdown(output)])];
-  return [task, open, holder, ...report];
+  return [task, work];
+}
+
+/**
+ * What the subagent reported. A call that launched one in the background has only word of the launch for its result, and
+ * the report comes later, as a message of its own.
+ * @param {ToolResultEvent | undefined} result
+ * @returns {HTMLElement[]}
+ */
+function agentReport(result) {
+  const report = outputOf(result);
+  const isLaunch = isRecord(result?.details) && result.details.status === 'async_launched';
+  return isLaunch || report.trim() === '' ? [] : [h('div', { className: 'md agent-report' }, [renderMarkdown(report)])];
 }

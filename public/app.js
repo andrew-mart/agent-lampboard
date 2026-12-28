@@ -1638,7 +1638,7 @@ function createPage() {
       sessionId: id,
       // the list asked with the tag of its last reply: the same list again comes back as 304, nothing in it
       load: pollReply,
-      openSubagent: (toolUseId, holder) => void openSubagentTranscript(id, toolUseId, holder, feedHub.open),
+      openSubagent: (toolUseId, holder, signal) => void openSubagentTranscript({ sessionId: id, toolUseId, holder, openFeed: feedHub.open, signal }),
     });
     followedTo = undefined;
     const outlineResizer = createResizer({
