@@ -26,11 +26,12 @@ const saveAfter = 1000;
  *   rename: its new name, a blank one none; remove: it removed; leave: the note gone — removed here or elsewhere — the
  *   panel leaves it; toDesk: the note put on another desk — others: the desks around but the session's; move: the note
  *   put on the one picked, whether it went
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, actions: HTMLElement, name: () => string, reload: () => Promise<void>, summary: () => string | undefined, focus: () => void }}
  *   — the side panel's list in place of a file (file-panel.js: ShownList): actions — its buttons, for the panel's head;
  *   name — the panel's title, the note's name as it is now; focus: the cursor in the note, to write it
  */
-export function createNotePanel({ toFile, engine, note, edit, rename, remove, leave, toDesk, editorOf }) {
+export function createNotePanel({ toFile, engine, note, edit, rename, remove, leave, toDesk, editorOf }, overlays) {
   const first = note();
   const element = h('div', { className: 'note-panel' });
   const actions = h('span', { className: 'note-panel-actions' });
@@ -107,7 +108,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   const toFileButton = h('button', { className: 'icon-button note-to-file', title: "Save the note to a file — in the session's folder", attrs: { type: 'button', 'aria-label': 'Save the note to a file' } }, [icon('to-file')]);
   toFileButton.addEventListener('click', () => {
     if (filing.hidden) askForFile();
-    else filing.hidden = true;
+    else overlays.close(filing);
   });
   /** The path the note goes to, offered as the session's folder and the note's name, Enter or Save writing it. */
   const askForFile = () => {
@@ -130,29 +131,22 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       });
     };
     saving.addEventListener('click', () => write(false));
-    leaving.addEventListener('click', () => {
-      filing.hidden = true;
-    });
+    leaving.addEventListener('click', () => overlays.close(filing));
     path.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        write(false);
-      } else if (event.key === 'Escape') {
-        // the panel stays: Esc here puts the question away
-        event.preventDefault();
-        event.stopPropagation();
-        filing.hidden = true;
-      }
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      write(false);
     });
     filing.replaceChildren(h('div', { className: 'note-file-row' }, [path, saving, leaving]), told);
-    filing.hidden = false;
+    // the note under it is written on meanwhile
+    overlays.open(filing, { opener: toFileButton, closesOn: 'escape' });
     path.focus();
     path.select();
   };
   const toDeskButton = button('note-to-desk', 'desk', 'Move the note to another desk');
   toDeskButton.addEventListener('click', () => {
     if (desking.hidden) listDesks();
-    else desking.hidden = true;
+    else overlays.close(desking);
   });
   /** The desks the note can go to: the one picked takes it — gone from this desk, the panel leaves it then. */
   const listDesks = () => {
@@ -170,7 +164,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
     });
     if (others.length === 0) told.textContent = 'No other desk around: make one over the notes first.';
     desking.replaceChildren(...rows, told);
-    desking.hidden = false;
+    overlays.open(desking, { opener: toDeskButton, closesOn: 'escape' });
   };
   const showButtons = () => actions.replaceChildren(editor.buttons.undo, editor.buttons.redo, switching, source, toFileButton, toDeskButton, removing);
   showButtons();
@@ -182,11 +176,13 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   removing.addEventListener('click', () => {
     const yes = button('note-confirm-remove', 'check', 'Remove the note');
     const no = button('note-keep', 'cross', 'Keep it');
+    const answered = () => overlays.close(actions);
     yes.addEventListener('click', () => {
-      showButtons();
+      answered();
       remove(id);
     });
-    no.addEventListener('click', showButtons);
+    no.addEventListener('click', answered);
+    overlays.open(actions, { closesOn: 'escape', onClose: showButtons });
     actions.replaceChildren(yes, no);
     yes.focus();
   });

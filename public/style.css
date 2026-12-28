@@ -2090,9 +2090,7 @@ button {
   white-space: normal;
 }
 
-.herdr-tab-actions .herdr-tab-duplicate-failed,
-.herdr-tab-actions .herdr-tab-lamps-failed,
-.herdr-tab-actions .herdr-tab-icon-failed {
+.herdr-tab-actions .herdr-tab-failed {
   align-self: stretch;
   margin: 4px 10px;
   white-space: normal;
@@ -2364,8 +2362,7 @@ button {
 }
 
 .continue-tab-failed,
-.herdr-tab-duplicate-failed,
-.herdr-tab-icon-failed {
+.herdr-tab-failed {
   align-self: center;
   margin-left: 4px;
   color: var(--danger);
@@ -2412,7 +2409,7 @@ button {
 }
 
 /* The folder a new tab opens in, from its folder button: a box over the page under the button, the folders offered
-   under it as under a new workspace's — as tall as the room under the bar, the rest scrolled to. */
+   under it as under a new workspace's — as tall as the room left for it (placing.js), the rest scrolled to. */
 .herdr-tab-folder {
   position: fixed;
   z-index: 60;
@@ -2420,6 +2417,7 @@ button {
   flex-direction: column;
   gap: 6px;
   width: min(420px, calc(100vw - 16px));
+  max-height: var(--room);
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -2674,7 +2672,8 @@ button {
   color: oklch(var(--mark-lightness) var(--mark-chroma) 25);
 }
 
-/* fixed, placed under the button as it opens (herdr-panel.js): a row that scrolls would cut it off */
+/* fixed on the screen, placed at the button: a row that scrolls would cut it off. As tall as the room left for it
+   (placing.js), the rest scrolled to */
 .herdr-icon-palette {
   position: fixed;
   z-index: 60;
@@ -2682,13 +2681,13 @@ button {
   flex-direction: column;
   gap: 6px;
   width: min(352px, calc(100vw - 16px));
+  max-height: var(--room);
   padding: 6px;
+  overflow: auto;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-elev);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-  /* as tall as the room it is placed in (herdr-panel.js), the rest scrolled to */
-  overflow: auto;
 }
 
 .herdr-icon-palette[hidden] {
@@ -7550,10 +7549,8 @@ table.diff tr.gap td {
 }
 
 /* The pin over a file in the side panel (pin-button.js): pressed while the file is pinned; the choice of where to pin
-   it opens under it — fixed on the screen by the pin's edges, which pin-button.js gives it: on a phone the head's
-   buttons scroll sideways, and their row would cut off a choice hung below it inside the row. Hung leftward, its
-   right edge is the pin's: shifted by its own width, not placed from the screen's width, which a zoomed page can make
-   other than the width it is fixed in. */
+   it opens under it, fixed on the screen: on a phone the head's buttons scroll sideways, and their row would cut off a
+   choice hung below it inside the row. */
 .panel-pin-slot {
   display: inline-flex;
 }
@@ -7564,9 +7561,6 @@ table.diff tr.gap td {
 
 .panel-pin-choice {
   position: fixed;
-  top: calc(var(--pin-bottom) + 4px);
-  left: var(--pin-right);
-  transform: translateX(-100%);
   z-index: 5;
   display: flex;
   flex-direction: column;
@@ -7577,12 +7571,6 @@ table.diff tr.gap td {
   background: var(--bg-elev);
   box-shadow: var(--shadow);
   white-space: nowrap;
-}
-
-/* the pin at the left of the head — its second row, on a phone: the choice opens rightward from it, on the screen */
-.panel-pin-choice.rightward {
-  left: var(--pin-left);
-  transform: none;
 }
 
 .panel-pin-choice button {
@@ -16275,6 +16263,17 @@ table.diff,
   background: var(--bg-elev);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.25);
   transform: translateX(-50%);
+}
+
+/* It covers the page, for its Escape to be told in sight, and takes no press: beside the switcher the page has them */
+.tab-switcher-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tab-switcher-layer > * {
+  pointer-events: auto;
 }
 
 /* Slid up from the bottom of a phone's screen: a sheet over a shade, the page under it */

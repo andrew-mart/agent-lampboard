@@ -6,6 +6,8 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // DOMPurify and the icons look for the DOM as their modules load: it is set up first
 Object.assign(globalThis, { window, document: window.document, NodeFilter: window.NodeFilter, Text: window.Text });
 const { createNotesView } = await import('../public/view/notes-view.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
 const { icon } = await import('../public/view/icons.js');
 
 /** @typedef {import('../public/model/notes.js').Note} Note */
@@ -76,7 +78,7 @@ function notesShown() {
     },
     // the session's desk: its name for the title, its panel under it (desk-view.js)
     desk: { label: Object.assign(window.document.createElement('button'), { className: 'desk-label', textContent: 'orders' }), panel: Object.assign(window.document.createElement('div'), { className: 'desk-panel' }) },
-  });
+  }, page.overlays);
   window.document.body.replaceChildren(view.element);
   view.show([todo, idea]);
   /** @param {string} selector @param {number} [at] */
@@ -141,7 +143,7 @@ test('notesView_Should_ShowNoteAsItsSource_AndBack_ByItsButton', () => {
   assert.deepEqual({ asSource, back: [editors[0]?.shown(), source.getAttribute('aria-pressed')], icon: source.innerHTML === icon('code').outerHTML }, { asSource: ['source', 'true'], back: ['preview', 'false'], icon: true });
 });
 
-// The bin asks first: ✓ removes the note, ✕ keeps it
+// The bin asks first: ✓ removes the note, ✕ keeps it, and either way there is nothing more to ask
 test('notesView_Should_RemoveNote_OnlyOnceConfirmed', () => {
   const { view, asked, element } = notesShown();
   const bin = element('.note-remove').innerHTML === icon('trash').outerHTML;
@@ -151,7 +153,30 @@ test('notesView_Should_RemoveNote_OnlyOnceConfirmed', () => {
   element('.note-remove').click();
   element('.note-confirm-remove').click();
 
-  assert.deepEqual({ bin, asked, notes: view.element.querySelectorAll('.note').length }, { bin: true, asked: [['remove', 'n2']], notes: 2 });
+  assert.deepEqual(
+    { bin, asked, asks: view.element.querySelector('.note-confirm-remove'), notes: view.element.querySelectorAll('.note').length },
+    { bin: true, asked: [['remove', 'n2']], asks: null, notes: 2 },
+  );
+});
+
+// Escape keeps the note, wherever the focus is, and its buttons are back; the page has nothing left to do, the agent at
+// work goes on. A press elsewhere answers nothing
+test('Escape keeps a note asked about and leaves the page as it is', () => {
+  const { asked, element } = notesShown();
+  const isAsked = () => window.document.querySelector('.note-confirm-remove') !== null;
+
+  page.press(element('.note-remove'));
+  page.press(window.document.body);
+  const pressedElsewhere = isAsked();
+  page.escape(window.document.body);
+  const onPage = isAsked();
+  page.press(element('.note-remove'));
+  page.escape();
+
+  assert.deepEqual(
+    { pressedElsewhere, onPage, onIt: isAsked(), focus: window.document.activeElement === element('.note-remove'), agentStopped: page.agentStopped(), asked },
+    { pressedElsewhere: true, onPage: false, onIt: false, focus: true, agentStopped: 0, asked: [] },
+  );
 });
 
 // A note set apart is marked by a note's icon on the left of its name — as the side panel has it open — telling it from

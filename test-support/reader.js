@@ -6,8 +6,10 @@
  * the page's styles, which jsdom does not apply.
  */
 const unseen = '[hidden], dialog:not([open]), .parked';
+/** What a session is shown in, and a terminal. */
+const partsOfPage = { feed: '.scroller', box: '.composer-input', outline: '.outline', terminal: '.terminal-pane' };
 /** What can be pressed. */
-const pressable = 'a, button, label, input, textarea, summary, [role="button"], [role="option"], [role="separator"]';
+const pressable = 'a, button, label, input, textarea, summary, [contenteditable="true"], [role="button"], [role="option"], [role="separator"]';
 
 /**
  * @param {{
@@ -33,14 +35,22 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     const { PointerEvent } = windowNow();
     target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType, clientX: at, clientY: at }));
   };
+  /** The cursor goes where a mouse is put down: into what takes it, or out of where it was. @param {HTMLElement} element */
+  const takeCursor = (element) => {
+    const { document, HTMLElement } = windowNow();
+    const before = document.activeElement;
+    element.focus();
+    if (document.activeElement === before && before !== element && before instanceof HTMLElement) before.blur();
+  };
   /** @param {Element} element */
   const press = async (element) => {
+    const { HTMLElement, MouseEvent } = windowNow();
     pointer('pointerdown', element);
+    // a page keeps the cursor where it is by having the mouse down for its own
+    const isLeft = element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    if (isLeft && element instanceof HTMLElement) takeCursor(element);
     pointer('pointerup', element);
-    if (element instanceof windowNow().HTMLElement) {
-      element.focus();
-      element.click();
-    }
+    if (element instanceof HTMLElement) element.click();
     await settled();
   };
   /**
@@ -84,14 +94,32 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     /**
      * What is named so pressed: a button, a link, a field — by the words on it, or its name on hover. In a row with
      * buttons of its own a button's name is the button's.
-     * @param {string} name @param {{ in?: string }} [where] - in: the selector of what holds it, for a name many have
+     * @param {string} name @param {{ in?: string, of?: string }} [where] - for a name many have; in: the selector of what
+     *   holds it; of: the message of the feed it belongs to
      */
-    async press(name, { in: holder = 'body' } = {}) {
-      const found = shown(pressable).filter((element) => namesOf(element).includes(name) && element.closest(holder) !== null);
+    async press(name, { in: holder = 'body', of: message } = {}) {
+      /** @param {Element} element */
+      const isOfMessage = (element) => message === undefined || messageOf(element) === message;
+      const found = shown(pressable).filter((element) => namesOf(element).includes(name) && element.closest(holder) !== null && isOfMessage(element));
       const innermost = found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
       const [only] = innermost;
       if (only === undefined || innermost.length > 1) throw new Error(`${innermost.length} things to press are named "${name}"`);
       await press(only);
+    },
+    /** The first picture in the feed pressed. */
+    async pressPicture() {
+      const [picture] = shown('.scroller img');
+      if (picture === undefined) throw new Error('The feed has no picture');
+      await press(picture);
+    },
+    /** One of the choices of a list that drops down, by the list's name. @param {string} choice @param {{ of: string }} list */
+    async choose(choice, { of: name }) {
+      const { HTMLSelectElement, Event } = windowNow();
+      const list = named(shown('select'), name);
+      if (!(list instanceof HTMLSelectElement)) throw new Error(`No list "${name}" to choose "${choice}" from`);
+      list.value = choice;
+      list.dispatchEvent(new Event('change', { bubbles: true }));
+      await settled();
     },
     /** A session chosen in the sidebar's list. @param {{ id: string, title: string | undefined }} session */
     async open({ id, title }) {
@@ -125,13 +153,13 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     },
     /** A key pressed and let go of, where the cursor is: "Enter", "F2", "Ctrl+Q". @param {string} name */
     async key(name) {
-      const { document, KeyboardEvent, HTMLDialogElement } = windowNow();
+      const { document, Event, KeyboardEvent, HTMLDialogElement } = windowNow();
       const cursor = document.activeElement ?? document.body;
       const { held, ...pressed } = keyOf(name);
       const isLeft = cursor.dispatchEvent(new KeyboardEvent('keydown', { ...pressed, bubbles: true, cancelable: true }));
-      // a key the page leaves to the browser: Escape closes a dialog there
+      // a key the page leaves to the browser: Escape closes a dialog there, unless the page would not have it
       const dialog = shown('dialog').at(-1);
-      if (name === 'Escape' && isLeft && dialog instanceof HTMLDialogElement) dialog.close();
+      if (name === 'Escape' && isLeft && dialog instanceof HTMLDialogElement && dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
       for (const key of [pressed.key, ...held]) cursor.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
       await settled();
     },
@@ -177,6 +205,8 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     tabs: () => texts('.herdr-chip'),
     /** The title over what the page shows. */
     title: () => texts('.session-head > .title').join(),
+    /** What stands under the title, each as often as it is there: a feed, a box, an outline — or a terminal. */
+    parts: () => Object.entries(partsOfPage).flatMap(([part, selector]) => shown(selector).map(() => part)),
     /** The messages of the session shown, in order: the prompts and the answers. */
     feed: () => texts('.scroller :is(.bubble-text, .md.answer)'),
     /** Those of them wholly in sight. */
@@ -223,6 +253,12 @@ function keyOf(name) {
  */
 function namesOf(element) {
   return [element, ...element.querySelectorAll('*')].map(textOf).concat(element.getAttribute('title') ?? [], element.getAttribute('aria-label') ?? []);
+}
+
+/** The words of the message of the feed something belongs to, none for what is of no message. @param {Element} element */
+function messageOf(element) {
+  const message = element.closest('.scroller [data-anchor]');
+  return message === null ? undefined : textOf(message);
 }
 
 /** The one of some elements known by a name, none of them maybe. @param {readonly Element[]} elements @param {string} name */

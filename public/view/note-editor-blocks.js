@@ -44,6 +44,9 @@ export async function mountBlocksEditor(host, { text, placeholder: words, onChan
     listen.blur(() => onBlur());
   });
   await crepe.create();
+  // ProseMirror keeps every Escape from the browser, with no use for one, and the page leaves alone an Escape an editor took
+  // (overlays.js): told that it is dealt with, it lets it by. The menus of the blocks hear theirs before it
+  view().setProps({ handleDOMEvents: { keydown: (_view, event) => event.key === 'Escape' } });
   // a link Ctrl+clicked opens what it names; a plain click puts the cursor in it
   host.addEventListener(
     'mousedown',

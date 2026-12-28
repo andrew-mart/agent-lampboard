@@ -1,11 +1,15 @@
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 // The icons are drawn when their module loads: the DOM is set up before it.
 Object.assign(globalThis, { window, document: window.document });
-const { inlineImage } = await import('../public/view/picture.js');
+const { inlineImage, showPicturesPressed } = await import('../public/view/picture.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
+showPicturesPressed(page.overlays);
+beforeEach(() => window.document.body.replaceChildren());
 
 const url = '/api/image?session=3f2c9a50-1111-4222-8333-944455556666&at=120&n=0';
 
@@ -23,24 +27,39 @@ const viewer = () => window.document.querySelector('.image-viewer');
 // size, and a click beside it closes the view
 test('inlineImage_Should_OpenPictureOverPage_ShowItsOwnSizeOnClick_And_CloseOnClickBeside', () => {
   pictureInFeed().click();
-  const shown = viewer()?.querySelector('img')?.getAttribute('src');
-  viewer()?.querySelector('img')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const shown = viewer()?.querySelector('img')?.src;
+  page.press(viewer()?.querySelector('img'));
   const ownSize = viewer()?.classList.contains('own-size');
-  viewer()?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  page.press(viewer());
 
-  assert.deepEqual({ shown, ownSize, open: viewer() !== null }, { shown: url, ownSize: true, open: false });
+  assert.deepEqual({ shown, ownSize, open: viewer() !== null }, { shown: `http://localhost${url}`, ownSize: true, open: false });
 });
 
-// Esc closes the picture alone: the page's own Esc — closing the file panel or a drawer — waits for the next one
-test('inlineImage_Should_ClosePictureWithEscape_WithoutPageHearingIt', () => {
-  /** @type {string[]} */
-  const heard = [];
-  const listener = (/** @type {KeyboardEvent} */ event) => heard.push(event.key);
-  window.document.addEventListener('keydown', listener);
-  pictureInFeed().click();
+test('A picture of the page\'s own, an agent\'s mark, shows nothing at a press', () => {
+  const mark = window.document.createElement('img');
+  mark.src = '/assets/mark.svg';
+  window.document.body.append(mark);
 
-  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  window.document.removeEventListener('keydown', listener);
+  page.press(mark);
 
-  assert.deepEqual({ open: viewer() !== null, heard }, { open: false, heard: [] });
+  assert.equal(viewer(), null);
+});
+
+// Esc closes the picture alone, wherever the focus went meanwhile: the page's own Esc — closing the file panel or a
+// drawer, stopping the agent — waits for the next one. The focus goes back where it was
+test('inlineImage_Should_ClosePictureWithEscape_WithThePageLeftAsItIs', () => {
+  const box = window.document.createElement('textarea');
+  window.document.body.append(box);
+  const picture = pictureInFeed();
+
+  box.focus();
+  picture.click();
+  const opened = window.document.activeElement === viewer()?.querySelector('.image-viewer-close');
+  page.escape();
+  const closed = { open: viewer() !== null, focus: window.document.activeElement === box };
+  picture.click();
+  box.focus();
+  page.escape();
+
+  assert.deepEqual({ opened, closed, again: viewer() !== null, agentStopped: page.agentStopped() }, { opened: true, closed: { open: false, focus: true }, again: false, agentStopped: 0 });
 });

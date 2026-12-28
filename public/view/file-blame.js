@@ -21,8 +21,9 @@ const quickMs = 300;
 
 /**
  * @param {{ body: HTMLElement }} parts — body: the panel's, the file's code drawn in it
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createFileBlame({ body }) {
+export function createFileBlame({ body }, overlays) {
   /** @typedef {{ run: BlamedRun, element: HTMLElement }} RunBeside */
   /** The column beside the code — none of its runs yet while git is at work; line: the one marked in the file. */
   /** @type {{ column: HTMLElement, code: HTMLElement, line: number | undefined, runs: readonly RunBeside[] } | undefined} */
@@ -32,19 +33,16 @@ export function createFileBlame({ body }) {
   /** The lines whose commit is shown under the code. */
   /** @type {HTMLElement | undefined} */
   let chosen;
-  const card = createBlameCard({ onClose: () => closeCommit() });
-  /** @returns {boolean} — whether there was a commit to put away */
-  const closeCommit = () => {
-    const open = chosen !== undefined;
-    chosen?.classList.remove('chosen');
-    chosen = undefined;
-    card.hide();
-    return open;
-  };
+  const card = createBlameCard({
+    onClosed: () => {
+      chosen?.classList.remove('chosen');
+      chosen = undefined;
+    },
+  }, overlays);
   /** The blame gone, with the file or before it. */
   const leave = () => {
     asking.abort();
-    closeCommit();
+    card.hide();
     resizes.disconnect();
     shown?.column.remove();
     shown = undefined;
@@ -100,7 +98,7 @@ export function createFileBlame({ body }) {
   const pressable = (run, path, commit) => {
     run.addEventListener('click', () => {
       const again = chosen === run;
-      closeCommit();
+      card.hide();
       if (again) return;
       chosen = run;
       run.classList.add('chosen');
@@ -114,7 +112,6 @@ export function createFileBlame({ body }) {
   return {
     /** Under the code: the commit behind the lines pressed. */
     card: card.element,
-    closeCommit,
     leave,
     hide,
     /**

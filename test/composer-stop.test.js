@@ -12,10 +12,11 @@ const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 /**
  * The box of a session in a herdr pane, Claude busy in it or not; Esc pressed in the box and then asked of the page.
  * @param {'busy' | 'idle'} status
+ * @param {{ repeat?: boolean }} [how] repeat — Esc held down, the browser presses it again
  * @returns {Promise<{ fromBox: string[], fromPage: boolean, pageGotIt: boolean }>} — fromBox: what the box asked the
  *   viewer to do; fromPage: whether the page's Esc stopped Claude; pageGotIt: whether the box's Esc reached the page
  */
-async function escapeWhile(status) {
+async function escapeWhile(status, { repeat = false } = {}) {
   /** @type {string[]} */
   const asked = [];
   Object.assign(globalThis, {
@@ -36,7 +37,7 @@ async function escapeWhile(status) {
     if (event.key === 'Escape') pageGotIt = true;
   };
   window.document.addEventListener('keydown', page);
-  box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', repeat, bubbles: true }));
   window.document.removeEventListener('keydown', page);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const fromBox = asked.filter((path) => path === '/api/interrupt');
@@ -54,4 +55,9 @@ test('composer_Should_StopClaudeOnEscape_WhileItWorks_LeavingThePageAsItIs', asy
     { fromBox: ['/api/interrupt'], fromPage: true, pageGotIt: false },
     { fromBox: [], fromPage: false, pageGotIt: false },
   ]);
+});
+
+// Held down after it closed a menu over the page, or the commands offered in the box, Esc comes to the box again and again
+test('An Escape held down in the box does not stop Claude', async () => {
+  assert.deepEqual((await escapeWhile('busy', { repeat: true })).fromBox, []);
 });

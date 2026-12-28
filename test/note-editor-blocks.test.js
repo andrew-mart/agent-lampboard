@@ -70,3 +70,17 @@ test('noteEditorBlocks_Should_HaveNothingToUndo_OnceGivenNoteAsItCameAgain', asy
 
   assert.deepEqual(given, { text: '# Plan from the phone', undo: false });
 });
+
+// ProseMirror keeps every Escape from the browser, and the page takes a key kept from it for one an editor had a use for: the
+// side panel would never go away from a note. The blocks have none — but for their menus, which take the key themselves
+test('Escape pressed in the blocks is left to the page, Enter is theirs', async () => {
+  const { editor } = await noteIn('# Plan');
+  const blocks = window.document.querySelector('.ProseMirror');
+  /** Whether the editor kept a key from the browser. @param {string} key @param {number} keyCode */
+  const keeps = (key, keyCode) => !blocks?.dispatchEvent(new window.KeyboardEvent('keydown', { key, keyCode, bubbles: true, cancelable: true }));
+
+  const kept = { Escape: keeps('Escape', 27), Enter: keeps('Enter', 13) };
+  editor.destroy();
+
+  assert.deepEqual(kept, { Escape: false, Enter: true });
+});

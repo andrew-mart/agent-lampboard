@@ -6,6 +6,8 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // the icons are drawn as their module loads: the DOM is set up first
 Object.assign(globalThis, { window, document: window.document });
 const { createPathOpener } = await import('../public/view/path-opener.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const around = pageAround(window);
 
 /** @typedef {import('../public/model/browse.js').Browsed} Browsed */
 
@@ -44,7 +46,7 @@ async function opener({ given = ['/srv/projects', '/srv/notes'], elsewhere = Pro
     openFolder: (path) => void opened.push(path),
     iconOf: () => window.document.createElement('span'),
     byTouch: () => byTouch,
-  });
+  }, around.overlays);
   window.document.body.replaceChildren(button, element);
   await settled();
   const field = element.querySelector('input');
@@ -186,31 +188,27 @@ test('A file completed by Tab waits for Enter; with nothing to complete Tab goes
   assert.deepEqual({ completed, opened: page.opened, passed }, { completed: ['/srv/projects/shop/README.md', 0], opened: [{ path: '/srv/projects/shop/README.md', line: undefined, endLine: undefined }], passed: true });
 });
 
-// The page's own Escape stops the agent. Selecting the path by a mouse let go past the edge is no press beside it
-test('Escape, × and a press beside it put it away, the page hearing nothing of that Escape', async () => {
+// The page's own Escape stops the agent. Selecting the path by a mouse let go past the edge is no press beside it. In Safari a
+// button has no focus as it is pressed, and gets it back all the same
+test('Escape, × and a press beside it put it away, the focus going back and the agent at work as it was', async () => {
   const page = await opener();
-  let heard = 0;
-  window.document.body.addEventListener('keydown', () => heard++);
-  /** @param {Element} from @param {Element} to */
-  const drag = (from, to) => {
-    from.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
-    to.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  };
   /** @param {() => void} act */
-  const openAfter = (act) => {
-    page.button.click();
+  const after = (act) => {
+    around.press(page.button, { takesFocus: false });
     act();
-    return page.isOpen();
+    return { open: page.isOpen(), focus: window.document.activeElement === page.button ? 'button' : window.document.activeElement === page.field ? 'field' : 'lost' };
   };
 
-  const open = {
-    escape: openAfter(() => window.document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))),
-    cross: openAfter(() => page.element.querySelector('.path-opener-close')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))),
-    beside: openAfter(() => drag(page.element, page.element)),
-    selecting: openAfter(() => drag(page.field, page.element)),
+  const states = {
+    escape: after(() => around.escape()),
+    escapeBehindIt: after(() => around.escape(window.document.body)),
+    cross: after(() => around.press(page.element.querySelector('.path-opener-close'))),
+    beside: after(() => around.press(page.element)),
+    selecting: after(() => around.press(page.field, { letGoOn: page.element })),
   };
 
-  assert.deepEqual({ open, heard }, { open: { escape: false, cross: false, beside: false, selecting: true }, heard: 0 });
+  const away = { open: false, focus: 'button' };
+  assert.deepEqual({ ...states, agentStopped: around.agentStopped() }, { escape: away, escapeBehindIt: away, cross: away, beside: away, selecting: { open: true, focus: 'field' }, agentStopped: 0 });
 });
 
 test('A viewer given no folders has no button for it', async () => {

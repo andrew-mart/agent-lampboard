@@ -71,14 +71,15 @@ const aheadFolders = 40;
 
 /**
  * @param {ProjectSource} source
- * @param {() => void} [onChosen] what is chosen in the tree changed: a folder clicked, a file shown
+ * @param {() => void} onChosen what is chosen in the tree changed: a folder clicked, a file shown
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, actions: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined, showName: (asked: NameAsked, found: NameFound) => () => void, select: (path: string) => void, chosen: () => { path: string, kind: 'folder' | 'file' } }}
  *   — actions: the download and the upload, to stand over the tree; reload: the tree read again, and the search done again; summary: the project's folder, for the panel's header;
  *   showName: a name looked up in a file's code, in place of a search's matches — where it is defined and used; what it
  *   returns puts back the search it took the place of; select: the file shown beside the tree, marked in it; chosen: what is chosen in the project — a folder
  *   clicked, the file shown — else the project's folder
  */
-export function createProjectView({ root, listFolder, search, lookUp, openFile, iconOf, transfer, order }, onChosen = () => undefined) {
+export function createProjectView({ root, listFolder, search, lookUp, openFile, iconOf, transfer, order }, onChosen, overlays) {
   const separator = root.includes('\\') ? '\\' : '/';
   const field = h('input', { className: 'project-query', attrs: { type: 'search', placeholder: 'Search the project', 'aria-label': 'Search the project', enterkeyhint: 'search', autocomplete: 'off', spellcheck: 'false' } });
   const caseToggle = toggle('Aa', 'Match case');
@@ -201,18 +202,37 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
     told.replaceChildren(words);
   };
   /**
+   * A question about a file in the line under the search, until one of its choices is pressed or Escape leaves it. The
+   * first of what is to press or to fill in has the focus.
+   * @param {readonly Node[]} question @param {() => void} onEscape
+   */
+  const ask = (question, onEscape) => {
+    told.replaceChildren(...question);
+    overlays.open(told, {
+      closesOn: 'escape',
+      onClose: (by) => {
+        if (by === 'escape') onEscape();
+      },
+    });
+    const first = told.querySelector('button, input');
+    if (first instanceof window.HTMLElement) first.focus();
+  };
+  /**
    * A choice of what to do with a file whose name is there, the answer once one is pressed.
    * @param {string} words @param {string} title @param {string} className @param {() => void} answer
    */
   const choice = (words, title, className, answer) => {
     const button = h('button', { className: `project-transfer-choice ${className}`, text: words, title, attrs: { type: 'button' } });
-    button.addEventListener('click', answer);
+    button.addEventListener('click', () => {
+      overlays.close(told);
+      answer();
+    });
     return button;
   };
   /**
-   * What to do with a file whose name is there already: replace the file there, or keep it and skip this one. A name
-   * told from the one there only by its case — on Windows, on a Mac — names the file replaced as chosen: as it was
-   * there, or as it came.
+   * What to do with a file whose name is there already: replace the file there, or keep it and skip this one, as Escape
+   * does too. A name told from the one there only by its case — on Windows, on a Mac — names the file replaced as chosen:
+   * as it was there, or as it came.
    * @param {string} name — the file's @param {string} there — the name the folder holds it by @param {string} folder
    * @returns {Promise<UploadAnswer>}
    */
@@ -221,18 +241,20 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
       /** @param {string} words @param {string} named */
       const replaceAs = (words, named) => choice(words, `Replace the ${there} there with this one, named ${named}`, 'project-transfer-replace', () => answer({ kind: 'upload', name: named, existing: 'replace' }));
       const replace = there === name ? [replaceAs('Replace', name)] : [replaceAs(there, there), replaceAs(name, name)];
-      const skip = choice('Skip', `Keep the ${there} there, and not upload this one`, 'project-transfer-skip', () => answer({ kind: 'skip' }));
-      const rename = choice('Rename', 'Upload this one under another name', 'project-transfer-rename', () => void askName(name, folder, skip).then((named) => answer({ kind: 'upload', name: named, existing: 'keep' })));
+      const skipIt = () => answer({ kind: 'skip' });
+      const skip = choice('Skip', `Keep the ${there} there, and not upload this one`, 'project-transfer-skip', skipIt);
+      const rename = choice('Rename', 'Upload this one under another name', 'project-transfer-rename', () => {
+        void askName(name, folder, skip).then((named) => (named === undefined ? askWhat() : answer({ kind: 'upload', name: named, existing: 'keep' })));
+      });
       const question = there === name ? `Replace ${name} in ${pathLabel(folder)}?` : `Replace ${there} in ${pathLabel(folder)}, named:`;
-      told.hidden = false;
-      told.replaceChildren(h('span', { className: 'project-transfer-question', text: question }), ...replace, rename, skip);
-      replace[0]?.focus();
+      const askWhat = () => ask([h('span', { className: 'project-transfer-question', text: question }), ...replace, rename, skip], skipIt);
+      askWhat();
     });
   /**
    * The name to upload a file under instead, the one it came by offered to change: the name once Upload or Enter is
    * pressed.
    * @param {string} name @param {string} folder @param {HTMLElement} skip — the file skipped instead
-   * @returns {Promise<string>}
+   * @returns {Promise<string | undefined>} — none: Escape, back to what was asked before
    */
   const askName = (name, folder, skip) =>
     new Promise((answer) => {
@@ -240,11 +262,10 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
       field.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter') return;
         event.preventDefault();
-        answer(field.value);
+        upload.click();
       });
       const upload = choice('Upload', 'Upload it under this name', 'project-transfer-upload', () => answer(field.value));
-      told.replaceChildren(h('span', { className: 'project-transfer-question', text: `Upload ${name} into ${pathLabel(folder)} as` }), field, upload, skip);
-      field.focus();
+      ask([h('span', { className: 'project-transfer-question', text: `Upload ${name} into ${pathLabel(folder)} as` }), field, upload, skip], () => answer(undefined));
       // the name before its extension, to type over
       field.setSelectionRange(0, name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length);
     });

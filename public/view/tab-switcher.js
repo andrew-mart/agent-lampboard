@@ -23,10 +23,11 @@ const wheelPage = 800;
  * @param {{ entries: () => readonly SwitcherEntry[], open: (place: Opened) => void, rowOf: (entry: SwitcherEntry) => HTMLElement }} parts
  *   — entries: the tabs as they were opened, the latest first — the one open now first; open: a tab switched to; rowOf:
  *   a tab's row as the session list draws it
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, openFromBottom: () => void }} — element: the switcher and, slid up from the bottom, the
  *   shade over the page beside it
  */
-export function createTabSwitcher({ entries, open, rowOf }) {
+export function createTabSwitcher({ entries, open, rowOf }, overlays) {
   const list = h('ol', { className: 'tab-switcher-list', attrs: { role: 'listbox', 'aria-label': 'Recent tabs' } });
   const shade = h('div', { className: 'tab-switcher-shade' });
   const panel = h('div', { className: 'tab-switcher', attrs: { role: 'dialog', 'aria-label': 'Switch tabs' } }, [h('div', { className: 'tab-switcher-title', text: 'Recent tabs' }), list]);
@@ -49,20 +50,26 @@ export function createTabSwitcher({ entries, open, rowOf }) {
     );
     list.children[marked]?.scrollIntoView?.({ block: 'nearest' });
   };
-  const hide = () => {
-    showing = undefined;
-    element.hidden = true;
-    element.classList.remove('from-bottom');
-    list.replaceChildren();
+  const hide = () => overlays.close(element);
+  /** @param {readonly SwitcherEntry[]} tabs @param {number} marked */
+  const show = (tabs, marked) => {
+    showing = { tabs, marked };
+    wheeled = 0;
+    overlays.open(element, {
+      onClose: () => {
+        showing = undefined;
+        element.classList.remove('from-bottom');
+        list.replaceChildren();
+      },
+    });
+    draw();
   };
   shade.addEventListener('click', hide);
   /** Slid up from the bottom of a phone's screen: the tabs as they were opened, the one opened before marked. */
   const openFromBottom = () => {
     const tabs = entries();
-    showing = { tabs, marked: Math.min(1, tabs.length - 1) };
     element.classList.add('from-bottom');
-    element.hidden = false;
-    draw();
+    show(tabs, Math.min(1, tabs.length - 1));
   };
   /** @param {number} at */
   const choose = (at) => {
@@ -88,10 +95,7 @@ export function createTabSwitcher({ entries, open, rowOf }) {
         if (tabs.length < 2) return;
         event.preventDefault();
         event.stopPropagation();
-        showing = { tabs, marked: event.shiftKey ? tabs.length - 1 : 1 };
-        wheeled = 0;
-        element.hidden = false;
-        draw();
+        show(tabs, event.shiftKey ? tabs.length - 1 : 1);
         return;
       }
       /** @type {Readonly<Record<string, () => void>>} */
@@ -100,7 +104,6 @@ export function createTabSwitcher({ entries, open, rowOf }) {
         ArrowDown: () => move(1),
         ArrowUp: () => move(-1),
         Enter: () => choose(showing?.marked ?? 0),
-        Escape: hide,
       };
       const action = keys[event.key];
       if (action === undefined) return;
