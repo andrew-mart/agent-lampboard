@@ -57,6 +57,42 @@ test('type_Should_TypeKeysInOrder_TheOnesTypedMeanwhileTogether', async () => {
   assert.deepEqual(outcomes, [{ ok: true }, { ok: true }, { ok: true }]);
 });
 
+// A phone's line holds a request up long after the page has given it up, and its reader typed on: typed then, "rm -rf *" and
+// its Enter would find another folder
+test('Keys that come after later ones of the same page terminal are not typed', async () => {
+  const fake = fakePane();
+  const terminals = terminalsOf(fake);
+  const [phone, computer] = [(/** @type {number} */ turn) => ({ typist: 'phone', turn }), (/** @type {number} */ turn) => ({ typist: 'computer', turn })];
+
+  const outcomes = [
+    await terminals.type(pane, 'a', phone(1)),
+    await terminals.type(pane, 'c', phone(3)),
+    await terminals.type(pane, 'b', phone(2)),
+    await terminals.type(pane, 'c', phone(3)),
+    await terminals.type(pane, 'd', computer(1)),
+    await terminals.type(pane, 'e', phone(4)),
+    // a page loaded before they said where they stand
+    await terminals.type(pane, 'f'),
+  ];
+
+  assert.deepEqual(fake.typed, ['a', 'c', 'd', 'e', 'f']);
+  assert.deepEqual(outcomes.map((outcome) => (outcome.ok ? 'typed' : outcome.error)), ['typed', 'typed', 'overtaken', 'overtaken', 'typed', 'typed', 'typed']);
+});
+
+test('Where the keys of a page terminal stand is known as long as it is typed in, however many others there are', async () => {
+  const fake = fakePane();
+  const terminals = terminalsOf(fake);
+  const late = [];
+
+  for (let turn = 2; turn < 6; turn += 1) {
+    await terminals.type(pane, 'a', { typist: 'phone', turn });
+    for (let other = 0; other < 150; other += 1) await terminals.type(pane, '.', { typist: `another ${turn} ${other}`, turn: 1 });
+    late.push((await terminals.type(pane, 'late', { typist: 'phone', turn: turn - 1 })).ok);
+  }
+
+  assert.deepEqual(late, [false, false, false, false]);
+});
+
 // Ctrl+Space gives a lone NUL, which cannot go in a program's arguments: it is dropped, and typing goes on
 test('type_Should_GoOnTyping_AfterKeysThatAreOnlyNul', async () => {
   const fake = fakePane();

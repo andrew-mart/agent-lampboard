@@ -55,7 +55,7 @@ test('pollWhileShown_Should_AskAgainOnlyAWhileAfterTheAnswerCame_NeverTwiceAtOnc
   const shown = pageAt('visible');
   /** @type {number[]} */
   const asked = [];
-  /** @type {(() => void)[]} */
+  /** @type {((answer: undefined) => void)[]} */
   const answers = [];
   pollWhileShown(shown.page, {
     ask: () => {
@@ -68,12 +68,12 @@ test('pollWhileShown_Should_AskAgainOnlyAWhileAfterTheAnswerCame_NeverTwiceAtOnc
 
   shown.pass(3000);
   shown.pass(3000);
-  answers.shift()?.();
+  answers.shift()?.(undefined);
   await settled();
   shown.pass(2999);
   const beforeItsTime = asked.length;
   shown.pass(1);
-  answers.shift()?.();
+  answers.shift()?.(undefined);
   await settled();
   shown.pass(3000);
 
@@ -164,7 +164,7 @@ test('pollWhileShown_Should_AskAtOnceWhenPoked_AndOnceMoreAfterAnAnswerPokedMean
   const shown = pageAt('visible');
   /** @type {number[]} */
   const asked = [];
-  /** @type {(() => void)[]} */
+  /** @type {((answer: undefined) => void)[]} */
   const answers = [];
   const poll = pollWhileShown(shown.page, {
     ask: () => {
@@ -181,13 +181,227 @@ test('pollWhileShown_Should_AskAtOnceWhenPoked_AndOnceMoreAfterAnAnswerPokedMean
   poll.poke();
   poll.poke();
   shown.pass(500);
-  answers.shift()?.();
+  answers.shift()?.(undefined);
   await settled();
-  answers.shift()?.();
+  answers.shift()?.(undefined);
   await settled();
   shown.pass(59_999);
   const beforeItsTime = asked.length;
   shown.pass(1);
 
   assert.deepEqual({ asked, beforeItsTime }, { asked: [5000, 6000, 66_000], beforeItsTime: 2 });
+});
+
+/**
+ * A poll of a page in sight, each of its asks answered by the test, a piece of the answer first if it likes, and what the page
+ * was told; asked: when, by its clock.
+ * @param {ReturnType<typeof pageAt>} shown
+ */
+function pollByHand(shown) {
+  /** @type {{ at: number, signal: AbortSignal, piece: () => void, answer: (answer: string) => Promise<void> }[]} */
+  const asked = [];
+  /** @type {(string | undefined)[]} */
+  const told = [];
+  /** @type {import('../public/view/polling.js').Ask<string>} */
+  const ask = ({ signal, onPiece }) =>
+    new Promise((resolve) => {
+      const answer = async (/** @type {string} */ words) => {
+        resolve(words);
+        await settled();
+      };
+      asked.push({ at: shown.now(), signal, piece: onPiece, answer });
+    });
+  const poll = pollWhileShown(shown.page, { ask, told: (answer) => void told.push(answer), everyMs: 60_000, first: 'now' });
+  return { poll, asked, told };
+}
+
+test('What comes late of an ask given up changes nothing of the next one', async () => {
+  const shown = pageAt('visible');
+  const { asked, told } = pollByHand(shown);
+  shown.pass(20_000);
+
+  asked[0]?.piece();
+  shown.pass(19_000);
+  asked[1]?.piece();
+  shown.pass(2000);
+  await asked[1]?.answer('in time');
+
+  assert.deepEqual([asked.length, told], [2, [undefined, 'in time']]);
+});
+
+test('An ask not answered in a while is given up: the page is told so and asks anew at once, what comes late not told', async () => {
+  const shown = pageAt('visible');
+  const { asked, told } = pollByHand(shown);
+
+  shown.pass(19_999);
+  const waiting = asked.length;
+  shown.pass(1);
+  await asked[0]?.answer('late');
+  await asked[1]?.answer('in time');
+  shown.pass(60_000);
+
+  assert.equal(waiting, 1);
+  assert.deepEqual(asked.map(({ at, signal }) => [at, signal.aborted]), [[0, true], [20_000, false], [80_000, false]]);
+  assert.deepEqual(told, [undefined, 'in time']);
+});
+
+// The whole list of the sessions takes minutes on a slow line, and comes all the while
+test('An answer is waited for as long as more of it comes, and given up once nothing more has come in a while', async () => {
+  const shown = pageAt('visible');
+  const { asked, told } = pollByHand(shown);
+
+  for (let pieces = 0; pieces < 5; pieces += 1) {
+    shown.pass(19_000);
+    asked[0]?.piece();
+  }
+  await asked[0]?.answer('slow');
+  shown.pass(60_000);
+  shown.pass(19_000);
+  asked[1]?.piece();
+  shown.pass(19_999);
+  const waiting = asked.length;
+  shown.pass(1);
+
+  assert.deepEqual([waiting, asked.length], [2, 3]);
+  assert.deepEqual(told, ['slow', undefined]);
+});
+
+test('Come back to with an ask on its way, the page asks anew at once: that one may have been lost, and its answer is not told', async () => {
+  const shown = pageAt('visible');
+  const { asked, told } = pollByHand(shown);
+
+  shown.show('hidden');
+  shown.pass(5000);
+  shown.show('visible');
+  await asked[1]?.answer('anew');
+  await asked[0]?.answer('late');
+
+  assert.deepEqual(asked.map(({ at, signal }) => [at, signal.aborted]), [[0, true], [5000, false]]);
+  assert.deepEqual(told, ['anew']);
+});
+
+// The viewer may be there all the same: a phone put away lost the request, not the viewer
+test('An ask given up out of sight tells nothing, and the next one waits until the page is come back to', async () => {
+  const shown = pageAt('visible');
+  const { asked, told } = pollByHand(shown);
+
+  shown.show('hidden');
+  shown.pass(300_000);
+  const away = [asked.length, told.length];
+  shown.show('visible');
+
+  assert.deepEqual([away, asked.length, told], [[1, 0], 2, []]);
+});
+
+// On a slow line all that has come of it would come once more
+test('Come back to with a part of an answer there, the page waits a moment for more, and asks anew after it: it may be old by then', async () => {
+  const shown = pageAt('visible');
+  const { asked, told } = pollByHand(shown);
+  asked[0]?.piece();
+
+  shown.show('hidden');
+  shown.pass(1500);
+  shown.show('visible');
+  shown.pass(2999);
+  asked[0]?.piece();
+  shown.pass(19_000);
+  await asked[0]?.answer('slow');
+
+  assert.deepEqual([asked.map(({ at }) => at), told], [[0, 23_499], ['slow']]);
+});
+
+test('With nothing more coming in that moment the page asks anew, telling nothing: that one may have been lost', async () => {
+  const shown = pageAt('visible');
+  const { asked, told } = pollByHand(shown);
+  asked[0]?.piece();
+
+  shown.show('hidden');
+  shown.pass(1500);
+  shown.show('visible');
+  shown.pass(2999);
+  const waiting = asked.length;
+  shown.pass(1);
+  await asked[0]?.answer('late');
+
+  assert.deepEqual([waiting, asked.map(({ at, signal }) => [at, signal.aborted]), told], [1, [[0, true], [4500, false]], []]);
+});
+
+test('Put away again within that moment, the page asks nothing until it is come back to', async () => {
+  const shown = pageAt('visible');
+  const { asked } = pollByHand(shown);
+  asked[0]?.piece();
+
+  shown.show('hidden');
+  shown.show('visible');
+  shown.show('hidden');
+  shown.pass(60_000);
+  const away = asked.length;
+  shown.show('visible');
+
+  assert.deepEqual([away, asked.length], [1, 2]);
+});
+
+test('A look asks out of sight too, after the ask on its way, and is done once its own answer is told', async () => {
+  const shown = pageAt('visible');
+  const { poll, asked, told } = pollByHand(shown);
+  shown.show('hidden');
+  /** @type {unknown[]} */
+  const done = [];
+
+  void poll.look().then(() => done.push([...told]));
+  await asked[0]?.answer('before the change');
+  const meanwhile = [...done];
+  await asked[1]?.answer('after it');
+  void poll.look().then(() => done.push([...told]));
+  await asked[2]?.answer('again');
+
+  assert.deepEqual([meanwhile, done], [[], [['before the change', 'after it'], ['before the change', 'after it', 'again']]]);
+});
+
+test('A look is done with the next answer, though its ask is given up as the page is come back to', async () => {
+  const shown = pageAt('visible');
+  const { poll, asked } = pollByHand(shown);
+  await asked[0]?.answer('first');
+  let isDone = false;
+
+  void poll.look().then(() => (isDone = true));
+  shown.show('hidden');
+  shown.show('visible');
+  await asked[1]?.answer('late');
+  const early = isDone;
+  await asked[2]?.answer('anew');
+
+  assert.deepEqual([early, isDone], [false, true]);
+});
+
+test('Stopped, a poll gives up the ask on its way, tells nothing of it and asks no more', async () => {
+  const shown = pageAt('visible');
+  const { poll, asked, told } = pollByHand(shown);
+
+  poll.stop();
+  poll.poke();
+  await asked[0]?.answer('late');
+  shown.pass(120_000);
+
+  assert.deepEqual([asked.map(({ signal }) => signal.aborted), told], [[true], []]);
+});
+
+test('A poll goes on after an answer that broke what it was told to, and says so on the console', async (t) => {
+  const complaints = t.mock.method(console, 'error', () => undefined);
+  const shown = pageAt('visible');
+  let asked = 0;
+  pollWhileShown(shown.page, {
+    ask: async () => (asked += 1),
+    told() {
+      throw new Error('it cannot be drawn');
+    },
+    everyMs: 1000,
+    first: 'now',
+  });
+
+  await settled();
+  shown.pass(1000);
+  await settled();
+
+  assert.deepEqual([asked, complaints.mock.callCount()], [2, 2]);
 });

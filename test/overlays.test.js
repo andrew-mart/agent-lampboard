@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
 import { JSDOM } from 'jsdom';
+import { stillHeld } from '../test-support/still-held.js';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
@@ -709,7 +708,6 @@ test('What is open in a view taken out of the page is open still as the view com
 // is not to be held by what was open there
 test('A view let go of takes along what was open in it', async (t) => {
   const page = emptyPage(t);
-  setFlagsFromString('--expose-gc');
   /** @type {WeakRef<object>[]} */
   const sessions = [];
   const leaveOneWithDesksOpen = () => {
@@ -721,11 +719,7 @@ test('A view let go of takes along what was open in it', async (t) => {
   };
   for (let session = 0; session < 5; session++) leaveOneWithDesksOpen();
 
-  // what a turn of the event loop has looked at is held until its end
-  await new Promise((resolve) => setImmediate(resolve));
-  runInNewContext('gc')();
-
-  assert.equal(sessions.filter((session) => session.deref() !== undefined).length, 0);
+  assert.equal(await stillHeld(sessions), 0);
 });
 
 // A row drawn anew takes along what was open in it, and who opened it is not told of it at a press later: a list drawn anew

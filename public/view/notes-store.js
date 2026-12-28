@@ -3,7 +3,7 @@
 // device, sees the same ones. The history of their changes is read from the viewer too; a step of it undone is a change as
 // any other.
 import { newId } from '../model/new-id.js';
-import { changeNotes, joinNoteChanges, parseNotes, withName } from '../model/notes.js';
+import { changeNotes, joinNoteChanges, markOf, parseNotes, withName } from '../model/notes.js';
 import { parseSteps, undoStep } from '../model/notes-history.js';
 import { answerMs, askViewer, refusalIn, tellViewer } from './ask-viewer.js';
 import { createViewerStore } from './viewer-store.js';
@@ -12,8 +12,8 @@ import { createViewerStore } from './viewer-store.js';
  * @typedef {import('../model/notes.js').Note} Note
  * @typedef {import('../model/notes.js').NoteChange} NoteChange
  * @typedef {import('../model/notes-history.js').NoteStep} NoteStep
- * @typedef {'moved' | 'refused' | 'no-answer'} NoteMoved — what came of putting a note on another desk; no-answer: it may
- *   have been moved all the same
+ * @typedef {'moved' | 'unsaved' | 'refused' | 'viewer-failed' | 'no-answer'} NoteMoved — what came of putting a note on
+ *   another desk; unsaved: what was written in it waits to be saved here; no-answer: it may have been moved all the same
  */
 
 /**
@@ -28,8 +28,8 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     parse: parseNotes,
     apply: changeNotes,
     join: joinNoteChanges,
-    // removed on another device, or another desk taken up there: the viewer keeps nothing of what is written in it
-    lost: (list, change) => (change.action === 'edit' && !list.some(({ id }) => id === change.id) ? 'The note is not on this desk any more.' : undefined),
+    elsewhere: (list, change) =>
+      change.action === 'edit' && 'apart' in change && list.some(({ id }) => id === change.apart.id) ? 'The note was changed meanwhile: what you wrote is a note of its own.' : undefined,
   });
   notes.onChange(onChange);
   /** @param {NoteChange} change */
@@ -53,21 +53,18 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
       return id;
     },
     /**
-     * A note's new text, and the name it has now — a blank one none, its first line then naming it; no name given, the
-     * name as it was: the note was edited where its name is not shown.
-     * @param {string} id @param {string} text @param {string} [name]
+     * Words written in a note. If it says something else by the time the viewer hears of them, or is gone, they are a note of
+     * their own, shown and named as this one is.
+     * @param {string} id @param {import('./save-as-typed.js').Written} written
      */
-    edit(id, text, name) {
-      void change({ action: 'edit', id, text, ...(name === undefined ? {} : { name }) });
+    edit(id, { text, over }) {
+      const { shown, name } = notes.now().find((note) => note.id === id) ?? { shown: 'inline', name: undefined };
+      const apart = { id: newId(), at: new Date().toISOString(), shown, ...(name === undefined ? {} : { name }) };
+      void change({ action: 'edit', id, text, over: markOf(over), apart });
     },
-    /**
-     * A note's new name — a blank one none, its first line then naming it — its text as it stands; a note removed
-     * meanwhile is renamed nothing.
-     * @param {string} id @param {string} name
-     */
+    /** A note's new name, a blank one none: its first line then names it. @param {string} id @param {string} name */
     rename(id, name) {
-      const note = notes.now().find((one) => one.id === id);
-      if (note !== undefined) void change({ action: 'edit', id, text: note.text, name });
+      void change({ action: 'name', id, name });
     },
     /** @param {string} id */
     remove(id) {
@@ -91,11 +88,11 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
      */
     async toDesk(id, desk) {
       // with the last words written in it
-      if (!(await notes.flush())) return 'no-answer';
+      if (!(await notes.flush())) return 'unsaved';
       const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, to: desk }, { withinMs: answerMs }));
       notes.reload();
       if (error === undefined) return 'moved';
-      return error === 'no-answer' ? error : 'refused';
+      return error === 'no-answer' || error === 'viewer-failed' ? error : 'refused';
     },
     /** A step of the history undone: its note as it was before it. @param {NoteStep} step */
     undo(step) {

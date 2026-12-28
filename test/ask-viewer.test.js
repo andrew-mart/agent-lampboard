@@ -103,17 +103,25 @@ const headers = { 'X-Viewer-Build': '1a2b' };
 /** What may come back for something told, and why it was not done, as the page is given it. @type {[string, Response, string][]} */
 const refusals = [
   ['The viewer refuses in plain words', new Response('Bad change of the notes', { status: 400, headers }), 'Bad change of the notes'],
-  ['It goes wrong at the viewer', new Response(null, { status: 500, headers }), 'no-answer'],
+  ['The viewer fails at it', new Response(null, { status: 500, headers }), 'viewer-failed'],
   ['A proxy refuses, with a page of its own', new Response(page, { status: 413 }), 'no-answer'],
+  ['A proxy fails, with a page of its own', new Response(page, { status: 502 }), 'no-answer'],
 ];
 
 for (const [name, reply, reason] of refusals) {
-  test(`${name}: what is told is ${reason === 'no-answer' ? 'not answered' : 'refused, those words the reason'}`, async () => {
+  test(`${name}: why what is told is not done is "${reason}"`, async () => {
     viewerGiving(reply);
 
     assert.equal(refusalIn(await tellViewer('/api/notes', {})), reason);
   });
 }
+
+// Whoever asks reads what is asked for, and has nothing to say of why there is none
+test('A question the viewer fails at has no answer', async () => {
+  viewerGiving(new Response(null, { status: 500, headers }));
+
+  assert.equal(await askViewer('/api/notes'), undefined);
+});
 
 test('Why the viewer did not do as told is told in its own word; that it did not answer is a reason too', () => {
   const answers = [{ ok: true }, [], null, { ok: false, error: 'exists' }, { ok: false }, undefined];
@@ -194,4 +202,27 @@ test('An answer is waited for as long as more of it comes, and no longer', async
 
   assert.deepEqual(await answerIn(['["Ask', ' Ben', '"]'], { isWhole: true }), ['Ask Ben']);
   assert.equal(await answerIn(['["Ask', ' Ben'], { isWhole: false }), undefined);
+});
+
+test('Whoever waits for an answer is told of each piece of it as it comes, its head the first', async () => {
+  const line = new TransformStream();
+  const viewer = line.writable.getWriter();
+  globalThis.fetch = async () => new Response(line.readable);
+  let pieces = 0;
+  /** @type {number[]} */
+  const heard = [];
+  const hears = async () => {
+    await new Promise((done) => setImmediate(done));
+    heard.push(pieces);
+  };
+
+  const answer = askViewer('/api/notes', {}, { onPiece: () => (pieces += 1) });
+  await hears();
+  for (const piece of ['["Ask', ' Ben"]']) {
+    await viewer.write(new TextEncoder().encode(piece));
+    await hears();
+  }
+  await viewer.close();
+
+  assert.deepEqual([await answer, heard], [['Ask Ben'], [1, 2, 3]]);
 });

@@ -19,8 +19,12 @@ import { ofSession } from './memory-line.js';
  *   folder?: string,
  *   screen?: string,
  *   side?: string | undefined,
+ *   lamps?: 'on' | 'off',
+ *   isThroughGpt?: boolean | undefined,
  * }} TabKnown — what is in a tab; session: the one its agent runs; agent: the session's, else none — a shell; status: idle
- *   unless told; screen: what its terminal shows; side: the side conversation open in it beside its session, by its id
+ *   unless told; screen: what its terminal shows; side: the side conversation open in it beside its session, by its id;
+ *   lamps: on unless told; isThroughGpt: whether its Claude Code answers through GPT, none where the viewer has no command
+ *   for that
  * @typedef {Readonly<Record<string, Readonly<Record<string, TabKnown>>>>} Workspaces — by their names, their tabs by theirs
  * @typedef {{
  *   id: string,
@@ -35,6 +39,7 @@ import { ofSession } from './memory-line.js';
  *   lamps: 'on' | 'off',
  *   screen: string,
  *   side: string | undefined,
+ *   isThroughGpt: boolean | undefined,
  *   isHidden: boolean,
  * }} Tab — with one pane in it; activity: herdr's count of its agents' changes of state as this one changed last;
  *   isHidden: from the sidebar's list, until its agent changes state
@@ -90,7 +95,7 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
    * @param {Workspace} workspace @param {string | undefined} label — none: its number names it @param {TabKnown} inTab
    * @returns {Tab}
    */
-  const newTab = ({ id, tabs }, label, { session, agent = session?.agent, status, folder = session?.cwd ?? '/home/ann', screen = '', side }) => {
+  const newTab = ({ id, tabs }, label, { session, agent = session?.agent, status, folder = session?.cwd ?? '/home/ann', screen = '', side, lamps = 'on', isThroughGpt }) => {
     counted += 1;
     const number = nextNumber(tabs);
     return {
@@ -103,9 +108,10 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
       agent,
       status: status ?? (agent === undefined ? 'unknown' : 'idle'),
       activity: counted,
-      lamps: 'on',
+      lamps,
       screen,
       side,
+      isThroughGpt,
       isHidden: false,
     };
   };
@@ -118,10 +124,11 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
   const look = () => {
     for (const one of ran.values()) one.place = { ...one.place, open: false };
     for (const { label: workspace, tabs } of workspaces) {
-      for (const { label: tab, pane: terminal, folder, session } of tabs) {
+      for (const { label: tab, pane: terminal, folder, session, isThroughGpt } of tabs) {
         if (session === undefined) continue;
         const seen = { firstSeen: ran.get(session.id)?.place.firstSeen ?? now(), lastSeen: now() };
-        ran.set(session.id, { session, place: { workspace, tab, earlierTabs: [], terminal, folder, ...seen, open: true, note: undefined } });
+        const launcher = isThroughGpt === undefined ? {} : { claudeGpt: isThroughGpt };
+        ran.set(session.id, { session, place: { workspace, ...launcher, tab, earlierTabs: [], terminal, folder, ...seen, open: true, note: undefined } });
       }
     }
   };
@@ -310,8 +317,9 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
       const listed = groupNames.filter((name) => workspaces.some(({ group }) => group === name));
       return {
         herdr: known !== undefined,
-        // where a tab runs agy, the viewer has a command to start it
+        // where a tab runs agy, or Claude Code through GPT, the viewer has a command to start it
         ...(workspaces.some(({ tabs }) => tabs.some(({ agent }) => agent === 'agy')) ? { agy: true } : {}),
+        ...(workspaces.some(({ tabs }) => tabs.some(({ isThroughGpt }) => isThroughGpt !== undefined)) ? { claudeGpt: true } : {}),
         ...(recentIcons.length === 0 ? {} : { recentIcons }),
         ...(listed.length === 0 ? {} : { groups: listed }),
         workspaces: workspaces.map((workspace) => {

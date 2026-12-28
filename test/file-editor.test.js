@@ -296,6 +296,18 @@ test('fileEditor_Should_TellTextBeingEdited_NoneOnceLeft', async () => {
   assert.deepEqual([typed, page.files.text()], ['export const perSecond = 20;\n', undefined]);
 });
 
+test('A text the viewer fails to write is said to be that', async () => {
+  const page = editing({ 'D:/dev/shop/limits.ts': 'export const perSecond = 10;\n' });
+  await page.files.open({ path: 'D:/dev/shop/limits.ts', line: 1, endLine: undefined });
+  page.editor()?.typed('export const perSecond = 20;\n');
+  globalThis.fetch = async () => new Response(null, { status: 500, headers: { 'X-Viewer-Build': '1a2b' } });
+
+  page.press('Save');
+  await page.settle();
+
+  assert.equal(page.files.element.querySelector('.code-edit-note')?.textContent, 'Not saved: the viewer could not write it, its log says why.');
+});
+
 // A login in front of the viewer has run out: its page comes in place of the viewer's answers
 test('A text that was not saved, and a file that did not open, say so when something else answers for the viewer', async () => {
   const page = editing({ 'D:/dev/shop/limits.ts': 'export const perSecond = 10;\n' });

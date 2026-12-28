@@ -8,9 +8,9 @@ import { lucideIcon, putAllLucideIcons } from './lucide.js';
 import { underButton } from './placing.js';
 
 /**
- * What the page knows of the icons to pick from.
+ * What is known of the icons to pick from, as they are opened.
  * @typedef {object} Icons
- * @property {() => readonly string[]} recent — those put on tabs and workspaces last, the latest first
+ * @property {readonly string[]} recent — those put on tabs and workspaces last, the latest first
  * @property {() => Promise<Readonly<Record<string, readonly string[]>>>} lucideTags — the words each of Lucide's is found by
  */
 

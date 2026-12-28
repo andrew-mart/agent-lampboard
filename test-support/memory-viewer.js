@@ -13,7 +13,7 @@ import { createMemoryComputer } from './memory-computer.js';
 import { createMemoryDesks } from './memory-desks.js';
 import { createMemoryDisk } from './memory-disk.js';
 import { createMemoryHerdr } from './memory-herdr.js';
-import { createMemoryLine, ofSession, refusal } from './memory-line.js';
+import { createMemoryLine, notFound, ofSession, refusal } from './memory-line.js';
 
 /**
  * @typedef {import('../server/sessions.js').SessionInfo} SessionInfo
@@ -84,6 +84,7 @@ export function turnEnd() {
  */
 const nothingToTell = {
   'GET /api/tasks': ofSession(() => []),
+  'GET /api/tasks/output': ofSession(() => notFound),
   'GET /api/subagents': ofSession(() => []),
   'GET /api/commands': ofSession(() => []),
   'GET /api/agy-compact': ofSession(() => ({ compactAt: null })),
@@ -382,6 +383,14 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       /** On another device the agent of a tab, kept lit, is let go out. @param {string} tab */
       async isLetGoElsewhere(tab) {
         mark('kept', { pane: herdr.paneOf(tab).pane, count: null });
+        await changed();
+      },
+      /**
+       * On another device a note at the desk of a session is changed.
+       * @param {Session} session @param {import('../public/model/notes.js').NoteChange} change
+       */
+      async noteIsChangedElsewhere({ id }, change) {
+        replies['POST /api/notes']?.({ request: 'POST /api/notes', query: {}, body: { session: id, change } });
         await changed();
       },
     },

@@ -36,7 +36,6 @@ test('restartButton_Should_RestartSessionOnSecondPress_ShownWhileItRunsInClaudeI
   const show = restartButton(button, session, {
     variables: 'given',
     launcher: 'as-it-ran',
-    throughGpt: () => false,
     restart: async () => {
       asked += 1;
       return outcomes[asked - 1] ?? { ok: false, error: 'failed' };
@@ -84,7 +83,7 @@ test('restartButton_Should_OfferPlainRestart_AndRestartWithVariablesOnlyWhenGive
   /** @param {'given' | 'none'} variables */
   const made = (variables) => {
     const button = document.createElement('button');
-    const show = restartButton(button, session, { variables, launcher: 'as-it-ran', throughGpt: () => false, restart: async () => (asked.push(variables), { ok: true }) });
+    const show = restartButton(button, session, { variables, launcher: 'as-it-ran', restart: async () => (asked.push(variables), { ok: true }) });
     return { button, show };
   };
   const plain = made('none');
@@ -111,11 +110,10 @@ test('restartButton_Should_OfferPlainRestart_AndRestartWithVariablesOnlyWhenGive
 // While the viewer has Claude Code through GPT, a restart in the other launcher: through GPT for a session in ordinary
 // Claude Code, in ordinary Claude Code for one through GPT — named so, and asked for so once a second press confirms it
 test('restartButton_Should_OfferRestartInOtherLauncher_WhileViewerHasClaudeGpt', async () => {
-  let throughGpt = false;
   /** @type {import('../public/model/herdr-commands.js').RestartLauncher[]} */
   const asked = [];
   const button = document.createElement('button');
-  const show = restartButton(button, session, { variables: 'none', launcher: 'other', throughGpt: () => throughGpt, restart: async (launcher) => (asked.push(launcher), { ok: true }) });
+  const show = restartButton(button, session, { variables: 'none', launcher: 'other', restart: async (launcher) => (asked.push(launcher), { ok: true }) });
   const withGpt = { ...runningIn('claude'), claudeGpt: /** @type {const} */ (true) };
 
   show(runningIn('claude'));
@@ -125,8 +123,7 @@ test('restartButton_Should_OfferRestartInOtherLauncher_WhileViewerHasClaudeGpt',
   button.click();
   button.click();
   await settled();
-  throughGpt = true;
-  show(withGpt);
+  show(withGpt, true);
   const inGpt = button.textContent;
   button.click();
   button.click();
@@ -231,7 +228,7 @@ test('restartButton_Should_OfferOnlyPlainRestartForCodexAndAvailableAgy', async 
   /** @param {'given' | 'none'} variables @param {'as-it-ran' | 'other'} launcher */
   const made = (variables, launcher) => {
     const button = document.createElement('button');
-    const show = restartButton(button, session, { variables, launcher, throughGpt: () => false, restart: async (to) => (asked.push(to), { ok: true }) });
+    const show = restartButton(button, session, { variables, launcher, restart: async (to) => (asked.push(to), { ok: true }) });
     return { button, show };
   };
   const [plain, given, other] = [made('none', 'as-it-ran'), made('given', 'as-it-ran'), made('none', 'other')];

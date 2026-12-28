@@ -76,7 +76,8 @@ function watchVoiceDevices(element, mic, audio, signal) {
 /**
  * Calls outlive the prompt boxes. The page keeps each connected panel and its audio element in place.
  * @param {(session: string) => string} [nameOf]
- * @param {() => void} [onChange] - refresh the tab lamps when a call changes
+ * @param {(calls: import('../model/lamps.js').Calls) => void} [onChange] - told the calls connected as one changes, for the
+ *   lamps
  */
 export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8), onChange = () => {}) {
   const element = h('div', { className: 'voice-dock' });
@@ -91,24 +92,14 @@ export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8), o
     pending = true;
     queueMicrotask(() => {
       pending = false;
-      onChange();
+      /** @type {Map<string, import('../model/herdr.js').VoiceState>} */
+      const connected = new Map();
+      for (const [session, call] of calls) {
+        const state = call.state();
+        if (state !== undefined) connected.set(session, state);
+      }
+      onChange(connected);
     });
-  }
-
-  /**
-   * @param {import('../model/herdr.js').HerdrLayout} layout
-   * @returns {import('../model/herdr.js').HerdrLayout}
-   */
-  function withLamps(layout) {
-    if (![...calls.values()].some((call) => call.connected())) return layout;
-    /** @param {import('../model/herdr.js').HerdrPane} pane */
-    const mark = (pane) => {
-      const voice = pane.session === undefined ? undefined : calls.get(pane.session)?.state();
-      return voice === undefined ? pane : { ...pane, voice };
-    };
-    return { ...layout, workspaces: layout.workspaces.map((workspace) => ({
-      ...workspace, tabs: workspace.tabs.map((tab) => ({ ...tab, panes: tab.panes.map(mark) })),
-    })) };
   }
 
   /** @param {string} session */
@@ -167,7 +158,7 @@ export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8), o
     }
   }
 
-  return { element, attach, update, withLamps };
+  return { element, attach, update };
 }
 
 /**
@@ -530,7 +521,7 @@ function voiceMessage(data) {
  * @param {(sample: number) => void} reading
  */
 function microphoneMeter(peer, signal, reading) {
-  /** @type {ReturnType<typeof pollWhileShown> | undefined} */
+  /** @type {{ stop: () => void } | undefined} */
   let poll;
   function pause() {
     poll?.stop();

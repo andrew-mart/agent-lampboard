@@ -9,13 +9,6 @@ import { restingRobot } from './rest.js';
 import { workingRobots } from './robot.js';
 
 /**
- * The agents whose lamps are kept lit to come back to (model/lamps.js).
- * @typedef {object} KeptLamps
- * @property {(pane: import('../model/herdr.js').HerdrPane) => boolean} isLit
- * @property {(pane: import('../model/herdr.js').HerdrPane) => void} toggle — kept lit from now on, or let go out
- */
-
-/**
  * What the button that keeps an agent's lamp lit is named by: what it does now.
  * @param {boolean} isLit
  * @returns {string}
@@ -84,7 +77,7 @@ export function lampOf(clock, key, workspace, lamp) {
 
 /**
  * A lit microphone takes priority when several calls share a tab or workspace.
- * @param {readonly import('../model/herdr.js').HerdrPane[]} panes
+ * @param {readonly { voice?: import('../model/herdr.js').VoiceState | undefined }[]} panes
  * @returns {HTMLElement[]}
  */
 export function voiceLamp(panes) {

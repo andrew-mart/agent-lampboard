@@ -18,6 +18,8 @@ const { createNoteEditor } = await import('../public/view/note-editor.js');
 function editorOver(text) {
   /** @type {string[]} */
   const saved = [];
+  /** What each was written over. @type {string[]} */
+  const writtenOver = [];
   /** @type {string[]} */
   const mounted = [];
   /** @type {HTMLTextAreaElement | undefined} */
@@ -40,7 +42,10 @@ function editorOver(text) {
     text,
     shown: 'preview',
     placeholder: 'Write here',
-    save: (written) => void saved.push(written),
+    save: ({ text, over }) => {
+      saved.push(text);
+      writtenOver.push(over);
+    },
     onOpen: () => undefined,
     mount: async (host, given) => {
       options = given;
@@ -83,7 +88,7 @@ function editorOver(text) {
     options?.onBlur();
   };
   const shown = () => box?.value;
-  return { editor, saved, mounted, type, leave, shown };
+  return { editor, saved, writtenOver, mounted, type, leave, shown };
 }
 
 /** The editor made: its making's promises settled — setImmediate, not the timers a test may have taken over. */
@@ -108,6 +113,52 @@ test('noteEditor_Should_SaveSecondAfterTypingStops_AndAtOnceWhenLeft', async (t)
   leave();
 
   assert.deepEqual({ typing, paused, saved }, { typing: [], paused: ['# Plan\n- one'], saved: ['# Plan\n- one', '# Plan\n- one\n- two'] });
+});
+
+/** Whether the browser asks its user first, the page being closed now. */
+const isAskedBeforeClosing = () => !window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }));
+
+test('The page closed less than a second after the last key, its user is asked, and what is typed is saved meanwhile', async () => {
+  const { saved, type } = editorOver('# Plan');
+  await mounting();
+
+  const untouched = isAskedBeforeClosing();
+  type('# Plan\n- one');
+  const typed = isAskedBeforeClosing();
+
+  assert.deepEqual([untouched, typed, saved, isAskedBeforeClosing()], [false, true, ['# Plan\n- one'], false]);
+});
+
+// A phone's browser ends a page put away without a word to it
+test('The page put out of sight, what is typed is saved at once', async () => {
+  const { saved, type } = editorOver('# Plan');
+  await mounting();
+
+  type('# Plan\n- one');
+  window.document.dispatchEvent(new window.Event('visibilitychange'));
+
+  assert.deepEqual(saved, ['# Plan\n- one']);
+});
+
+// By that the viewer tells whether the note was written on elsewhere meanwhile
+test('What is typed is saved with what it was written over: what was saved last, or shown as the note came again', async () => {
+  const { editor, saved, writtenOver, type, leave } = editorOver('# Plan');
+  await mounting();
+
+  type('# Plan, rent');
+  leave();
+  type('# Plan, rent, Ann');
+  // come again while it is typed in, it is not shown
+  editor.show('# Plan, done');
+  leave();
+  editor.show('# Plan, done');
+  type('# Plan, done, Ben');
+  leave();
+
+  assert.deepEqual([saved, writtenOver], [
+    ['# Plan, rent', '# Plan, rent, Ann', '# Plan, done, Ben'],
+    ['# Plan', '# Plan, rent', '# Plan, done'],
+  ]);
 });
 
 // ↶ undoes what was typed, ↷ does it again — what the note then says saved as what is typed is, whether or not the
@@ -179,6 +230,31 @@ test('noteEditor_Should_ShowNoteAsItCameAgain_UnlessBeingEdited', async () => {
   leave();
 
   assert.deepEqual({ idle, typing }, { idle: '# Plan from the phone', typing: '# Plan, typed here' });
+});
+
+// The words went into a note of their own then: here they would hide what the note says
+test('A note come again while it was typed in is shown as it came once it is left', async () => {
+  const { editor, saved, type, leave, shown } = editorOver('# Plan');
+  await mounting();
+  type('# Plan, rent');
+  editor.save();
+
+  editor.show('# Plan, done');
+  const typedIn = shown();
+  leave();
+
+  assert.deepEqual([typedIn, shown(), saved], ['# Plan, rent', '# Plan, done', ['# Plan, rent']]);
+});
+
+test('A note left with words just typed goes on showing them', async () => {
+  const { saved, type, leave, shown } = editorOver('# Plan');
+  await mounting();
+
+  type('# Plan, rent');
+  leave();
+  leave();
+
+  assert.deepEqual([shown(), saved], ['# Plan, rent', ['# Plan, rent']]);
 });
 
 // Shown as its source — the fallback — and back as it reads: the editor made anew each time with the text as it stands,
