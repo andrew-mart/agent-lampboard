@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { createHerdrSocket, socketRunner } from '../server/herdr-socket.js';
 import { listeningHerdr } from '../test-support/listening-herdr.js';
 
+/** A request that has no answer is given up here so soon. On Windows a pipe alone may take a tenth of a second to open. */
+const givenUpAfterMs = 500;
+
 test('request_Should_SendMethodAndParams_AndGiveResult', async (t) => {
   const herdr = await listeningHerdr(t, () => ({ result: { type: 'ok' } }));
 
@@ -51,7 +54,7 @@ test('request_Should_TellHerdrsErrorAndAbsentHerdr', async (t) => {
 // herdr may have pressed the key all the same: only one it never got is sure not to be
 test('A request whose answer is lost is told apart from one that never came to herdr', async (t) => {
   const asked = async (/** @type {string} */ socketPath) => {
-    const reply = await socketRunner(createHerdrSocket(socketPath, 50), async () => ({ ok: false, error: 'the program was started', missing: false }))(['pane', 'send-keys', 'w2:p1', 'enter']);
+    const reply = await socketRunner(createHerdrSocket(socketPath, givenUpAfterMs), async () => ({ ok: false, error: 'the program was started', missing: false }))(['pane', 'send-keys', 'w2:p1', 'enter']);
     return !reply.ok && reply.isLost === true;
   };
   const silent = await listeningHerdr(t, () => undefined);
@@ -176,7 +179,7 @@ test('Screens read without a pause leave the other requests their turn', async (
 // A key is for what the terminal showed as it was pressed
 test('A key that waited behind a request herdr does not answer is not pressed when that is given up', async (t) => {
   const herdr = await listeningHerdr(t, ({ method }) => (method === 'pane.read' ? undefined : { result: { type: 'ok' } }));
-  const socket = createHerdrSocket(herdr.socketPath, 50);
+  const socket = createHerdrSocket(herdr.socketPath, givenUpAfterMs);
 
   const replies = await Promise.all([socket.request('pane.read', { pane_id: 'w3:p1' }), socket.request('pane.send_keys', { pane_id: 'w3:p1', keys: ['enter'] })]);
   const later = await socket.request('pane.send_keys', { pane_id: 'w3:p1', keys: ['esc'] });
