@@ -1,14 +1,15 @@
 // @ts-check
-// The viewer's computer, as far as the page shows it and has it do things: how busy it is, its files and folders opened there
-// or in VS Code in the browser, and its power.
+// The viewer's computer, as far as the page has it do things: its files and folders opened there or in VS Code in the browser, and
+// its power. How busy it is: system-meters.js.
+import { parseMachine } from '../model/machine.js';
 import { vscodeAddress } from '../model/vscode.js';
-import { parseSystemProcesses, parseSystemUsage } from '../model/system-usage.js';
-import { askViewer, refusalIn, tellViewer } from './ask-viewer.js';
+import { answerMs, askViewer, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { h } from './dom.js';
 import { createEditorOpener, createPlaceFinder } from './editor-opener.js';
 import { iconButton } from './icon-button.js';
 import { icon } from './icons.js';
 import { onComputer } from './on-computer.js';
+import { createRetry } from './retry.js';
 
 /**
  * @typedef {import('../model/machine.js').Machine} Machine
@@ -17,27 +18,31 @@ import { onComputer } from './on-computer.js';
  */
 
 /**
- * How busy it is, and with what; nothing while the viewer does not tell.
- * @type {{
- *   read: import('./polling.js').Ask<import('../model/system-usage.js').SystemUsage>,
- *   readProcesses: import('./system-meters.js').ReadProcesses,
- *   everyMs: number,
- * }} — readProcesses: the busiest with a resource first; everyMs: it is asked again so often while it shows
+ * What the viewer says of its computer. It is asked until it has told: a page opened out of its reach learns that once the
+ * viewer is back.
+ * @returns {Promise<Machine>}
  */
-const load = {
-  read: async (patience) => parseSystemUsage(await askViewer('/api/system', {}, patience)),
-  readProcesses: async (by, patience) => parseSystemProcesses(await askViewer('/api/system/processes', { by }, patience)),
-  everyMs: 3000,
-};
+export function askForMachine() {
+  return new Promise((resolve) => {
+    const ask = async () => {
+      const machine = parseMachine(await askViewer('/api/machine', {}, { withinMs: answerMs }));
+      if (machine === undefined) return retry.later();
+      window.removeEventListener(viewerBackEvent, retry.now);
+      resolve(machine);
+    };
+    const retry = createRetry(() => void ask());
+    window.addEventListener(viewerBackEvent, retry.now);
+    void ask();
+  });
+}
 
-/** @param {Promise<Machine | undefined>} machine — what the viewer says of it */
+/** @param {Promise<Machine>} machine — what the viewer says of it, once it has */
 export function createComputer(machine) {
   // whether the browser is there or elsewhere is found out once for the page
   const places = createPlaceFinder(machine);
   const openVsCode = createVsCodeOpener(places);
-  const hasVsCode = machine.then((known) => known?.vscode === true);
+  const hasVsCode = machine.then(({ vscode }) => vscode);
   return {
-    load,
     /** What a file is opened with outside the page (file-elsewhere.js). */
     file: {
       editor: createEditorOpener(machine, places),
@@ -142,12 +147,11 @@ const powerActions = [
 
 /**
  * The viewer's computer put to sleep or hibernated from the view menu — only what the viewer's machine reply names it for.
- * @param {Promise<import('../model/machine.js').Machine | undefined>} machine
+ * @param {Promise<Machine>} machine
  */
 function powerButtons(machine) {
   const group = h('span', { className: 'head-power', attrs: { hidden: '' } });
   void machine.then((viewer) => {
-    if (viewer === undefined) return group.remove();
     for (const { action, phrase } of powerActions) {
       const computer = viewer[action];
       if (computer !== undefined) group.append(powerButton(viewer.instance, action, phrase(computer)));

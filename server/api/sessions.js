@@ -1,7 +1,7 @@
 // @ts-check
 // The sessions there are, and what stands beside one: what git says of the folder it works in, the "/" commands that its agent
 // has for it, the agents' models to choose from and how much of their accounts is used.
-import { placeOf } from '../../public/model/herdr.js';
+import { terminalFolder } from '../../public/model/herdr.js';
 import { isPaneId, isSessionId } from '../../public/model/ids.js';
 import { holderOf } from '../agents.js';
 import { branchChanges, branchFileDiff } from '../branch-changes.js';
@@ -78,14 +78,14 @@ export function sessionAddresses({ sessions, agents, herdrView }) {
 
   /**
    * The list of sessions.
-   * @param {Asked} asked — ?since=<version from the last reply>: only what changed since; an empty one: everything, with a
-   *   version; &observed=<the look the page was told of>
+   * @param {Asked} asked — ?since=<version from the last reply>&run=<its run>: only what changed since; an empty version, or
+   *   another run: everything; &observed=<the look the page was told of>
    */
   async function sendSessions({ url, response }) {
     const since = url.searchParams.get('since');
     if (since === null) return sendJson(response, await sessions.list());
-    const version = since === '' || !Number.isFinite(Number(since)) ? undefined : Number(since);
-    return sendJson(response, await sessions.changes(version, url.searchParams.get('observed') ?? undefined));
+    const from = since === '' || !Number.isFinite(Number(since)) ? undefined : { run: url.searchParams.get('run') ?? '', version: Number(since) };
+    return sendJson(response, await sessions.changes(from, url.searchParams.get('observed') ?? undefined));
   }
 
   /**
@@ -99,7 +99,7 @@ export function sessionAddresses({ sessions, agents, herdrView }) {
       const pane = url.searchParams.get('pane');
       if (pane !== null) {
         if (!isPaneId(pane)) return refuse(response, 400, 'Bad pane id');
-        return answer(asked, placeOf(await herdrView.layout(), { kind: 'pane', id: pane })?.tab.folder);
+        return answer(asked, terminalFolder(await herdrView.layout(), { kind: 'pane', id: pane }));
       }
       const session = url.searchParams.get('session');
       if (!isSessionId(session)) return refuse(response, 400, 'Bad session id');

@@ -3,7 +3,7 @@
 // Enter or Tab puts the one marked in the box, a click or a tap puts any, Esc puts the list away. The commands are
 // asked of the viewer each time the list opens: a skill written meanwhile is offered the next time a slash is typed.
 import { commandQuery, rankCommands } from '../model/command-suggest.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 
 /** How many the list holds at most: the rest are found by typing on. */
 const shownAtMost = 50;
@@ -84,7 +84,7 @@ export function createCommandMenu({ load, onPick }) {
     key(event) {
       if (element.hidden || shown.length === 0) return false;
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') mark(marked + (event.key === 'ArrowDown' ? 1 : -1));
-      else if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.isComposing)) pick(marked);
+      else if (event.key === 'Tab' || (isEnterMeant(event) && !event.shiftKey)) pick(marked);
       else if (event.key === 'Escape') hide();
       else return false;
       event.preventDefault();

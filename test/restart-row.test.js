@@ -47,18 +47,18 @@ globalThis.fetch = async () => Response.json({ compactAt: await kept });
 function rowOfSession(comes = async () => ({ ok: true })) {
   /** @type {unknown[][]} */
   const asked = [];
-  /** @type {string[]} */
-  const exited = [];
+  /** Where the page is led. @type {string[]} */
+  const led = [];
   const { row, show } = createRestartRow(session, {
     carryOut: /** @type {import('../public/model/herdr-commands.js').CarryOut} */ ((...command) => (asked.push(command), comes(command))),
-    onExited: (pane) => void exited.push(pane),
+    willLead: () => (hash) => led.push(hash) > 0,
   });
   const buttons = () => [...row.querySelectorAll('button')].filter((button) => !button.hidden);
   const box = row.querySelector('input');
   assert.ok(box);
   return {
     asked,
-    exited,
+    led,
     box,
     /** @param {HerdrLayout} layout @param {boolean} [isThroughGpt] */
     show: (layout, isThroughGpt = false) => show(layout, { isThroughGpt }),
@@ -159,6 +159,28 @@ test('A press no second one follows within a few seconds is forgotten', (t) => {
   assert.deepEqual([soon, row.offers()], [['Restart', 'Press again to restart', 'Press again to exit'], ['Restart', 'Restart the session', 'Exit to the terminal']]);
 });
 
+test('What was pressed once asks for the second press though herdr is looked at meanwhile, and no more once the session is in no tab', () => {
+  const row = rowOfSession();
+  row.show(runningIn('claude'));
+  for (const button of [row.button('Restart the session'), row.button('Exit to the terminal')]) button.click();
+
+  row.show(runningIn('claude'));
+  const looked = row.offers();
+  row.show(inNoTab);
+  row.show(runningIn('claude'));
+
+  assert.deepEqual([looked, row.offers()], [['Restart', 'Press again to restart', 'Press again to exit'], ['Restart', 'Restart the session', 'Exit to the terminal']]);
+});
+
+test('Herdr is asked once while it is at a restart, or has the agent quit', async () => {
+  const row = rowOfSession(() => new Promise(() => undefined));
+  row.show(runningIn('claude'));
+
+  for (const words of ['Restart the session', 'Exit to the terminal']) for (let time = 0; time < 2; time += 1) await row.pressTwice(words);
+
+  assert.deepEqual(row.asked.map(([name]) => name), ['restartSession', 'exitSession']);
+});
+
 test('A restart that failed says so until it is pressed again', async () => {
   const row = rowOfSession(async () => ({ ok: false, error: 'failed' }));
   row.show(runningIn('claude'));
@@ -202,7 +224,7 @@ test('The page goes on to the pane the agent ran in once it quit, though herdr t
     await row.pressTwice('Exit to the terminal');
   }
 
-  assert.deepEqual([quit.exited, stayed.exited], [['w2:p1'], []]);
+  assert.deepEqual([quit.led, stayed.led], [['#/pane/w2:p1'], []]);
 });
 
 test('A session of agy is restarted with the threshold it compacts at: the one kept, or the one typed; what is none restarts nothing', async () => {

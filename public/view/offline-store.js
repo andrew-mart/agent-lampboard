@@ -15,7 +15,7 @@ import { listUpdates, listWrite, restoredList } from '../model/offline.js';
  * @typedef {import('../model/offline.js').ListRow} ListRow
  * @typedef {{
  *   readList: () => Promise<SavedList>,
- *   saveList: (sessions: readonly ListRow[], version: number, delta?: ListDelta) => Promise<void>,
+ *   saveList: (sessions: readonly ListRow[], cursor: import('../model/session-list.js').ListCursor, delta?: ListDelta) => Promise<void>,
  *   readFeed: (sessionId: string) => Promise<SavedFeed | undefined>,
  *   saveFeed: (sessionId: string, feed: SavedFeed) => Promise<void>,
  *   marks: () => Promise<Map<string, SavedMark>>,
@@ -27,34 +27,20 @@ const databaseName = 'claude-code-webview';
 const keptFeeds = 24;
 
 /**
- * Has the page open from the browser's copy when the viewer is out of reach (sw.js), and asks the browser to keep the saved
- * copies rather than clear them to make room.
+ * Has the page open from the browser's copy when the viewer is out of reach, and asks the browser to keep the saved copies
+ * rather than clear them to make room. The service worker (sw.js) keeps the page, as the viewer serves it, once it is asked to:
+ * as the viewer tells its build. This page runs then; and after an update the new one is here before its reader loads the page
+ * anew, though the line be slow or the viewer gone again.
+ * @param {Pick<import('./page-state.js').PageState, 'watch'>} state
  */
-export function keepPageToOpen() {
-  if ('serviceWorker' in navigator) {
-    void navigator.serviceWorker
-      .register('/sw.js')
-      .then(() => navigator.serviceWorker.ready)
-      .then(givePageToWorker)
-      .catch(() => undefined);
-  }
+export function keepPageToOpen(state) {
   void navigator.storage?.persist?.().catch(() => false);
-}
-
-/**
- * The first visit loads the page and its files before the worker runs, so the worker never sees them: the page hands them
- * over itself — its build's files as the browser loaded them, and the page as the viewer serves it now. The cache names are
- * the ones sw.js uses.
- */
-async function givePageToWorker() {
-  const files = performance
-    .getEntriesByType('resource')
-    .map((entry) => new URL(entry.name))
-    .filter((url) => url.origin === location.origin && url.pathname.startsWith('/b/'))
-    .map((url) => url.pathname);
-  const pageNow = await fetch('/', { cache: 'no-store' }).catch(() => undefined);
-  if (pageNow?.ok) await (await caches.open('viewer-page')).put('/', pageNow);
-  await (await caches.open('viewer-files')).addAll([...new Set(files)]);
+  if (!('serviceWorker' in navigator)) return;
+  const { serviceWorker } = navigator;
+  state.watch(['build'], ({ build }) => {
+    if (build !== null) serviceWorker.controller?.postMessage('keep the page');
+  });
+  void serviceWorker.register('/sw.js').catch(() => undefined);
 }
 
 /** @returns {OfflineStore} */
@@ -88,12 +74,12 @@ export function openOfflineStore() {
         if (base === undefined) return restoredList(await result(store.get('sessions')), undefined);
         return restoredList(base, listUpdates(updates));
       }, undefined),
-    saveList: (sessions, version, delta) =>
+    saveList: (sessions, cursor, delta) =>
       using(['list'], 'readwrite', async (transaction) => {
-        // Check the previous writer's version and save both records in the same transaction across tabs.
+        // Check what the previous writer saved and save both records in the same transaction across tabs.
         const store = transaction.objectStore('list');
         const previous = listUpdates(await result(store.get('updates')));
-        const write = listWrite({ sessions, version, savedAt: Date.now() }, delta, previous);
+        const write = listWrite({ sessions, ...cursor, savedAt: Date.now() }, delta, previous);
         if (write === undefined) return;
         if (write.full) await result(store.put(write.full, 'base'));
         await result(store.put(write.updates, 'updates'));

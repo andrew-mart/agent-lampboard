@@ -24,9 +24,9 @@ import { isHomeScreenApp } from './page-address.js';
 export function projectAt(root) {
   return {
     root,
-    listFolder: listed,
-    search: (query) => searched(root, query),
-    lookUp: (asked) => lookUpName({ askServer: askLanguageServer, search: (query) => searched(root, query, asked.place.path) }, asked),
+    listFolder,
+    search: (query) => searchIn(root, query),
+    lookUp: (asked) => lookUpName({ askServer: askLanguageServer, search: (query) => searchIn(root, query, asked.place.path) }, asked),
     links: async (path) => parseFileLinks(await askViewer('/api/links', { path, root })),
     transfer: {
       address: (path, kind) => downloadAddress(path, kind, { opens: isHomeScreenApp() ? 'safari' : 'this-browser', origin: location.origin }),
@@ -42,7 +42,7 @@ export function projectAt(root) {
  * @returns {Project}
  */
 export function browsedProjectAt(root) {
-  return { ...projectAt(root), key: 'browse', listFolder: async (path, order) => asListing(await browsed(path, order)) };
+  return { ...projectAt(root), key: 'browse', listFolder: async (path, order) => asListing(await lookAt(path, order)) };
 }
 
 /**
@@ -78,7 +78,7 @@ function folderAsked({ kind, id }) {
  * @param {string} path — whole, or from the home folder
  * @param {FolderOrder} [order] - how a folder there is listed
  */
-export async function browsed(path, order = 'name') {
+export async function lookAt(path, order = 'name') {
   return parseBrowsed(await askViewer('/api/browse', { path, order }));
 }
 
@@ -90,7 +90,7 @@ export async function browsed(path, order = 'name') {
 export async function pathsOnDisk(typed) {
   const where = pathTyped(typed);
   if (where === undefined) return [];
-  const listing = await listed(where.folder, 'name');
+  const listing = await listFolder(where.folder, 'name');
   return listing?.ok === true ? pathOffers(where, listing.entries) : [];
 }
 
@@ -100,7 +100,7 @@ export async function pathsOnDisk(typed) {
  * @returns {Promise<readonly string[]>}
  */
 export async function foldersIn(folder) {
-  const listing = await listed(folder, 'name');
+  const listing = await listFolder(folder, 'name');
   return listing?.ok === true ? listing.entries.filter((entry) => entry.kind === 'folder').map((entry) => entry.name) : [];
 }
 
@@ -115,7 +115,7 @@ export async function foldersThere(folders) {
 }
 
 /** A folder's folders and files. @param {string} path @param {FolderOrder} order */
-async function listed(path, order) {
+async function listFolder(path, order) {
   return parseFolderListing(await askViewer('/api/dir', { path, order }));
 }
 
@@ -125,7 +125,7 @@ async function listed(path, order) {
  * @param {import('../model/project.js').SearchQuery} query
  * @param {string} [file]
  */
-async function searched(root, query, file) {
+async function searchIn(root, query, file) {
   const asked = { root, q: query.text, mode: query.mode, case: query.caseSensitive ? '1' : '0', word: query.wholeWord ? '1' : '0', file };
   return parseSearchFound(await askViewer('/api/search', asked));
 }

@@ -31,7 +31,6 @@ import { readRefusal, refusals } from './refusals.js';
  * @property {DialogEffort | undefined} [effort]
  * @property {readonly DialogWay[]} ways
  * @property {boolean} sessionOnly — a model is picked, for this session alone
- * @property {boolean | undefined} [isPart] - the terminal shows a part of what is asked alone: the next question may look the same
  *
  * @typedef {{ option: number } | { level: number } | { way: number }} Pressed — by its place in the dialog's list of these
  * @typedef {{ dialog: string, pressed: Pressed, words: string }} DialogAnswer — dialog: the id of the one answered; words: one's

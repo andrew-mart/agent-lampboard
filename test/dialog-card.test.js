@@ -42,16 +42,19 @@ const sizes = dialogOf({
 /** @param {string} set */
 const effortAt = (set) => ({ levels: ['low', 'medium', 'high'].map((name) => ({ name, current: name === set })), about: 'Balanced speed and quality' });
 
+let sessions = 0;
 /**
  * A card above the box, showing a question, its answers written down. The terminal takes each, unless told, and asks the same
  * after it.
  * @param {Dialog | undefined} dialog
- * @param {{ asker?: string, reply?: DialogReply | Promise<DialogReply> }} [viewer]
+ * @param {{ session?: string, asker?: string, reply?: DialogReply | Promise<DialogReply> }} [viewer] - session: one of the card's own,
+ *   unless told
  */
-function cardShowing(dialog, { asker = 'Claude Code', reply = { ok: true } } = {}) {
+function cardShowing(dialog, { session = `session ${sessions += 1}`, asker = 'Claude Code', reply = { ok: true } } = {}) {
   /** @type {DialogAnswer[]} */
   const answers = [];
-  const { element, show } = createDialogCard({
+  const { element, show, shut } = createDialogCard({
+    session,
     asker,
     async answer(given) {
       answers.push(given);
@@ -66,9 +69,15 @@ function cardShowing(dialog, { asker = 'Claude Code', reply = { ok: true } } = {
     assert.ok(found, `no button ${name}`);
     return found;
   };
+  const ownWords = () => {
+    const field = element.querySelector('input');
+    assert.ok(field instanceof window.HTMLInputElement);
+    return field;
+  };
   return {
     element,
     show,
+    shut,
     answers,
     button,
     /** Presses a button, and lets the answer go. @param {string} name */
@@ -78,10 +87,11 @@ function cardShowing(dialog, { asker = 'Claude Code', reply = { ok: true } } = {
     },
     /** @param {string} selector */
     texts: (selector) => [...element.querySelectorAll(selector)].map((one) => one.textContent),
-    ownWords() {
-      const field = element.querySelector('input');
-      assert.ok(field instanceof window.HTMLInputElement);
-      return field;
+    ownWords,
+    /** Types an answer of one's own. @param {string} words */
+    write(words) {
+      ownWords().value = words;
+      ownWords().dispatchEvent(new window.Event('input', { bubbles: true }));
     },
   };
 }
@@ -185,6 +195,110 @@ test('One’s own words are not taken away while they are typed', () => {
   show(sizes);
 
   assert.deepEqual([kept, ownWords().value], ['Pur', '']);
+});
+
+// The card is made anew as its session is opened again, and goes while the terminal cannot be read; one goes to another question and back. What is written on it is for
+// the question it was written under, until it is sent
+test('One’s own words not sent yet come back with their question, and with no other', async () => {
+  const session = 'one opened again';
+  const card = cardShowing(colour, { session });
+  // typed so far: a space after a word
+  card.write('Purple ');
+  /** The words in the line of a question, as a card shows it. @param {ReturnType<typeof cardShowing>} by @param {readonly (Dialog | undefined)[]} asked */
+  const wordsIn = (by, ...asked) => {
+    for (const dialog of asked) by.show(dialog);
+    return by.ownWords().value;
+  };
+
+  const goneForAMoment = wordsIn(card, undefined, colour);
+  await card.press('Next');
+  const next = wordsIn(card, sizes);
+  const goneBackTo = wordsIn(card, colour);
+  await cardShowing(colour, { session, reply: { ok: false, error: 'send-failed' } }).press('Answer');
+  const notTaken = cardShowing(colour, { session });
+  const ofAnother = cardShowing(colour).ownWords().value;
+  const words = { goneForAMoment, next, goneBackTo, notTaken: notTaken.ownWords().value, ofAnother };
+  await notTaken.press('Answer');
+
+  assert.deepEqual(words, { goneForAMoment: 'Purple ', next: '', goneBackTo: 'Purple ', notTaken: 'Purple ', ofAnother: '' });
+  assert.deepEqual([notTaken.answers.map((given) => given.words), cardShowing(colour, { session }).ownWords().value], [['Purple'], '']);
+});
+
+// The next question may be asked, and written for, while the answer to the one before is on its way still; or the reader may write on in the same line
+for (const [pressed, asked] of /** @type {const} */ ([['Answer', sizes], ['Green', sizes], ['Answer', colour]])) {
+  test(`What is written for ${asked.id} while “${pressed}” for colour is on its way is kept once that is taken`, async () => {
+    const session = `one asked for ${asked.id} after ${pressed}`;
+    /** @type {(reply: DialogReply) => void} */
+    let arrive = () => undefined;
+    const card = cardShowing(colour, { session, reply: new Promise((resolve) => (arrive = resolve)) });
+    card.write('Purple');
+
+    await card.press(pressed);
+    card.show(asked);
+    card.write('Medium');
+    arrive({ ok: true });
+    await settled();
+
+    assert.equal(cardShowing(asked, { session }).ownWords().value, 'Medium');
+  });
+}
+
+// Codex adds a line of its own to answers among which one is called as that is
+test('Of two lines for one’s own words each has its own back', () => {
+  const session = 'one asked with two lines';
+  const twice = dialogOf({ ...colour, options: ['Other', 'Type your answer'].map((label) => optionOf({ label, takesWords: true })) });
+  const lines = () => [...cardShowing(twice, { session }).element.querySelectorAll('input')];
+
+  const [, second] = lines();
+  assert.ok(second);
+  second.value = 'Purple';
+  second.dispatchEvent(new window.Event('input', { bubbles: true }));
+
+  assert.deepEqual(lines().map(({ value }) => value), ['', 'Purple']);
+});
+
+// What was asked is asked still, as far as is known: the card stays under the reader's hands
+test('While the terminal is out of reach the question stays with what is written for it, and nothing can be sent', async () => {
+  const { show, shut, write, press, answers, ownWords, texts, element } = cardShowing(colour);
+  const field = ownWords();
+  const fold = () => element.querySelector('.dialog-card-fold')?.matches(':enabled');
+  const tryAll = async () => {
+    await press('Green');
+    await press('Answer');
+    field.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+    await settled();
+  };
+
+  shut();
+  write('Purple');
+  await tryAll();
+  const away = { sent: answers.length, says: texts('.dialog-card-status'), canFold: fold() };
+  show(colour);
+  const back = { isSameField: ownWords() === field, words: field.value, says: texts('.dialog-card-status') };
+  await press('Answer');
+
+  assert.deepEqual(away, { sent: 0, says: ['The terminal is out of reach: an answer can be given once it is back.'], canFold: true });
+  assert.deepEqual([back, answers.map(({ words }) => words)], [{ isSameField: true, words: 'Purple', says: [''] }, ['Purple']]);
+});
+
+test('An answer lost as the terminal went out of reach can be given again once it is back, and says so until then', async () => {
+  /** @type {(reply: DialogReply) => void} */
+  let arrive = () => undefined;
+  const { show, shut, press, answers, texts } = cardShowing(colour, { reply: new Promise((resolve) => (arrive = resolve)) });
+
+  await press('Green');
+  shut();
+  arrive({ ok: false, error: 'send-failed' });
+  await settled();
+  await press('Green');
+  // the next look finds it away still
+  shut();
+  const away = [answers.length, texts('.dialog-card-status')];
+  show(colour);
+  await press('Green');
+  await press('Green');
+
+  assert.deepEqual([away, answers.length], [[1, ['The answer did not reach the terminal.']], 3]);
 });
 
 // An answer the terminal did not get can be given again at once, and the card says what became of it

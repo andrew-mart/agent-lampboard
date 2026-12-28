@@ -5,7 +5,8 @@
 // On a phone a finger draws what is shown aside, and the tab beside comes along (feed-pager.js). Nothing is to hold the page
 // up under the finger. So the feeds of the tabs beside are put together ahead, and laid out unseen, and what the feeds are
 // told meanwhile waits.
-import { addressOf, openedAt, placeOf, tabBeside } from '../model/herdr.js';
+import { placeOf, tabBeside } from '../model/herdr.js';
+import { addressOf, openedAt } from '../model/page-address.js';
 import { isRecord } from '../model/narrow.js';
 import { agentOf, nameOf } from '../model/opened.js';
 import { h, isByTouch, isNarrow } from './dom.js';
@@ -16,7 +17,7 @@ import { createSwipeAlong } from './swipe-along.js';
 
 /** How long after something is shown on a phone the feeds of the tabs beside it are put together. */
 const besideAfterMs = 1500;
-/** How long after a swipe is let go of the feeds wait at most for what they are told, whatever became of it. */
+/** What the feeds are told waits while a finger draws one aside, and at most so long after it moved last, or was lifted. */
 const heldMostMs = 2000;
 /** So many feeds go on out of sight at most, short as they may be. */
 const keptAtMost = 20;
@@ -24,7 +25,6 @@ const keptAtMost = 20;
 const placeKey = 'viewer.readingPlace';
 
 /**
- * @typedef {import('../model/herdr.js').Opened} Opened
  * @typedef {import('./feed-pager.js').Direction} Direction
  * @typedef {import('./session-view.js').ReadingPlace} ReadingPlace
  */
@@ -90,10 +90,16 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
 
   // ---------- What is shown
 
+  /**
+   * Where the reader of the session shown is, noted before anything on the page is as it is to be for what comes in its place: with
+   * tables shown another way another message is at the top.
+   */
+  const notePlace = () => {
+    if (session !== undefined) places.set(session.id, session.feed.view.place());
+  };
   /** The session shown goes out of sight, for others to be let go of if there is no room for all. */
   const leave = () => {
     if (session === undefined) return;
-    places.set(session.id, session.feed.view.place());
     keep(session.id, session.feed);
     session = undefined;
   };
@@ -172,6 +178,10 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
     endHold?.();
     endHold = undefined;
   };
+  const letFeedsGoOnLater = () => {
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(letFeedsGoOn, heldMostMs);
+  };
   /**
    * What comes along with a swipe: the feed of the tab beside, if it is put together, or else a card with its name. No feed is
    * put together as the finger moves.
@@ -233,28 +243,27 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
   watchFeedSwipe(window, column, {
     holds: (target) => canSwipe() && target instanceof Node && shown?.contains(target) === true,
     follow(across) {
-      // that of a swipe just before is not to end this one's
-      clearTimeout(holdTimer);
       endHold ??= hold();
+      letFeedsGoOnLater();
       pager.follow(across);
     },
     settle(direction) {
+      letFeedsGoOnLater();
       pager.settle(direction);
-      holdTimer = setTimeout(letFeedsGoOn, heldMostMs);
     },
   });
 
   return {
     /**
-     * The feed of a session about to be shown: as it was left, if it is kept still, or mounted anew. One shown, or kept, for
-     * another agent's than it is by now is mounted anew too.
+     * The feed of a session about to be shown, asked for before anything else is made of it: as it was left, if it is kept still,
+     * or mounted anew. So is one mounted while the session was taken for another agent's.
      * @param {string} id
      * @returns {F}
      */
     take(id) {
       const agent = agentShown(id);
+      notePlace();
       if (session?.id === id) {
-        places.set(id, session.feed.view.place());
         session.feed.dispose();
         session = undefined;
       }
@@ -280,6 +289,7 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
     },
     /** A terminal shown in place of what was. @param {HTMLElement} terminal @param {HTMLElement} head */
     showTerminal(terminal, head) {
+      notePlace();
       leave();
       show(terminal, head, { under: [], beside: [] });
     },

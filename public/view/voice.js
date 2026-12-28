@@ -2,6 +2,7 @@
 // The microphone and playback device belong to the page, including when the terminal runs on another computer.
 import { agentOfSession } from '../model/herdr.js';
 import { isRecord } from '../model/narrow.js';
+import { sessionAddress } from '../model/page-address.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { pollWhileShown } from './polling.js';
@@ -75,11 +76,13 @@ function watchVoiceDevices(element, mic, audio, signal) {
 
 /**
  * Calls outlive the prompt boxes. The page keeps each connected panel and its audio element in place.
- * @param {(session: string) => string} [nameOf]
+ * @param {(session: string) => string | undefined} [placeOf] - the workspace and the tab a session runs in: its call is named by them
  * @param {(calls: import('../model/lamps.js').Calls) => void} [onChange] - told the calls connected as one changes, for the
  *   lamps
  */
-export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8), onChange = () => {}) {
+export function createVoiceDock(placeOf = () => undefined, onChange = () => {}) {
+  /** @param {string} id */
+  const nameOf = (id) => placeOf(id) ?? `Codex · ${id.slice(0, 8)}`;
   const element = h('div', { className: 'voice-dock' });
   /** @type {Map<string, ReturnType<typeof createVoice>>} */
   const calls = new Map();
@@ -181,7 +184,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
   const end = control('End voice mode', 'stop', 'voice-end');
   end.append('End');
   const play = h('button', { className: 'voice-play', text: 'Play audio', attrs: { type: 'button', hidden: '' } });
-  const origin = h('a', { className: 'voice-origin', title: 'Return to the voice session', attrs: { href: '#/' + session } });
+  const origin = h('a', { className: 'voice-origin', title: 'Return to the voice session', attrs: { href: sessionAddress(session) } });
   const status = h('span', { className: 'voice-status', attrs: { role: 'status' } });
   const deviceNames = h('span', { className: 'voice-devices', attrs: { hidden: '' } });
   const time = h('span', { className: 'voice-time' });

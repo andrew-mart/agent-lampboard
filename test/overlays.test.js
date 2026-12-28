@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { giveDialogs } from '../test-support/browser-dialogs.js';
 import { stillHeld } from '../test-support/still-held.js';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
+giveDialogs(window);
 const { document } = window;
 const { pageAround } = await import('../test-support/around-view.js');
 
@@ -104,6 +106,94 @@ test('The rest of an Escape held down is kept from what has the focus', (t) => {
   };
 
   assert.deepEqual({ closingTheMenu: hold(), nothingOpen: hold() }, { closingTheMenu: 0, nothingOpen: 3 });
+});
+
+/** A key pressed where the cursor is, or — held down — pressed there again by the browser. @param {string} key @param {{ repeat?: boolean }} [how] */
+function keyDown(key, { repeat = false } = {}) {
+  const event = new window.KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
+  (document.activeElement ?? document.body).dispatchEvent(event);
+  return event;
+}
+
+/** A terminal with the cursor in it, which hears every key. */
+function terminalWithCursor() {
+  const terminal = put('textarea');
+  /** @type {string[]} */
+  const heard = [];
+  terminal.addEventListener('keydown', ({ key }) => void heard.push(key));
+  terminal.focus();
+  return { terminal, heard };
+}
+
+// A name taken a moment after Enter gives the cursor back to a terminal, the finger on the key still: it was pressed for the
+// name, and what stands in the terminal is neither to be sent nor to be rubbed out. Pressed anew the key is the terminal's
+for (const key of ['Enter', 'Backspace']) {
+  test(`The rest of ${key} held down is kept from what has the cursor once the form it was pressed in has closed`, (t) => {
+    const page = emptyPage(t);
+    const { heard } = terminalWithCursor();
+    const form = put('form', { hidden: true });
+    const name = put('input', { into: form });
+    page.overlays.open(form);
+    name.focus();
+
+    keyDown(key);
+    page.overlays.close(form);
+    const rest = [keyDown(key, { repeat: true }), keyDown(key, { repeat: true })].map((event) => event.defaultPrevented);
+    const ofTheRest = heard.length;
+    keyDown(key);
+
+    assert.deepEqual({ rest, ofTheRest, anew: heard }, { rest: [true, true], ofTheRest: 0, anew: [key] });
+  });
+}
+
+// The list of recent tabs takes Enter wherever the cursor is, before anything there hears it, and leaves the cursor where it was
+test('The rest of an Enter held down is heard by nothing once it has closed a list over what has the cursor', (t) => {
+  const page = emptyPage(t);
+  const { heard } = terminalWithCursor();
+  const tabs = put('div', { hidden: true });
+  page.overlays.open(tabs);
+  let chosen = 0;
+  const choose = () => {
+    chosen += 1;
+    page.overlays.close(tabs);
+  };
+  window.addEventListener('keydown', choose, true);
+  t.after(() => window.removeEventListener('keydown', choose, true));
+
+  for (const repeat of [false, true, true]) keyDown('Enter', { repeat });
+
+  assert.deepEqual({ chosen, heard }, { chosen: 1, heard: ['Enter'] });
+});
+
+// Enter on "Close this tab" asks whether to, the cursor at the button that says yes: held a moment too long it would say so
+test('Enter held down on what asks a question does not answer it', (t) => {
+  const page = emptyPage(t);
+  const asking = put('button');
+  const question = put('div', { hidden: true });
+  const yes = put('button', { into: question });
+  asking.focus();
+
+  keyDown('Enter');
+  page.overlays.open(question);
+  yes.focus();
+  const rest = keyDown('Enter', { repeat: true }).defaultPrevented;
+  const anew = keyDown('Enter').defaultPrevented;
+
+  assert.deepEqual({ rest, anew }, { rest: true, anew: false });
+});
+
+// A menu goes by itself at times, its button gone, while its user holds a key elsewhere: words are rubbed out on
+test('A key held down where words are written goes on there, whatever closes meanwhile', (t) => {
+  const page = emptyPage(t);
+  const { heard } = terminalWithCursor();
+  const menu = put('div', { hidden: true });
+  page.overlays.open(menu);
+
+  keyDown('Backspace');
+  page.overlays.close(menu);
+  const rest = [keyDown('Backspace', { repeat: true }), keyDown('Backspace', { repeat: true })].map((event) => event.defaultPrevented);
+
+  assert.deepEqual({ rest, heard }, { rest: [false, false], heard: ['Backspace', 'Backspace', 'Backspace'] });
 });
 
 /** A press lands. @param {Element} element */
@@ -384,6 +474,34 @@ test('What Escape alone closes leaves a field outside its own Escape', (t) => {
   assert.deepEqual({ inField, onPage: !desks.hidden, agentStopped: page.agentStopped() }, { inField: { open: true, heard: 1 }, onPage: false, agentStopped: 0 });
 });
 
+// What was asked for in a form may come once the form was left and opened again, for something else: that one is not over
+test('Who opened an element closes the opening of their own, not one since', (t) => {
+  const page = emptyPage(t);
+  const form = put('form', { hidden: true });
+  const first = page.overlays.open(form);
+  page.escape(document.body);
+  const second = page.overlays.open(form);
+  const now = () => ({ first: first.isOpen(), second: second.isOpen(), shown: !form.hidden });
+
+  first.close();
+  const kept = now();
+  second.close();
+
+  assert.deepEqual({ kept, then: now() }, { kept: { first: false, second: true, shown: true }, then: { first: false, second: false, shown: false } });
+});
+
+// A menu gives its buttons' place to a form: it has been open all along
+test('An element told anew while it is open is one opening', (t) => {
+  const page = emptyPage(t);
+  const menu = put('div', { hidden: true });
+  const withButtons = page.overlays.open(menu);
+  const withForm = page.overlays.open(menu, { closesOn: 'click' });
+
+  withForm.close();
+
+  assert.deepEqual([withButtons.isOpen(), withForm.isOpen(), menu.hidden], [false, false, true]);
+});
+
 /** Something asked, its answer on the way. */
 function onItsWay() {
   /** @type {(answer: string) => void} */
@@ -407,10 +525,10 @@ for (const [how, told] of /** @type {const} */ ([['comes', 'taken'], ['breaks of
     const form = put('form', { into: menu, hidden: true });
     const asked = onItsWay();
     page.overlays.open(menu);
-    page.overlays.open(form, { closesOn: 'click' });
+    const opening = page.overlays.open(form, { closesOn: 'click' });
     const shown = () => ({ menu: !menu.hidden, form: !form.hidden });
 
-    const kept = page.overlays.keepOpen(form, asked.answer).catch(({ message }) => message);
+    const kept = opening.keepOpen(asked.answer).catch(({ message }) => message);
     page.press(document.body);
     const meanwhile = shown();
     asked[how]();
@@ -425,8 +543,7 @@ test('What waits for an answer closes by Escape, but for one pressed in a field 
   const page = emptyPage(t);
   const form = put('form', { hidden: true });
   const { field, heard } = fieldWithEscape();
-  page.overlays.open(form);
-  void page.overlays.keepOpen(form, onItsWay().answer);
+  void page.overlays.open(form).keepOpen(onItsWay().answer);
 
   page.escape(field);
   const inField = { open: !form.hidden, heard: heard.times };
@@ -438,9 +555,9 @@ test('What waits for an answer closes by Escape, but for one pressed in a field 
 test('What waits for two answers stays until both are there', async (t) => {
   const page = emptyPage(t);
   const menu = put('div', { hidden: true });
-  page.overlays.open(menu);
+  const opening = page.overlays.open(menu);
   const [first, second] = [onItsWay(), onItsWay()];
-  const kept = [first, second].map(({ answer }) => page.overlays.keepOpen(menu, answer));
+  const kept = [first, second].map(({ answer }) => opening.keepOpen(answer));
 
   second.comes();
   await kept[1];
@@ -456,8 +573,7 @@ test('What waits for two answers stays until both are there', async (t) => {
 test('What is closed and opened again waits for nothing asked before', (t) => {
   const page = emptyPage(t);
   const menu = put('div', { hidden: true });
-  page.overlays.open(menu);
-  void page.overlays.keepOpen(menu, onItsWay().answer);
+  void page.overlays.open(menu).keepOpen(onItsWay().answer);
 
   page.overlays.close(menu);
   page.overlays.open(menu);
@@ -531,11 +647,17 @@ test('What is opened from a button or a row gone from the page does not open, an
   /** @type {string[]} */
   const told = [];
 
-  page.overlays.open(list, { opener: button, onClose: (by) => told.push(`list by ${by}`) });
-  page.overlays.open(box, { insteadOf: row, onClose: (by) => told.push(`box by ${by}`) });
+  const openings = [
+    page.overlays.open(list, { opener: button, onClose: (by) => told.push(`list by ${by}`) }),
+    page.overlays.open(box, { insteadOf: row, onClose: (by) => told.push(`box by ${by}`) }),
+  ];
+  for (const opening of openings) opening.close();
   page.escape(document.body);
 
-  assert.deepEqual({ inPage: [list, box].map((one) => one.isConnected), told, agentStopped: page.agentStopped() }, { inPage: [false, false], told: ['list by press', 'box by press'], agentStopped: 1 });
+  assert.deepEqual(
+    { open: openings.map((one) => one.isOpen()), inPage: [list, box].map((one) => one.isConnected), told, agentStopped: page.agentStopped() },
+    { open: [false, false], inPage: [false, false], told: ['list by press', 'box by press'], agentStopped: 1 },
+  );
 });
 
 // The one who opened it is told once it is closed, and by whom: a form drops what was typed on Escape and keeps it on a
@@ -562,6 +684,30 @@ test('Who opened it is told by whom it was closed, what was opened from it closi
   page.overlays.close(form);
 
   assert.deepEqual(told, ['folders by escape', 'folders by press', 'form by press', 'folders by view', 'form by view']);
+});
+
+// "Close this tab?" is asked of one tab. With the page gone to another, by its reader or by itself, it would stand there over
+// the wrong one; the form of a new workspace is as good there. A tab may go on in another session: a name being typed for it is
+// typed on
+test('What belongs to a session or a tab goes as the page shows another, what belongs to none stays', (t) => {
+  const page = emptyPage(t);
+  /** @type {string[]} */
+  const told = [];
+  /** @param {string} name @param {{ of?: string, into?: HTMLElement }} how */
+  const open = (name, { of, into }) => {
+    const element = put('div', { hidden: true, ...(into && { into }) });
+    page.overlays.open(element, { of, onClose: (by) => told.push(`${name} by ${by}`) });
+    return element;
+  };
+  open('rewind', { of: 's1' });
+  open('question', { into: open('menu', { of: 'w1:t1' }) });
+  open('form', {});
+  const closedAt = (/** @type {readonly (string | undefined)[]} */ shown) => {
+    page.overlays.pageShows(shown);
+    return told.splice(0);
+  };
+
+  assert.deepEqual([closedAt(['s1', 'w1:t1']), closedAt(['s2', 'w1:t1']), closedAt(['s3', undefined])], [[], ['rewind by page'], ['question by page', 'menu by page']]);
 });
 
 // A form may be over as the box opened from it closes: closed by it, the form is closed once, and what is open beside it is
@@ -787,7 +933,7 @@ test('What is open in a view taken out of the page is open still as the view com
 });
 
 // Its user goes from session to session with the desks left open beside each: a session let go of, a long conversation in it,
-// is not to be held by what was open there
+// is not to be held by what was open there, or by the key pressed there last
 test('A view let go of takes along what was open in it', async (t) => {
   const page = emptyPage(t);
   /** @type {WeakRef<object>[]} */
@@ -796,10 +942,13 @@ test('A view let go of takes along what was open in it', async (t) => {
     const session = { feed: 'a long one' };
     const outline = put('aside');
     page.overlays.open(put('div', { hidden: true, into: outline }), { closesOn: 'escape', onClose: () => void session.feed });
+    put('textarea', { into: outline }).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
     sessions.push(new WeakRef(session));
     outline.remove();
   };
   for (let session = 0; session < 5; session++) leaveOneWithDesksOpen();
+  // jsdom itself holds what an event came to last: the key is let go of elsewhere
+  document.body.dispatchEvent(new window.KeyboardEvent('keyup', { key: 'a', bubbles: true }));
 
   assert.equal(await stillHeld(sessions), 0);
 });
@@ -858,21 +1007,14 @@ test('An Escape an editor took for a list of its own is not the page\'s', (t) =>
   assert.deepEqual([listClosed, page.agentStopped()], [0, 1]);
 });
 
-/** A dialog in the page, open; one of the browser's own — jsdom has none — stands over all the page. @param {{ modal: boolean }} how */
-function openDialog({ modal }) {
-  const dialog = put('dialog');
-  dialog.setAttribute('open', '');
-  dialog.matches = (/** @type {string} */ selector) => selector === ':modal' && modal;
-  return dialog;
-}
-
 // The browser closes a dialog of its own by Escape itself, after the page heard the key: the page has nothing to do, and
 // the key is left to the browser
 test('Escape in the browser\'s own dialog is left to the browser', (t) => {
   const page = emptyPage(t);
   const menu = put('div', { hidden: true });
   page.overlays.open(menu);
-  const dialog = openDialog({ modal: true });
+  const dialog = put('dialog');
+  dialog.showModal();
 
   const escape = page.escape(dialog);
   const during = { agentStopped: page.agentStopped(), prevented: escape.defaultPrevented, menu: !menu.hidden };
@@ -888,11 +1030,61 @@ test('Escape in the browser\'s own dialog is left to the browser', (t) => {
 // An answer may hold a dialog in its text: that one is no more than text
 test('A dialog in the conversation\'s text leaves Escape to the page', (t) => {
   const page = emptyPage(t);
-  openDialog({ modal: false });
+  put('dialog').open = true;
 
   page.escape(document.body);
 
   assert.equal(page.agentStopped(), 1);
+});
+
+/** The browser has said by now that a dialog was closed. */
+const saidByBrowser = () => new Promise((resolve) => setTimeout(resolve));
+
+test('A dialog opens over all the page as the browser has it, and closes as anything open', async (t) => {
+  const page = emptyPage(t);
+  const button = put('button');
+  const dialog = document.createElement('dialog');
+  const yes = put('button', { into: dialog });
+  /** @type {string[]} */
+  const told = [];
+  const now = () => ({ isModal: dialog.matches(':modal'), inPage: dialog.isConnected, cursor: document.activeElement === yes ? 'yes' : document.activeElement === button && 'button' });
+  button.focus();
+
+  const opening = page.overlays.open(dialog, { closesOn: 'escape', onClose: (by) => told.push(by) });
+  const opened = now();
+  opening.close();
+  await saidByBrowser();
+
+  assert.deepEqual({ opened, closed: now(), told }, { opened: { isModal: true, inPage: true, cursor: 'yes' }, closed: { isModal: false, inPage: false, cursor: 'button' }, told: ['view'] });
+});
+
+// Escape, or a phone's Back, is for the browser's own dialog, and closed by it, it is over
+test('A dialog that the browser closes by itself is closed for who opened it', async (t) => {
+  const page = emptyPage(t);
+  const dialog = document.createElement('dialog');
+  /** @type {string[]} */
+  const told = [];
+  const opening = page.overlays.open(dialog, { closesOn: 'escape', onClose: (by) => told.push(by) });
+
+  const isLeftToBrowser = !page.escape(dialog).defaultPrevented;
+  dialog.close();
+  await saidByBrowser();
+
+  assert.deepEqual([isLeftToBrowser, told, opening.isOpen(), dialog.isConnected, page.agentStopped()], [true, ['escape'], false, false, 0]);
+});
+
+test('A dialog opened again at once is not over by what the browser says of the first time', async (t) => {
+  const page = emptyPage(t);
+  const dialog = document.createElement('dialog');
+  page.overlays.open(dialog).close();
+  const second = page.overlays.open(dialog);
+
+  await saidByBrowser();
+  const kept = [second.isOpen(), dialog.open];
+  dialog.close();
+  await saidByBrowser();
+
+  assert.deepEqual([kept, second.isOpen()], [[true, true], false]);
 });
 
 // A view drawn anew while its menu is open tells of the menu's new button: opened again, the menu stays where it is in the

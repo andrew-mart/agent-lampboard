@@ -2,9 +2,11 @@
 // What the agent asks in its terminal, above the box: the question, its choices as buttons, a line for an answer in one's own
 // words, the ways on from it. The card shows what there is, and names what was pressed; what the terminal takes for that, the
 // viewer knows. A click on its head folds it to that line — who asks, and the question — leaving the conversation the room;
-// it stays folded while something is asked, and the next thing asked shows unfolded.
-import { h } from './dom.js';
+// it stays folded while something is asked, and the next thing asked shows unfolded. While the terminal is out of reach it stays as
+// it is, with nothing to press.
+import { h, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
+import { recall, remember } from './remembered.js';
 
 /**
  * @typedef {import('../model/dialog.js').Dialog} Dialog
@@ -13,11 +15,17 @@ import { icon } from './icons.js';
  * @typedef {import('../model/dialog.js').Pressed} Pressed
  */
 
+/** Said on a card that cannot be answered now. */
+const outOfReach = 'The terminal is out of reach: an answer can be given once it is back.';
+
 /**
- * @param {{ asker: string, answer: (answer: import('../model/dialog.js').DialogAnswer) => Promise<import('../model/dialog.js').DialogReply> }} actions —
- *   asker: the agent that asks, by name; answer resolves once the terminal has the answer
+ * @param {object} card
+ * @param {string} card.session
+ * @param {string} card.asker — the agent that asks, by name
+ * @param {(answer: import('../model/dialog.js').DialogAnswer) => Promise<import('../model/dialog.js').DialogReply>} card.answer —
+ *   resolves once the terminal has the answer
  */
-export function createDialogCard({ asker, answer }) {
+export function createDialogCard({ session, asker, answer }) {
   const element = h('section', { className: 'dialog-card', attrs: { hidden: '', 'aria-label': `${asker} asks`, 'aria-live': 'polite' } });
   /** What is asked, as it is drawn; none: nothing. @type {Dialog | undefined} */
   let shown;
@@ -28,6 +36,9 @@ export function createDialogCard({ asker, answer }) {
   /** Whether the card shows its head alone: kept while something is asked. */
   let folded = false;
   const status = h('div', { className: 'dialog-card-status', attrs: { role: 'status' } });
+  const unsent = unsentWords(session);
+  /** Whether the terminal is out of reach: nothing can be sent. */
+  const isAway = () => element.classList.contains('shut');
 
   /** @param {HTMLElement} fold — the head's button */
   const showFolded = (fold) => {
@@ -55,31 +66,35 @@ export function createDialogCard({ asker, answer }) {
     return made;
   };
 
-  /** @param {boolean} areUsable */
+  /** All but the one that folds the card. @param {boolean} areUsable */
   const setButtons = (areUsable) => {
-    for (const button of element.querySelectorAll('button')) button.disabled = !areUsable;
+    for (const button of element.querySelectorAll('button')) button.disabled = !areUsable && !button.matches('.dialog-card-fold');
   };
 
-  /** @param {Pressed} pressed @param {string} [words] - one's own */
-  const send = (pressed, words = '') => {
-    if (shown === undefined) return;
+  /**
+   * @param {Pressed} pressed
+   * @param {string} [words] - one's own
+   * @returns {Promise<boolean>} — whether the terminal took it
+   */
+  const send = async (pressed, words = '') => {
+    if (shown === undefined) return false;
     answering = true;
     setButtons(false);
     status.textContent = '';
-    void answer({ dialog: shown.id, pressed, words }).then((reply) => {
-      answering = false;
-      // what the agent asks next may read word for word the same: the next look at the terminal (show) opens the card again
-      if (reply.ok) return;
-      setButtons(true);
-      isRefusalNew = true;
-      status.textContent = reply.error === 'no-dialog' ? 'Your answer came too late: the question had changed in the terminal.' : 'The answer did not reach the terminal.';
-    });
+    const reply = await answer({ dialog: shown.id, pressed, words });
+    answering = false;
+    // what the agent asks next may read word for word the same: the next look at the terminal (show) opens the card again
+    if (reply.ok) return true;
+    setButtons(!isAway());
+    isRefusalNew = true;
+    status.textContent = reply.error === 'no-dialog' ? 'Your answer came too late: the question had changed in the terminal.' : 'The answer did not reach the terminal.';
+    return false;
   };
 
   /** @param {string} text @param {Pressed} pressed @param {string} className */
   const button = (text, pressed, className) => {
     const made = h('button', { className, text, attrs: { type: 'button' } });
-    made.addEventListener('click', () => send(pressed));
+    made.addEventListener('click', () => void send(pressed));
     return made;
   };
 
@@ -95,29 +110,34 @@ export function createDialogCard({ asker, answer }) {
     made.classList.toggle('current', option.current);
     // the terminal's cursor on it: lit again once one's own words no longer take Enter
     made.dataset.current = String(option.current);
-    made.addEventListener('click', () => send({ option: at }));
+    made.addEventListener('click', () => void send({ option: at }));
     return made;
   };
 
   /**
    * A line for one's own words, in the place of the choice that takes them: they answer the question, or, in one of several
    * answers, are one more of them.
+   * @param {Dialog} dialog
    * @param {DialogOption} option
    * @param {number} at — its place among the dialog's
    */
-  const ownWords = (option, at) => {
+  const ownWords = (dialog, option, at) => {
     const words = h('input', { className: 'dialog-own', attrs: { type: 'text', placeholder: 'An answer of your own', 'aria-label': 'An answer of your own' } });
     const go = h('button', { className: 'dialog-own-send', text: option.checked === undefined ? 'Answer' : 'Add', attrs: { type: 'button' } });
-    const submit = () => {
-      const text = words.value.replace(/\s+/g, ' ').trim();
+    const line = `${dialog.id} ${at}`;
+    const submit = async () => {
+      const written = words.value;
+      const text = written.replace(/\s+/g, ' ').trim();
       if (text === '' || go.disabled) return;
-      send({ option: at }, text);
+      if (await send({ option: at }, text)) unsent.forget(line, written);
     };
-    go.addEventListener('click', submit);
+    go.addEventListener('click', () => void submit());
+    words.value = unsent.of(line);
+    words.addEventListener('input', () => unsent.keep(line, words.value));
     words.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
+      if (!isEnterMeant(event)) return;
       event.preventDefault();
-      submit();
+      void submit();
     });
     // what Enter presses is lit: with words typed here, this button — else the choice the terminal's cursor is on
     const lightWhatEnterPresses = () => {
@@ -149,7 +169,7 @@ export function createDialogCard({ asker, answer }) {
     head(dialog),
     ...dialog.lines.map((line) => h('p', { className: 'dialog-line', text: line })),
     h('div', { className: 'dialog-options' }, dialog.options.flatMap((option, at) => [
-      option.takesWords ? ownWords(option, at) : choice(option, at),
+      option.takesWords ? ownWords(dialog, option, at) : choice(option, at),
       ...(option.current ? effortRow(dialog.effort) : []),
     ])),
     h('div', { className: 'dialog-nav' }, dialog.ways.map(wayButton)),
@@ -173,11 +193,20 @@ export function createDialogCard({ asker, answer }) {
 
   return {
     element,
-    /** @param {Dialog | undefined} dialog — none: nothing is asked */
+    /** The terminal is out of reach: what was asked is asked still, as far as is known. It stays, and nothing can be sent. */
+    shut() {
+      element.classList.add('shut');
+      setButtons(false);
+      // why an answer did not go is told already
+      if (status.textContent === '') status.textContent = outOfReach;
+    },
+    /** What the terminal shows now. @param {Dialog | undefined} dialog — none: nothing is asked */
     show(dialog) {
       // why an answer was refused is told under what the first look after it shows, too: it comes at once, before anyone has read it
       const isFirstLook = isRefusalNew;
       isRefusalNew = false;
+      element.classList.remove('shut');
+      if (status.textContent === outOfReach) status.textContent = '';
       if (dialog?.id === shown?.id) {
         if (!answering) setButtons(true);
         return;
@@ -191,6 +220,30 @@ export function createDialogCard({ asker, answer }) {
       element.classList.toggle('dialog-model', dialog?.sessionOnly === true);
       if (dialog === undefined) return element.replaceChildren();
       element.replaceChildren(...(dialog.sessionOnly ? modelPicker(dialog) : question(dialog)), status);
+    },
+  };
+}
+
+/**
+ * The words written in a line for one's own and not sent yet. They belong to that question: its card has them whenever it is made anew,
+ * the session opened again, the page loaded anew, and no other question gets them. Those written last are kept, by the browser.
+ * @param {string} session
+ */
+function unsentWords(session) {
+  const key = `viewer.answer.${session}`;
+  /** @param {string} line — of which question, and where in it @param {string} words */
+  const keptAs = (line, words) => `${line}\n${words}`;
+  return {
+    /** @param {string} line */
+    of(line) {
+      const [kept, words = ''] = recall(key).split('\n');
+      return kept === line ? words : '';
+    },
+    /** @param {string} line @param {string} words */
+    keep: (line, words) => void remember(key, keptAs(line, words)),
+    /** Words that were sent; what was written since, in that line or for another question, is kept. @param {string} line @param {string} words */
+    forget(line, words) {
+      if (recall(key) === keptAs(line, words)) remember(key, '');
     },
   };
 }

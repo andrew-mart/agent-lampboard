@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changePins, parsePinChange, parsePins, parseSessionPins, pathOffers, pathTyped, pinLabel, pinMoves, scopesOf } from '../public/model/pins.js';
+import { changePins, parsePinChange, parsePins, parseSessionPins, pathOffers, pathTyped, pinLabel, pinMoves, pinsListed, scopesOf } from '../public/model/pins.js';
 
 /** @typedef {import('../public/model/pins.js').Pin} Pin */
 
@@ -18,6 +18,27 @@ test('changePins_Should_PinFileFirstOnce_AndUnpinItHoweverItIsWritten', () => {
     { pinned, unpinned: changePins(pinned, { action: 'remove', path: 'D:/dev/shop/docs/spec.md' }) },
     { pinned: [design, spec], unpinned: [design] },
   );
+});
+
+// The page names a pin as its path was typed, or stands in a text; the viewer keeps it by its whole path
+test('A pin is known by its path from the home folder as by its whole one, and a folder with the slash at its end as without', () => {
+  /** @type {readonly Pin[]} */
+  const list = ['/home/ann/plan.md', '/home/ann/docs', '/home/ann/shop/todo.md'].map((path) => ({ path, at: spec.at }));
+  const paths = (/** @type {readonly Pin[]} */ pins) => pins.map(({ path, name }) => (name === undefined ? path : `${path} ${name}`));
+
+  assert.deepEqual(paths(changePins(list, { action: 'add', pin: { path: '~/plan.md', at: spec.at } }, '/home/ann')), paths(list));
+  assert.deepEqual(paths(changePins(list, { action: 'remove', path: '~/plan.md' }, '/home/ann/')), ['/home/ann/docs', '/home/ann/shop/todo.md']);
+  assert.deepEqual(paths(changePins(list, { action: 'name', path: '~/docs/', name: 'Papers' }, '/home/ann')), ['/home/ann/plan.md', '/home/ann/docs Papers', '/home/ann/shop/todo.md']);
+  assert.deepEqual(paths(changePins(list, { action: 'move', path: '~/shop/todo.md', before: '~/docs/' }, '/home/ann')), ['/home/ann/plan.md', '/home/ann/shop/todo.md', '/home/ann/docs']);
+  assert.deepEqual(changePins([{ path: 'c:/users/ann/plan.md', at: spec.at }], { action: 'remove', path: '~\\Plan.md' }, 'C:\\Users\\Ann'), []);
+  // where the home folder is not known, a path from there is only itself
+  assert.deepEqual(paths(changePins([...list, { path: '~/plan.md', at: spec.at }], { action: 'remove', path: '~/plan.md' })), paths(list));
+
+  // one kept as it was typed, before pins were kept by their whole paths
+  const pins = { home: '/home/ann', folder: list, session: [{ path: '~/docs', at: spec.at }] };
+  assert.deepEqual(scopesOf(pins, '~/docs/'), ['folder', 'session']);
+  assert.deepEqual(pinsListed(pins).map(({ pin, scopes }) => [pin.path, scopes.length]), [['~/docs', 2], ['/home/ann/plan.md', 1], ['/home/ann/shop/todo.md', 1]]);
+  assert.deepEqual(pinMoves(pins, '~/plan.md', 1), [{ scope: 'folder', change: { action: 'move', path: '~/plan.md', before: '/home/ann/shop/todo.md' } }]);
 });
 
 // Where a file is pinned: to the session's project folder, to the session, both or neither

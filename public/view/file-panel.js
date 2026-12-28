@@ -37,8 +37,8 @@ import { createShownFile } from './shown-file.js';
  * @property {(path: string) => void} showFolder — a folder's files, as a project of its own
  * @property {(list: ShownList) => Promise<void>} listChanged — a list drawn again, changed elsewhere, as long as the panel
  *   has it; the panel's title too, if it is the one shown
- * @property {() => readonly NoteShown[]} notes — the notes opened in it, shown now or put away. One the browser kept over a
- *   reload is none of them until it is opened
+ * @property {() => readonly NoteShown[]} notes — the notes opened in it that its reader can come to: shown now, put away, or a
+ *   step back. One the browser kept over a reload is none of them until it is opened
  * @property {() => void} pinsChanged — the pin over a file drawn again for the files pinned now
  * @property {() => void} notesEditorChanged — the notes' editor chosen anew, here or elsewhere: a markdown file being
  *   edited is made anew in it, its text kept
@@ -71,6 +71,7 @@ import { createShownFile } from './shown-file.js';
  * @property {HTMLElement} actions — its buttons, for the panel's head
  * @property {() => void} save — what was typed in it saved now
  * @property {() => void} remakeEditor — made anew in the notes' editor chosen now, its text kept
+ * @property {() => void} dispose — let go of, the panel's reader having no way to it any more: what was typed in it is saved
  * @typedef {ShownList & OfNote} NoteShown
  */
 
@@ -301,6 +302,7 @@ export function createFilePanel(parts, overlays) {
       return { place: { view: 'document', scrollTop: body.scrollTop }, isEdited: false };
     },
     changed: () => draw(),
+    gone: (list) => list.note?.dispose(),
   });
   /** The project's files shown last: shown again as they were left for the same project. */
   /** @type {ProjectFiles | undefined} */
@@ -428,10 +430,7 @@ export function createFilePanel(parts, overlays) {
     if (shown !== undefined && shown.kind !== 'file' && shown.list.element === list.element) drawTitle(shown.list);
   };
   /** Whether a list is shown, put away as a note is, or one Back leads to. @param {ShownList} list */
-  const holds = ({ element }) => {
-    const { shown, behind } = trail.now();
-    return [shown, ...behind, ...trail.docs()].some((step) => step !== undefined && step.kind !== 'file' && step.list?.element === element);
-  };
+  const holds = ({ element }) => trail.lists().some((list) => list.element === element);
   /**
    * Takes one of the trail's ways to a step. A list come to so is read anew; gone back to, it is as it was left.
    * @template {Step} S
@@ -554,7 +553,7 @@ export function createFilePanel(parts, overlays) {
     async listChanged(list) {
       if (holds(list)) await read(list);
     },
-    notes: () => trail.docs().flatMap((doc) => (doc.kind === 'note' && doc.list?.note !== undefined ? [doc.list.note] : [])),
+    notes: () => trail.lists().flatMap(({ note }) => note ?? []),
     pinsChanged: () => pin.refresh(),
     notesEditorChanged: file.remakeEditor,
     close: () => trail.putAway(),
@@ -569,10 +568,13 @@ export function createFilePanel(parts, overlays) {
     shownDoc: () => trail.now().doc,
     showDoc(key) {
       const doc = trail.docs().find((one) => one.key === key);
-      if (doc === undefined || key === trail.now().doc) return;
-      // kept from before a reload: the page opens it, in the session it was opened from, and shows it here
-      if (doc.kind === 'note' && doc.list === undefined) openKeptNote(doc.id, doc.session);
-      else open(doc);
+      if (doc === undefined) return;
+      // there already, under what covers it on a phone
+      if (key === trail.now().doc) return onOpen();
+      if (doc.kind !== 'note' || doc.list !== undefined) return open(doc);
+      // kept from before a reload: the page opens it, in the session it was opened from, and shows it here once it is read
+      onOpen();
+      openKeptNote(doc.id, doc.session);
     },
     forgetDoc: trail.forget,
   };

@@ -161,16 +161,16 @@ function columnOf(t, { device = 'computer', tabs = ['one', 'two', 'six'], heavy 
       const target = main.querySelector(`.feed-column > ${fingerOn}`);
       assert.ok(target !== null);
       let timeStamp = 0;
-      /** @param {string} type @param {number} by */
+      /** @param {string} type @param {number} [by] - none: lifted, the finger is on the screen no more */
       const touch = (type, by) => {
         const event = new window.Event(type, { bubbles: true, cancelable: true });
-        Object.defineProperties(event, { touches: { value: [{ clientX: 512 + by, clientY: 200 }] }, timeStamp: { value: timeStamp } });
+        Object.defineProperties(event, { touches: { value: by === undefined ? [] : [{ identifier: 0, clientX: 512 + by, clientY: 200 }] }, timeStamp: { value: timeStamp } });
         target.dispatchEvent(event);
         timeStamp += 200;
       };
       touch('touchstart', 0);
       for (const by of across) touch('touchmove', by);
-      return () => touch('touchend', across.at(-1) ?? 0);
+      return () => touch('touchend');
     },
   };
 }
@@ -225,6 +225,33 @@ test('A session come back to is taken to where its reader left it, its feed as i
   open('two');
 
   assert.deepEqual(done(), ['one mounted for claude', 'one taken to its end', 'two mounted for claude', 'two taken to its end', 'one taken to m7', 'two taken to its end']);
+});
+
+test('A session left for a terminal is come back to where its reader left it', (t) => {
+  const { open, openTerminal, readers, done } = columnOf(t);
+  open('one');
+  readers.one = { kind: 'message', id: 'm7', offset: 12 };
+
+  openTerminal('w1:p1');
+  done();
+  open('one');
+
+  assert.deepEqual(done(), ['one taken to m7']);
+});
+
+// The head of a session has the page show its tables as was chosen for that one: another message is at the top of the feed left by then
+test('A reader comes back to where they left a session, though the page was laid out another way for the one that came in its place', (t) => {
+  const { column, done, open, readers, window } = columnOf(t);
+  open('one');
+  readers.one = { kind: 'message', id: 'm7', offset: 3 };
+
+  const next = column.take(idOf('two'));
+  readers.one = { kind: 'message', id: 'm9', offset: 0 };
+  column.showFeed(idOf('two'), next, { head: window.document.createElement('div'), under: [], beside: [] });
+  done();
+  open('one');
+
+  assert.deepEqual(done(), ['one taken to m7']);
 });
 
 test('A session shown, or kept, for the agent it was taken for is mounted anew for the one it is of, its reader where they were', (t) => {
@@ -533,7 +560,7 @@ test('The page not coming to the tab swiped to, the feeds wait no longer than tw
   assert.deepEqual([waiting, done()], [['feeds held', `went to #/${idOf('two')}`], ['feeds go on']]);
 });
 
-test('Swiped again soon after, the feeds wait as long as the finger moves', (t) => {
+test('Swiped again soon after, the feeds wait for that finger, no longer than two seconds after it moved last: nobody may tell that it was lifted', (t) => {
   const { open, passes, done, drawAside } = columnOf(t, { device: 'phone' });
   open('one');
   drawAside(-100)();
@@ -541,9 +568,11 @@ test('Swiped again soon after, the feeds wait as long as the finger moves', (t) 
   done();
 
   drawAside(-100);
-  passes(10_000);
+  passes(1999);
+  const waiting = done();
+  passes(1);
 
-  assert.deepEqual(done(), ['feeds held']);
+  assert.deepEqual([waiting, done()], [['feeds held'], ['feeds go on']]);
 });
 
 // ---------- An app, whose page a phone may discard while it is away

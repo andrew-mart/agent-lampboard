@@ -6,7 +6,7 @@
 // typed or pasted in, to the desk or to the session — what is on the disk offered under it as it is typed, folder by
 // folder; with nothing there it says why. A pin dragged by its row goes to another place in the list (drag-order.js).
 import { pinLabel, pinsListed } from '../model/pins.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { allowDragging } from './drag-order.js';
 import { icon } from './icons.js';
 import { keepOrLeave } from './keep-or-leave.js';
@@ -88,16 +88,15 @@ export function createPinsView({ open, openFolder, unpin, pinPath, rename, move,
       if (path === '') return;
       told.textContent = '';
       const outcome = await pinPath(scope, path);
-      if (outcome === 'pinned') close();
+      if (outcome === 'pinned') within.close();
       else told.textContent = pinRefusals[outcome];
     };
-    const close = () => overlays.close(asking);
     field.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
+      if (!isEnterMeant(event)) return;
       event.preventDefault();
       void pinTo('folder');
     });
-    leaving.addEventListener('click', close);
+    leaving.addEventListener('click', () => within.close());
     // the path starts at the session's project folder, what is in it offered at once
     const start = startPath();
     if (start !== undefined) {
@@ -105,7 +104,7 @@ export function createPinsView({ open, openFolder, unpin, pinPath, rename, move,
       lookOnDisk();
     }
     asking.replaceChildren(h('div', { className: 'pins-path-row' }, [field, leaving]), offers, h('div', { className: 'pins-choice' }, [toward('folder', 'To the desk', "Pin it on the session's desk: every session at the desk shows it (Enter)"), toward('session', 'To this session', 'Pin it beside this session alone')]), told);
-    overlays.open(asking, { opener: adding, closesOn: 'escape', onClose: () => asking.replaceChildren() });
+    const within = overlays.open(asking, { opener: adding, closesOn: 'escape', onClose: () => asking.replaceChildren() });
     field.focus();
     // typed on after the folder
     field.setSelectionRange(field.value.length, field.value.length);
@@ -129,7 +128,7 @@ export function createPinsView({ open, openFolder, unpin, pinPath, rename, move,
       leave();
     };
     field.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
+      if (!isEnterMeant(event)) return;
       event.preventDefault();
       keep();
     });

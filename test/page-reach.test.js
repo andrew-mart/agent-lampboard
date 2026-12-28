@@ -202,7 +202,7 @@ test('A change the viewer refuses goes from the page, which says so, and why, un
   assert.deepEqual([saidStill, unsaved(page)], [['Not saved: Refused'], []]);
 });
 
-test('A path pinned out of reach of the viewer that has nothing there is said not to be, wherever its reader is by then', async (t) => {
+test('A path pinned out of reach of the viewer that has nothing there is said not to be, wherever its reader is by then, and waits no more', async (t) => {
   const page = await openPage(t, atDesk, { at: `#/${checkout.id}` });
   await page.viewer.leaves();
   await page.press('Pin a file or folder by its path');
@@ -213,6 +213,9 @@ test('A path pinned out of reach of the viewer that has nothing there is said no
 
   await page.viewer.comesBack();
 
+  const said = unsaved(page);
+  await page.press('Close the notice');
+
   assert.deepEqual([pinned, page.texts('.pin-name')], [['todo.txt', 'CHANGELOG.md'], ['CHANGELOG.md']]);
-  assert.deepEqual(unsaved(page), ['Not saved: Nothing there: no file or folder.']);
+  assert.deepEqual([said, unsaved(page)], [['Not saved: Nothing there: no file or folder.'], []]);
 });

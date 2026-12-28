@@ -6,7 +6,7 @@
 // does, opens what the path leads to: a file at the line after it, a folder with its files. What does not open says why.
 import { folderOver, offersFrom, pathAsked } from '../model/browse.js';
 import { pathOffers } from '../model/pins.js';
-import { h, isByTouch } from './dom.js';
+import { h, isByTouch, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 
 /**
@@ -178,7 +178,7 @@ export function createPathOpener({ folders, foldersElsewhere, look, openFile, op
     const completion = taken ?? shown?.offers[0];
     if (event.key === 'ArrowDown') markNext(1);
     else if (event.key === 'ArrowUp') markNext(-1);
-    else if (event.key === 'Enter' && !event.isComposing) taken === undefined ? openTyped() : choose(taken);
+    else if (isEnterMeant(event)) taken === undefined ? openTyped() : choose(taken);
     else if (event.key === 'Tab' && !event.shiftKey && completion !== undefined) goTo(completion.path);
     // with offers on their way Tab waits for them; with none it goes on through the page
     else if (event.key !== 'Tab' || event.shiftKey || shown !== undefined) return;

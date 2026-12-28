@@ -12,53 +12,62 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ action: 'add', pin: Pin } | { action: 'remove', path: string } | { action: 'name', path: string, name: string } | { action: 'move', path: string, before: string | undefined }} PinChange
  *   — name: the pin named so, a blank name giving back the file's; move: the pin put before the one at before, or —
  *   none, or one not in the list — at its end
- * @typedef {{ folder: readonly Pin[], session: readonly Pin[] }} SessionPins — a session's pins: its folder's, its own
+ * @typedef {{ home?: string, folder: readonly Pin[], session: readonly Pin[] }} SessionPins — a session's pins: its desk's, its
+ *   own; home: the home folder of the viewer's computer, not known until the viewer has told it
  */
 
 /**
- * A file's path as pins are compared: forward slashes, a Windows path in one case.
+ * A path as pins are compared: whole though it is written from the home folder, if that is known; with forward slashes, and
+ * without the one that a folder's may end in; a Windows path in one case.
  * @param {string} path
+ * @param {string} [home] - the home folder
  */
-export function pinKey(path) {
-  const slashed = path.replaceAll('\\', '/');
+export function pinKey(path, home) {
+  const whole = home === undefined ? path : path.replace(/^~(?=[\\/])/, () => home.replace(/[\\/]+$/, ''));
+  const slashed = withoutEndSlash(whole).replaceAll('\\', '/');
   return /^[a-z]:\//i.test(slashed) ? slashed.toLowerCase() : slashed;
 }
+
+/** A folder's path without the slash it may end in — a root's kept, ~/ too. @param {string} path */
+const withoutEndSlash = (path) => path.replace(/(?<=[^\\/:~])[\\/]+$/, '');
 
 /**
  * A file pinned goes first, once however its path is written; unpinned, it is gone however it is written; moved, it goes
  * where it is put, among the others as they are.
  * @param {readonly Pin[]} list
  * @param {PinChange} change
+ * @param {string} [home] - the home folder, for paths written from there (pinKey)
  * @returns {readonly Pin[]}
  */
-export function changePins(list, change) {
+export function changePins(list, change, home) {
+  /** @param {string} path @returns {(pin: Pin) => boolean} */
+  const isAt = (path) => (pin) => pinKey(pin.path, home) === pinKey(path, home);
   switch (change.action) {
     case 'add':
-      return list.some((pin) => pinKey(pin.path) === pinKey(change.pin.path)) ? list : [change.pin, ...list];
+      return list.some(isAt(change.pin.path)) ? list : [change.pin, ...list];
     case 'remove':
-      return list.filter((pin) => pinKey(pin.path) !== pinKey(change.path));
+      return list.filter((pin) => !isAt(change.path)(pin));
     case 'name':
-      return list.map((pin) => (pinKey(pin.path) === pinKey(change.path) ? named(pin, change.name) : pin));
+      return list.map((pin) => (isAt(change.path)(pin) ? named(pin, change.name) : pin));
     case 'move':
-      return moved(list, change.path, change.before);
+      return moved(list, isAt(change.path), change.before === undefined ? undefined : isAt(change.before));
     default:
       return exhaustive(change);
   }
 }
 
 /**
- * The list with the pin at path put before the one at before — none, or one not in the list: at its end; a pin not in
- * the list moves nothing.
+ * The list with a pin put before another — none, or one not in the list: at its end; a pin not in the list moves nothing.
  * @param {readonly Pin[]} list
- * @param {string} path
- * @param {string | undefined} before
+ * @param {(pin: Pin) => boolean} isIt
+ * @param {((pin: Pin) => boolean) | undefined} isBefore
  * @returns {readonly Pin[]}
  */
-function moved(list, path, before) {
-  const pin = list.find((one) => pinKey(one.path) === pinKey(path));
+function moved(list, isIt, isBefore) {
+  const pin = list.find(isIt);
   if (pin === undefined) return list;
   const rest = list.filter((one) => one !== pin);
-  const at = before === undefined ? -1 : rest.findIndex((one) => pinKey(one.path) === pinKey(before));
+  const at = isBefore === undefined ? -1 : rest.findIndex(isBefore);
   return at === -1 ? [...rest, pin] : [...rest.slice(0, at), pin, ...rest.slice(at)];
 }
 
@@ -91,7 +100,7 @@ function named({ name: _was, ...pin }, name) {
 export function scopesOf(pins, path) {
   /** @type {readonly PinScope[]} */
   const scopes = ['folder', 'session'];
-  return scopes.filter((scope) => pins[scope].some((pin) => pinKey(pin.path) === pinKey(path)));
+  return scopes.filter((scope) => pins[scope].some((pin) => pinKey(pin.path, pins.home) === pinKey(path, pins.home)));
 }
 
 /**
@@ -117,16 +126,18 @@ export function parsePins(stored) {
  * @returns {Pin}
  */
 export function pinAsFound({ kind: _said, ...pin }, kind) {
-  return kind === 'folder' ? { ...pin, path: pin.path.replace(/(?<=[^\\/:~])[\\/]+$/, ''), kind: 'folder' } : pin;
+  return kind === 'folder' ? { ...pin, path: withoutEndSlash(pin.path), kind: 'folder' } : pin;
 }
 
 /**
- * The /api/pins reply: a session's pins, its folder's and its own; a reply of another shape is none of either.
+ * The /api/pins reply: a session's pins, its desk's and its own; a reply of another shape is none of either.
  * @param {unknown} json
  * @returns {SessionPins}
  */
 export function parseSessionPins(json) {
-  return isRecord(json) ? { folder: parsePins(json.folder), session: parsePins(json.session) } : { folder: [], session: [] };
+  if (!isRecord(json)) return { folder: [], session: [] };
+  const home = text(json.home);
+  return { ...(home === undefined ? {} : { home }), folder: parsePins(json.folder), session: parsePins(json.session) };
 }
 
 /**
@@ -200,8 +211,9 @@ export function pinsListed(pins) {
   const listed = new Map();
   for (const [scope, pinned] of /** @type {const} */ ([['session', pins.session], ['folder', pins.folder]])) {
     for (const pin of pinned) {
-      const known = listed.get(pinKey(pin.path));
-      listed.set(pinKey(pin.path), known === undefined ? { pin, scopes: [scope] } : { ...known, scopes: [...known.scopes, scope] });
+      const key = pinKey(pin.path, pins.home);
+      const known = listed.get(key);
+      listed.set(key, known === undefined ? { pin, scopes: [scope] } : { ...known, scopes: [...known.scopes, scope] });
     }
   }
   return [...listed.values()];
@@ -219,6 +231,6 @@ export function pinsListed(pins) {
 export function pinMoves(pins, path, place) {
   const after = pinsListed(pins)
     .slice(place)
-    .filter(({ pin }) => pinKey(pin.path) !== pinKey(path));
+    .filter(({ pin }) => pinKey(pin.path, pins.home) !== pinKey(path, pins.home));
   return scopesOf(pins, path).map((scope) => ({ scope, change: { action: 'move', path, before: after.find(({ scopes }) => scopes.includes(scope))?.pin.path } }));
 }

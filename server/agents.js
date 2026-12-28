@@ -213,7 +213,8 @@ function codex({ folder, command, chatgptUsageFile }, shared) {
   };
   return {
     inTabs: codexInTabs({ command, threads: threads.open }, shared),
-    inPane: codexSessions(),
+    // its file as it is now: a thread may have gone on in another one since the list was read
+    inPane: codexSessions({ lengthOf: async (thread) => (await sessions.info(thread))?.size }),
     holds: threads.holds,
     // read off its screen: a new model is told there at once, and in the transcript with the next turn
     statusOf: createCodexScreenStatus({ screenOf, models, now: Date.now, rereadMs: codexScreenMs }),

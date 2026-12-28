@@ -34,8 +34,17 @@ const catalogs = {
   claude: [],
 };
 
-/** @param {'claude' | 'codex' | 'agy'} agent @returns {import('../public/model/herdr.js').HerdrLayout} */
-const runningIn = (agent) => ({
+/** @typedef {'claude' | 'codex' | 'agy'} Agent */
+
+/** A pane at rest. @param {string} id @param {Agent} agent @returns {import('../public/model/herdr.js').HerdrPane} */
+const paneOf = (id, agent) => ({ id, agent, status: 'idle', title: undefined, session: undefined, size: undefined, activity: undefined });
+/**
+ * The session in a pane, by its agent.
+ * @param {Agent} agent
+ * @param {Agent} [beside] - another one's pane, before it in the tab
+ * @returns {import('../public/model/herdr.js').HerdrLayout}
+ */
+const runningIn = (agent, beside) => ({
   herdr: true,
   workspaces: [
     {
@@ -44,7 +53,15 @@ const runningIn = (agent) => ({
       label: 'web',
       status: 'idle',
       activeTab: 'w2:t1',
-      tabs: [{ id: 'w2:t1', number: 1, label: 'shop', status: 'idle', panes: [{ id: 'w2:p1', agent, status: 'idle', title: undefined, session, size: undefined, activity: undefined }] }],
+      tabs: [
+        {
+          id: 'w2:t1',
+          number: 1,
+          label: 'shop',
+          status: 'idle',
+          panes: [...(beside === undefined ? [] : [paneOf('w2:p2', beside)]), { ...paneOf('w2:p1', agent), session }],
+        },
+      ],
     },
   ],
 });
@@ -54,7 +71,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 /**
  * The picker in the head over a session of an agent, which runs in herdr.
  * @param {import('node:test').TestContext} t
- * @param {'claude' | 'codex' | 'agy'} agent
+ * @param {Agent} agent
  * @param {{ takes?: (command: string) => Promise<boolean> }} [terminal] - whether it takes a command typed into it: it does,
  *   unless told
  */
@@ -128,6 +145,22 @@ test('The picker is there while the agent of the session runs in herdr, and the 
   assert.deepEqual(over.told, ['active changed', 'opened', 'opened', 'active changed']);
 });
 
+/** @type {readonly (readonly [Agent, Agent])[]} */
+const andAnother = [['claude', 'codex'], ['codex', 'claude'], ['agy', 'claude']];
+for (const [agent, another] of andAnother) {
+  test(`The picker of a session of ${agent} goes by the agent in its own pane, not by the one beside it`, (t) => {
+    const { picker } = pickerOver(t, agent);
+    const isThere = [];
+
+    for (const layout of [runningIn(agent, another), runningIn(another, agent)]) {
+      picker.show(layout);
+      isThere.push(!picker.trigger.hidden);
+    }
+
+    assert.deepEqual(isThere, [true, false]);
+  });
+}
+
 test('A model or an effort chosen shows at once, by /model typed into the terminal: the effort goes along as near as the model has it', async (t) => {
   const over = pickerOver(t, 'agy');
   over.picker.showCurrent('Gemini 4 Hydrogen', 'high');
@@ -149,6 +182,17 @@ test('A model or an effort chosen shows at once, by /model typed into the termin
     ['Orchestrator (Neon)', []],
   ]);
   assert.deepEqual(over.typed, ['/model gemini-4-hydrogen-xhigh', '/model claude-opus-5-5-high', '/model gemini-pro-orchestrator-neon']);
+});
+
+test('What was chosen shows until the session tells that it runs on that; from then on shows what its terminal changes it to', async (t) => {
+  const over = pickerOver(t, 'agy');
+  over.picker.showCurrent('Gemini 4 Hydrogen', 'high');
+  await over.open();
+  over.choose('xhigh');
+
+  const shown = [['Gemini 4 Hydrogen', 'high'], ['Gemini 4 Hydrogen', 'xhigh'], ['Claude Opus 5.5', 'low']].map(([model, effort]) => (over.picker.showCurrent(model, effort), over.trigger()));
+
+  assert.deepEqual(shown, ['Gemini 4 Hydrogenxhigh', 'Gemini 4 Hydrogenxhigh', 'Claude Opus 5.5low']);
 });
 
 test('A choice the terminal does not take is taken back, and told', async (t) => {
@@ -216,9 +260,12 @@ test('The model of a session of Claude Code is chosen in the menu that /model op
   over.picker.trigger.click();
   over.picker.trigger.click();
   await settled();
+  const pressedTwice = [...over.typed];
+  over.picker.trigger.click();
+  await settled();
   over.picker.show({ herdr: false, workspaces: [] });
 
-  assert.deepEqual([named, over.typed, over.loaded], [['Model', 'Sonnet 5.6high'], ['/model'], []]);
+  assert.deepEqual([named, pressedTwice, over.typed, over.loaded], [['Model', 'Sonnet 5.6high'], ['/model'], ['/model', '/model'], []]);
   assert.equal(over.picker.trigger.hidden, true);
 });
 

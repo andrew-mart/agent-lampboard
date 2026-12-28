@@ -163,6 +163,20 @@ test('A session whose feed had no stream at the viewer to go over shows all the 
   assert.deepEqual([refused, page.feed()], [[], ['Why is it flaky?', 'It waits for a real clock.']]);
 });
 
+// A phone loses requests under way as its browser is put away: such a one neither ends nor fails
+test('A session whose feed was asked for in vain, the request lost under way, shows once it is asked for again, over the same stream', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  page.viewer.answers('POST /api/feeds/watch', undefined, { times: 1 });
+  page.viewer.hold('POST /api/feeds/watch', { times: 1 });
+
+  await page.open(checkout);
+  const lost = page.feed();
+  await page.passes(25_000);
+
+  assert.deepEqual([lost, page.feed()], [[], ['Why is it flaky?', 'It waits for a real clock.']]);
+  assert.deepEqual([page.viewer.asked('GET /api/feeds').length, page.viewer.waitedFor()], [1, []]);
+});
+
 test('Sessions worked on lately can be read out of reach though never opened', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] });
   await page.passes(30_000);

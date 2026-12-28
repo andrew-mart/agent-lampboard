@@ -123,7 +123,7 @@ function claudePicker(id, { openModels, onActiveChange, onOpen }, overlays) {
     trigger, panel, showCurrent,
     /** @param {import('../model/herdr.js').HerdrLayout} layout */
     show(layout) {
-      const active = placeOf(layout, { kind: 'session', id })?.tab.panes.some((pane) => pane.session === id && pane.agent === 'claude') === true;
+      const active = placeOf(layout, { kind: 'session', id })?.pane.agent === 'claude';
       if (trigger.hidden === !active) return;
       trigger.hidden = !active;
       if (!active) close();
@@ -317,8 +317,7 @@ function listPicker(sessionId, { agent, load, find, parseEffort, choose, chooseE
     trigger,
     panel,
     show(layout) {
-      const pane = placeOf(layout, { kind: 'session', id: sessionId })?.tab.panes.find((one) => one.session === sessionId);
-      const nextActive = pane?.agent === agent;
+      const nextActive = placeOf(layout, { kind: 'session', id: sessionId })?.pane.agent === agent;
       trigger.hidden = !nextActive;
       if (!nextActive) close();
       if (nextActive !== active) {

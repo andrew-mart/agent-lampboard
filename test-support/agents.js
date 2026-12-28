@@ -1,5 +1,6 @@
 // herdr's view and the composer over the agents as the viewer has them (server/agents.js), but for what a test tells of the
-// agents itself: which sessions they have open, what starts them.
+// agents itself: which sessions they have open, what starts them. Whatever a test has in herdr's place refuses the keys that herdr
+// refuses.
 import { agyInTabs } from '../server/agy-tabs.js';
 import { agySessions } from '../server/agy-terminal.js';
 import { claudeInTabs } from '../server/claude-tabs.js';
@@ -10,6 +11,7 @@ import { createComposer } from '../server/composer.js';
 import { createHerdrView } from '../server/herdr-view.js';
 import { createPaneTurns } from '../server/pane-turns.js';
 import { acceptTrust } from '../server/trust.js';
+import { withKeysOfHerdr } from './herdr-keys.js';
 
 /**
  * What a test tells of herdr and the agents in its tabs. An agent that nothing is told of has no session open.
@@ -38,7 +40,7 @@ import { acceptTrust } from '../server/trust.js';
 
 /** @param {ToldOfTabs} told */
 export function herdrViewOver({
-  herdr,
+  herdr: run,
   state,
   sessions,
   refreshMs = 0,
@@ -57,6 +59,7 @@ export function herdrViewOver({
   trust = { looks: 1, stepMs: 1 },
   restart = { env: [], shell: 'posix', endProcess: async () => false },
 }) {
+  const herdr = withKeysOfHerdr(run);
   /** @type {import('../server/sessions.js').SessionIndex['find']} */
   const find = async (session) => ((await hasTranscript(session)) ? { agent: 'claude', parts: [{ path: `${session}.jsonl`, end: undefined }] } : undefined);
   /** @param {string} pane */
@@ -77,16 +80,17 @@ export function herdrViewOver({
  *   unless told
  * @property {import('../server/pane-turns.js').PaneTurns} [panes] - those of a view of the same tabs, where a test has one: they
  *   tell both
+ * @property {(session: string) => Promise<number | undefined>} [codexLength] - how long the file of a thread is: it stays as it is, unless told
  * @property {import('../server/codex-terminal.js').SideToggle} [codexSideToggle] - this computer's own, unless told
  * @property {() => Promise<import('../server/agy-terminal.js').QueuedMode>} [agyQueuedMode] - agy's own, unless told
  */
 
 /** @param {ToldOfPanes} told */
-export function composerOver({ herdr, find = async () => ({ kind: 'offline' }), isThere = async () => true, panes = createPaneTurns({ find, isThere }), codexSideToggle, agyQueuedMode = async () => 'queue' }) {
+export function composerOver({ herdr, find = async () => ({ kind: 'offline' }), isThere = async () => true, panes = createPaneTurns({ find, isThere }), codexLength = async () => 1, codexSideToggle, agyQueuedMode = async () => 'queue' }) {
   const agents = {
     claude: { inPane: claudeSession },
     agy: { inPane: agySessions(agyQueuedMode) },
-    codex: { inPane: codexSessions(codexSideToggle) },
+    codex: { inPane: codexSessions({ lengthOf: codexLength, sideToggle: codexSideToggle }) },
   };
-  return createComposer({ herdr, panes, agents });
+  return createComposer({ herdr: withKeysOfHerdr(herdr), panes, agents });
 }

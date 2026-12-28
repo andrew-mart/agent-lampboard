@@ -13,9 +13,9 @@ import { isRecord, text } from './narrow.js';
  *
  * @typedef {{ current: DeskRef | undefined, offered: readonly DeskRef[] }} DeskState — current: none before the first
  *   note or file pinned makes one
- * @typedef {'no-desk' | 'no-folder' | 'exists' | 'not-found' | 'not-a-folder' | 'not-absolute' | 'unsaved' | 'viewer-failed' | 'failed'} DeskRefusal
- *   — unsaved: what was changed at the desk the session is at waits to be saved there
- * @typedef {{ action: 'choose', path: string } | { action: 'create', name: string } | { action: 'move', folder: string }} DeskChange
+ * @typedef {'no-desk' | 'no-folder' | 'exists' | 'not-found' | 'not-a-folder' | 'not-absolute' | 'viewer-failed' | 'failed'} DeskRefusal
+ * @typedef {{ action: 'choose', path: string } | { action: 'create', name: string } | { action: 'move', path: string | undefined, folder: string }} DeskChange
+ *   — path: the file of the desk taken up, or of the one that is moved, as the page shows it
  */
 
 /** Why a desk was not taken up, made or moved, as the page tells it. */
@@ -27,10 +27,12 @@ export const deskRefusals = {
   'not-found': 'There is no such folder.',
   'not-a-folder': 'That is a file, not a folder.',
   'not-absolute': 'Give the whole path of the folder, from its drive or from ~.',
-  unsaved: 'What was changed at this desk is not saved yet. Try again once it is.',
   'viewer-failed': 'The viewer could not do it: its log says why.',
   failed: 'The viewer did not answer.',
 };
+
+/** Whether an answer is the /api/desk reply. @param {unknown} json */
+export const isDeskState = (json) => isRecord(json) && Array.isArray(json.offered);
 
 /**
  * The /api/desk reply; a desk of another shape is none, and left out of those offered.
@@ -50,6 +52,16 @@ export function parseDeskState(json) {
 export function deskRefusalOf(error) {
   return refusalKinds.find((kind) => kind === error) ?? 'failed';
 }
+
+/**
+ * The file of the desk that a session is at, by what the viewer answers of what is on it. It is told, too, of a desk that
+ * cannot be read or changed. None: the session has no desk, or the answer is not the viewer's.
+ * @param {unknown} answer
+ */
+export const deskIn = (answer) => (isRecord(answer) ? text(answer.desk) : undefined);
+
+/** Where something is that was changed at a desk which its session has left, for whoever looks for it. @param {string} desk */
+export const onDeskLeft = (desk) => `is on the desk “${desk.split(/[\\/]/).at(-1)?.replace(/\.json$/i, '')}”, which this session has left.`;
 
 /** @type {readonly DeskRefusal[]} */
 const refusalKinds = ['no-desk', 'no-folder', 'exists', 'not-found', 'not-a-folder', 'not-absolute', 'viewer-failed', 'failed'];

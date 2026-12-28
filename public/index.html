@@ -24,9 +24,22 @@
     }
   </script>
   {{modulePreloads}}
-  <script type="module" src="{{assets}}/app.js"></script>
+  <script type="module" src="{{assets}}/app.js" onerror="document.getElementById('not-loaded').hidden = false"></script>
 </head>
 <body>
+  <!-- shown when a module of the page did not come: nothing else of it runs then, and its styles may be missing too -->
+  <div id="not-loaded" role="alert" hidden style="position: fixed; inset: 0 0 auto; z-index: 60; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; background: Canvas; color: CanvasText; font: 15px/1.5 system-ui, sans-serif">
+    The page did not load whole: the viewer is out of reach, or was updated meanwhile.
+    <button type="button" onclick="loadAnew()">Reload</button>
+  </div>
+  <script>
+    // Safari does not ask again for a module that failed once, however often the page is loaded anew, unless it was fetched meanwhile
+    function loadAnew() {
+      const files = [...document.querySelectorAll('link[href], script[src]')].map((one) => fetch(one.href || one.src));
+      const longEnough = new Promise((done) => setTimeout(done, 5000));
+      void Promise.race([Promise.allSettled(files), longEnough]).then(() => location.reload());
+    }
+  </script>
   <div class="layout" id="layout">
     <aside class="sidebar" id="sidebar">
       <!-- one row: the account's usage, then the head's buttons (view/sidebar-head.js) -->
@@ -63,7 +76,7 @@
       <div class="herdr-panel" id="herdr-panel" hidden></div>
     </aside>
     <main class="main" id="main">
-      <div class="empty-state" id="empty-state">Pick a session on the left</div>
+      <div class="empty-state">Pick a session on the left</div>
     </main>
     <aside class="file-panel" id="file-panel" aria-label="File" hidden></aside>
   </div>

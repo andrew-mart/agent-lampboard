@@ -144,6 +144,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     const folder = listed.get(id)?.cwd;
     return folder === undefined ? undefined : { folder, workspace: inWorkspaces().sessions[id] };
   };
+  const keptDesks = createMemoryDesks(desks, { placeOf, disk });
   const inWorkspaces = () => herdr.workspaces([...listed.values()]);
 
   /** What the page is told of as it changes, by the server's names. */
@@ -155,6 +156,8 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     seen: () => Object.fromEntries(marks.seen),
     kept: () => Object.fromEntries(marks.kept),
   };
+  /** Counts the times it was started: a version of the list says nothing to a viewer started since. */
+  let runs = 1;
   /** The version of the list, and the one each session changed at last, by its id: the page asks for what changed since its own. */
   let version = 0;
   /** @type {Map<string, number>} */
@@ -202,9 +205,11 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
    * ready for it while its agent runs, and missing otherwise (server/stream.js).
    * @param {Asked['body']} asked
    */
-  const follow = ({ page, feed: name, session, agent, tail, from }) => {
+  const follow = ({ page, feed: name, session, agent, tail, from, again }) => {
     const stream = line.streamOf(page);
     if (stream === undefined) return refusal('no-stream', 404);
+    // asked for before, and not answered: it goes on
+    if (again === true && feeds.get(String(name))?.stream === stream) return { ok: true };
     /** @type {Feed} */
     const feed = { name: String(name), stream, session: String(agent ?? session), tail: Number(tail ?? Number.POSITIVE_INFINITY), isReady: true };
     feeds.set(feed.name, feed);
@@ -283,9 +288,10 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   const replies = {
     ...nothingToTell,
     ...createMemoryComputer(disk),
-    'GET /api/sessions': ({ query: { since } }) => {
+    'GET /api/sessions': ({ query: { since, run: ofRun } }) => {
       const all = [...listed.values()].sort((one, other) => other.activeAt - one.activeAt);
-      return { version, total: all.length, sessions: since === '' ? all : all.filter(({ id }) => (changedAt.get(id) ?? 0) > Number(since)) };
+      const [run, isWhole] = [String(runs), since === '' || ofRun !== String(runs)];
+      return { run, version, total: all.length, sessions: isWhole ? all : all.filter(({ id }) => (changedAt.get(id) ?? 0) > Number(since)) };
     },
     'GET /api/herdr': topics.herdr,
     'GET /api/workspaces': topics.workspaces,
@@ -320,7 +326,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       stream.tell('ping', check);
       return { ok: true };
     },
-    ...createMemoryDesks(desks, { placeOf, disk }),
+    ...keptDesks.replies,
     ...herdr.replies,
   };
 
@@ -378,8 +384,14 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       },
       /** The viewer is started again: what it was asked is broken off, what it did under an id it knows still (server/told-once.js). */
       async restarts() {
+        runs += 1;
         await line.byTest.leaves();
         await line.byTest.comesBack();
+      },
+      /** A session is given another name. @param {Session} session @param {string} title */
+      async isNamed(session, title) {
+        listed.set(session.id, { ...(listed.get(session.id) ?? find(session)), title });
+        await changed();
       },
       /** A session is deleted from the computer. @param {Session} session */
       async forgets({ id }) {
@@ -405,12 +417,22 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
         mark('kept', { pane: herdr.paneOf(tab).pane, count: null });
         await changed();
       },
+      /** The file of a desk that could not be read is put right. @param {string} desk */
+      async mendsDesk(desk) {
+        keptDesks.mend(desk);
+        await changed();
+      },
       /**
        * On another device a note at the desk of a session is changed.
        * @param {Session} session @param {import('../public/model/notes.js').NoteChange} change
        */
       async noteIsChangedElsewhere({ id }, change) {
         replies['POST /api/notes']?.({ request: 'POST /api/notes', query: {}, body: { session: id, change } });
+        await changed();
+      },
+      /** On another device a session takes up another desk. @param {Session} session @param {string} path — the desk's file */
+      async deskIsTakenUpElsewhere({ id }, path) {
+        replies['POST /api/desk']?.({ request: 'POST /api/desk', query: {}, body: { session: id, action: 'choose', path } });
         await changed();
       },
     },

@@ -1,7 +1,10 @@
 // @ts-check
 // The notes of a session's desk, kept by the viewer with the desk (server/desks.js): every session at the desk, on every
-// device, sees the same ones. The history of their changes is read from the viewer too; a step of it undone is a change as
-// any other.
+// device, sees the same ones. A change belongs to the desk that showed as it was made, though its session is at another one
+// by the time the viewer hears of it. The history of their changes is read from the viewer too; a step of it undone is a
+// change as any other.
+import { deskIn, onDeskLeft } from '../model/desks.js';
+import { isRecord } from '../model/narrow.js';
 import { newId } from '../model/new-id.js';
 import { changeNotes, joinNoteChanges, markOf, parseNotes, withName } from '../model/notes.js';
 import { parseSteps, undoStep } from '../model/notes-history.js';
@@ -17,26 +20,61 @@ import { createViewerStore } from './viewer-store.js';
  */
 
 /**
+ * Where words are that the viewer had to put somewhere else, or that were written at a desk the session has left.
+ * @param {readonly Note[]} told
+ * @param {NoteChange} change
+ * @param {string | undefined} left — the desk, if it was left
+ * @returns {string | undefined}
+ */
+function whereWritten(told, change, left) {
+  if (change.action !== 'add' && !(change.action === 'edit' && 'apart' in change)) return undefined;
+  /** @param {string} id */
+  const isTold = (id) => told.some((note) => note.id === id);
+  if (change.action === 'edit' && isTold(change.apart.id)) return 'The note was changed meanwhile: what you wrote is a note of its own.';
+  // a desk that was moved has another file, and its notes
+  const isHere = left === undefined || isTold(change.action === 'add' ? change.note.id : change.id);
+  return isHere ? undefined : `What you wrote ${onDeskLeft(left)}`;
+}
+
+/** The notes of each desk, in common to the sessions at it. */
+/** @satisfies {Omit<import('./viewer-store.js').Kept<readonly Note[], NoteChange>, 'session'>} */
+const notesKept = {
+  // a page loaded before asks for the notes without their desk (server/api/kept.js)
+  address: '/api/notes?with=desk',
+  isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.notes),
+  nameIn: deskIn,
+  isInCommon: true,
+  parse: (/** @type {unknown} */ answer) => parseNotes(isRecord(answer) ? answer.notes : undefined),
+  apply: changeNotes,
+  join: joinNoteChanges,
+  body: (/** @type {NoteChange} */ change, /** @type {string | undefined} */ desk) => ({ desk, change }),
+  elsewhere: whereWritten,
+};
+
+/**
  * @param {string} sessionId — one at the desk
  * @param {(notes: readonly Note[]) => void} onChange — the notes as they stand, each time they change
- * @param {() => void} onDeskWrite — a change was written to the desk: the first one makes it
+ * @param {(desk: string | undefined) => void} onDeskWrite — a change was written to a desk; desk: the file of the session's own
+ *   by then: the first change makes it, and it may be another one since
  */
 export function createNotesStore(sessionId, onChange, onDeskWrite) {
-  const notes = createViewerStore({
-    address: '/api/notes',
-    session: sessionId,
-    parse: parseNotes,
-    apply: changeNotes,
-    join: joinNoteChanges,
-    elsewhere: (list, change) =>
-      change.action === 'edit' && 'apart' in change && list.some(({ id }) => id === change.apart.id) ? 'The note was changed meanwhile: what you wrote is a note of its own.' : undefined,
+  const notes = createViewerStore({ ...notesKept, session: sessionId });
+  /** The desk of each note as it was among them last: the last words typed in one may come once it is gone from there. */
+  /** @type {Map<string, string | undefined>} */
+  const lastDesks = new Map();
+  notes.onChange((list) => {
+    for (const { id } of list) lastDesks.set(id, notes.name());
+    onChange(list);
   });
-  notes.onChange(onChange);
-  /** @param {NoteChange} change */
-  const change = async (change) => {
-    const { ok } = await notes.change(change);
-    if (ok) onDeskWrite();
+  /** The desk a note is on, or was on last. @param {string} id */
+  const deskOf = (id) => (notes.now().some((note) => note.id === id) ? notes.name() : (lastDesks.get(id) ?? notes.name()));
+  /** @param {NoteChange} made @param {string} [desk] - the one it is made at, if that is not the session's any more */
+  const make = async (made, desk) => {
+    const { ok } = await notes.change(made, { name: desk });
+    if (ok) onDeskWrite(notes.name());
   };
+  /** @param {Exclude<NoteChange, { note: Note }>} made */
+  const change = (made) => make(made, deskOf(made.id));
   return {
     /** The notes as they stand now, as far as the page knows. */
     now: notes.now,
@@ -44,7 +82,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     hearForGood: notes.hearForGood,
     /** What was changed told at once: whether the viewer has all of it. */
     flush: notes.flush,
-    /** The notes read anew: another desk taken up. */
+    /** Read anew: something was put on their desk from another one, or the session is at another one from now on, by its file. */
     reload: notes.reload,
     /**
      * A note written, shown the way asked from the start, under a name — a blank one none: its id, to open it by.
@@ -53,7 +91,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
      */
     add(text, shown, name) {
       const id = newId();
-      void change({ action: 'add', note: withName({ id, text, at: new Date().toISOString(), shown }, name) });
+      void make({ action: 'add', note: withName({ id, text, at: new Date().toISOString(), shown }, name) });
       return id;
     },
     /**
@@ -87,25 +125,26 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     },
     /**
      * A note put on another desk, gone from this one: the notes are read again whatever came of it.
-     * @param {string} id @param {string} desk — the other one's file
+     * @param {string} id @param {string} to — the other one's file
      * @returns {Promise<NoteMoved>}
      */
-    async toDesk(id, desk) {
+    async toDesk(id, to) {
       // with the last words written in it
-      if (!(await notes.flush())) return 'unsaved';
-      const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, to: desk }, { withinMs: answerMs }));
+      if (!(await notes.flush(deskOf(id)))) return 'unsaved';
+      // moved, it is answered with the notes that are left
+      const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, desk: deskOf(id), to }, { withinMs: answerMs }), Array.isArray);
       notes.reload();
       if (error === undefined) return 'moved';
       return error === 'no-answer' || error === 'viewer-failed' ? error : 'refused';
     },
     /** A step of the history undone: its note as it was before it. @param {NoteStep} step */
     undo(step) {
-      void change(undoStep(step));
+      void make(undoStep(step));
     },
-    /** @returns {Promise<readonly NoteStep[] | undefined>} — the folder's changes, the latest first; none if the server did not answer */
+    /** @returns {Promise<readonly NoteStep[] | undefined>} — the desk's changes, the latest first; none if the server did not answer */
     async history() {
-      const steps = await askViewer('/api/notes/history', { session: sessionId }, { withinMs: answerMs });
-      return steps === undefined ? undefined : parseSteps(steps);
+      const steps = await askViewer('/api/notes/history', { session: sessionId, desk: notes.name() }, { withinMs: answerMs });
+      return refusalIn(steps, Array.isArray) === undefined ? parseSteps(steps) : undefined;
     },
     dispose: notes.dispose,
   };

@@ -3,7 +3,7 @@
 // workspace with its agent's lamp. What is open there is named, closed, hidden and moved from its row.
 import { withoutOutside } from '../model/folder-filter.js';
 import { everyGroup, withGroupHidden } from '../model/group-filter.js';
-import { onOneLine, placeOf, searchLayout, sessionsByActivity, tabTarget, workspaceName, workspacesShown } from '../model/herdr.js';
+import { onOneLine, paneTarget, placeOf, searchLayout, sessionsByActivity, tabTarget, workspaceName, workspacesShown } from '../model/herdr.js';
 import { groupLamp, paneLamp } from '../model/lamps.js';
 import { workspaceTab } from '../model/recent-tabs.js';
 import { labelWithIcon } from '../model/tab-icon.js';
@@ -27,7 +27,7 @@ import { tintByWorkspace } from './workspace-tint.js';
 /**
  * @typedef {object} SidebarParts
  * @property {import('../model/herdr-commands.js').CarryOut} carryOut — resolves once the page shows the change
- * @property {(target: string) => void} open — goes to a page address
+ * @property {Pick<import('./page-address.js').PageAddress, 'go' | 'willLead'>} address — the page's
  * @property {import('./folder-offers.js').Folders} folders
  * @property {(pane: import('../model/herdr.js').HerdrPane) => void} toggleKept — its agent's lamp is kept lit to come back to, or
  *   let go out
@@ -80,7 +80,7 @@ export function paneFacts({ workspace, tab, pane }, seen) {
  * @param {SidebarParts} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createHerdrSidebar(element, { carryOut, open, folders, toggleKept, lists }, overlays) {
+export function createHerdrSidebar(element, { carryOut, address, folders, toggleKept, lists }, overlays) {
   /** How long each workspace and agent has been at work: their robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   let shown = '';
@@ -118,6 +118,8 @@ export function createHerdrSidebar(element, { carryOut, open, folders, toggleKep
   let given;
   /** The icons put on tabs and workspaces last, as herdr's layout tells them. */
   const recentIcons = () => given?.lit.recentIcons ?? [];
+  /** The tab the page shows, by its id. */
+  const openTab = () => (given?.opened === undefined ? undefined : placeOf(given.lit, given.opened)?.tab.id);
   /** While a row is being named or closed the lists stay as they are: a look at herdr every few seconds would undo the
    * typing. */
   let busy = false;
@@ -145,6 +147,7 @@ export function createHerdrSidebar(element, { carryOut, open, folders, toggleKep
     },
     drawAnew: redraw,
     groups: () => given?.lit.groups ?? [],
+    openTab,
   }, overlays);
 
   /**
@@ -189,12 +192,11 @@ export function createHerdrSidebar(element, { carryOut, open, folders, toggleKep
       const box = h('input', { className: 'herdr-group-name', attrs: { type: 'text', maxlength: '60', 'aria-label': 'Name of the group' } });
       box.value = name;
       const labelAnew = () => [...workspacesList.querySelectorAll('.herdr-group-label')].find((one) => one.textContent === name);
-      overlays.open(box, { insteadOf: head, closesOn: 'click', onClose: redraw, openerAnew: labelAnew });
       askName(box, {
-        within: box,
+        within: overlays.open(box, { insteadOf: head, closesOn: 'click', onClose: redraw, openerAnew: labelAnew }),
         send: () => (box.value.trim() === '' || box.value === name ? undefined : renameGroup(name, box.value)),
         refused: 'The group stayed as it was.',
-      }, overlays);
+      });
     });
     return head;
   };
@@ -216,7 +218,7 @@ export function createHerdrSidebar(element, { carryOut, open, folders, toggleKep
       event.stopPropagation();
       if (busy) return;
       busy = true;
-      pickWorkspaceIcon(shown, workspace, { carryOut, recentIcons: recentIcons(), onDone: redraw, onAway: goOn }, overlays);
+      pickWorkspaceIcon(shown, workspace, { carryOut, recentIcons: recentIcons(), of: openTab(), onDone: redraw, onAway: goOn }, overlays);
     });
   };
   /**
@@ -301,13 +303,13 @@ export function createHerdrSidebar(element, { carryOut, open, folders, toggleKep
     onDrop: redraw,
     onCancel: redraw,
     order: 'fixed',
-    onto: ontoOtherWorkspace({ carryOut, open, given: () => given, done: redraw }),
+    onto: ontoOtherWorkspace({ carryOut, open: address.go, given: () => given, done: redraw }),
   });
   const newButton = h('button', { className: 'icon-button herdr-workspace-new', title: 'New herdr workspace', attrs: { type: 'button', 'aria-label': 'New workspace', 'aria-expanded': 'false' } }, [icon('plus')]);
   const startForm = () => {
-    const form = createNewWorkspaceForm({ within: slot, installed: given?.lit ?? {}, carryOut, folders, open }, overlays);
+    const within = overlays.open(slot, { opener: newButton, closesOn: 'escape', onClose: () => slot.replaceChildren() });
+    const form = createNewWorkspaceForm({ within, installed: given?.lit ?? {}, carryOut, folders, willLead: address.willLead });
     slot.replaceChildren(form.element);
-    overlays.open(slot, { opener: newButton, closesOn: 'escape', onClose: () => slot.replaceChildren() });
     form.focus();
   };
   newButton.addEventListener('click', () => (slot.hidden ? startForm() : overlays.close(slot)));
@@ -391,7 +393,7 @@ export function createHerdrSidebar(element, { carryOut, open, folders, toggleKep
 
   /** @param {Parameters<typeof paneFacts>[0]} found @param {SidebarNow} now */
   const sessionRow = ({ workspace, tab, pane }, { seen }) => {
-    const row = link(pane.session === undefined ? `#/pane/${pane.id}` : `#/${pane.session}`, 'herdr-tab', paneRowParts(paneFacts({ workspace, tab, pane }, seen)));
+    const row = link(paneTarget(pane), 'herdr-tab', paneRowParts(paneFacts({ workspace, tab, pane }, seen)));
     row.dataset.tab = tab.id;
     tintByWorkspace(row, workspace.label);
     // a lamp out may be one turned off, its agent at work: only an agent at rest is hidden

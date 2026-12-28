@@ -6,7 +6,8 @@
 // once ✓ confirms; and the button that saves it to a file, in the session's folder under its name unless another path
 // is typed — a file there already written over only once "Replace it" says so. The notes coming again — another device's change — show the note as it is now;
 // what is being typed stays. A note removed — here or elsewhere — is left at once.
-import { h } from './dom.js';
+import { nameInList } from './desk-view.js';
+import { h, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 import { noteName, noteTitle } from '../model/notes.js';
 import { saveAsTyped } from './save-as-typed.js';
@@ -51,20 +52,21 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   const actions = h('span', { className: 'note-panel-actions' });
   if (first === undefined) {
     element.replaceChildren(gone());
-    return { element, actions, name: () => 'Note', reload: async () => undefined, summary: () => undefined, save: () => undefined, remakeEditor: () => undefined, focus: () => undefined };
+    return { element, actions, name: () => 'Note', reload: async () => undefined, summary: () => undefined, save: () => undefined, remakeEditor: () => undefined, focus: () => undefined, dispose: () => undefined };
   }
   const id = first.id;
   const field = h('input', { className: 'note-panel-name', attrs: { type: 'text', 'aria-label': 'Name — its first line names the note if none', autocomplete: 'off', spellcheck: 'false' } });
   /** The note's first line, which names it while it has no name (noteTitle): its first heading, as a note mostly starts. */
   let firstLine = noteTitle(first.text);
-  /** The note's own name, empty for none. */
-  const ownName = saveAsTyped(first.name ?? '', ({ text }) => rename(id, text));
+  /** The note's own name, as typed by now, empty for none. */
+  let nameTyped = first.name ?? '';
+  const ownName = saveAsTyped(() => nameTyped, ({ text }) => rename(id, text));
   /** Whether the note may have another name than the field says. */
   const isNameFree = () => window.document.activeElement !== field && ownName.isSaved();
   /** The field shows the note's name — its first line while it has none — unless it is being typed in. */
   const showName = () => {
     if (!isNameFree()) return;
-    field.value = ownName.now() === '' ? firstLine : ownName.now();
+    field.value = nameTyped === '' ? firstLine : nameTyped;
     field.placeholder = firstLine === '' ? 'Its first line, if no name' : '';
   };
   const editor = editorOf({
@@ -85,14 +87,15 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   field.addEventListener('input', () => {
     // the first line left as it stands, or nothing, is no name of the note's own: the first line goes on naming it
     const typed = field.value.trim();
-    ownName.typed(typed === firstLine ? '' : typed);
+    nameTyped = typed === firstLine ? '' : typed;
+    ownName.typed();
   });
   field.addEventListener('blur', () => {
     ownName.saveNow();
     showName();
   });
   field.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
+    if (!isEnterMeant(event)) return;
     // the name given, on to what the note says
     event.preventDefault();
     ownName.saveNow();
@@ -123,25 +126,42 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
     const saving = h('button', { className: 'note-file-save', text: 'Save', attrs: { type: 'button' } });
     const leaving = button('note-file-cancel', 'cross', 'Cancel (Esc)');
     const told = h('div', { className: 'note-file-told', attrs: { role: 'status' } });
-    /** @param {boolean} replace */
-    const write = (replace) => {
+    /** The saves asked for, and the paths typed since: what comes of one before the last is of another path. */
+    let turn = 0;
+    /**
+     * @param {string} to — the file, from the press to the answer: the path in the field may be another by then
+     * @param {{ replace: boolean }} how
+     */
+    const write = async (to, { replace }) => {
+      turn += 1;
+      const mine = turn;
       saving.disabled = true;
       told.replaceChildren();
-      void toFile.create(path.value.trim(), editor.text(), replace).then((outcome) => {
-        saving.disabled = false;
-        if (outcome.ok) return void told.replaceChildren(`Saved to ${outcome.path}`);
-        if (outcome.error !== 'exists') return void told.replaceChildren(fileRefusals[outcome.error]);
-        const replacing = h('button', { className: 'note-file-replace', text: 'Replace it', attrs: { type: 'button' } });
-        replacing.addEventListener('click', () => write(true));
-        told.replaceChildren(h('span', { className: 'note-file-there', text: 'A file is there already.' }), replacing);
-      });
+      const outcome = await toFile.create(to, editor.text(), replace);
+      if (mine === turn) saving.disabled = false;
+      // a file that was made is told of, whatever path is in the field by now
+      if (outcome.ok) told.replaceChildren(`Saved to ${outcome.path}`);
+      if (outcome.ok || mine !== turn) return;
+      if (outcome.error === 'exists') askWhetherToReplace(to);
+      else told.replaceChildren(fileRefusals[outcome.error]);
     };
-    saving.addEventListener('click', () => write(false));
+    /** @param {string} there — the file there already */
+    const askWhetherToReplace = (there) => {
+      const replacing = h('button', { className: 'note-file-replace', text: 'Replace it', attrs: { type: 'button' } });
+      replacing.addEventListener('click', () => void write(there, { replace: true }));
+      told.replaceChildren(h('span', { className: 'note-file-there', text: 'A file is there already.' }), replacing);
+    };
+    saving.addEventListener('click', () => void write(path.value.trim(), { replace: false }));
     leaving.addEventListener('click', () => overlays.close(filing));
+    path.addEventListener('input', () => {
+      turn += 1;
+      saving.disabled = false;
+      told.replaceChildren();
+    });
     path.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
+      if (!isEnterMeant(event)) return;
       event.preventDefault();
-      write(false);
+      saving.click();
     });
     filing.replaceChildren(h('div', { className: 'note-file-row' }, [path, saving, leaving]), told);
     // the note under it is written on meanwhile
@@ -159,9 +179,13 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
     const told = h('div', { className: 'note-desk-told', attrs: { role: 'status' } });
     const others = toDesk.others();
     const rows = others.map((desk) => {
-      const row = h('button', { className: 'note-desk-row', title: desk.path, attrs: { type: 'button' } }, [h('span', { className: 'note-desk-name', text: desk.name }), h('span', { className: 'note-desk-folder', text: desk.folder })]);
+      const row = h('button', { className: 'note-desk-row', title: desk.trouble ?? desk.path, attrs: { type: 'button' } }, [
+        h('span', { className: 'note-desk-name' }, nameInList(desk)),
+        h('span', { className: 'note-desk-folder', text: desk.folder }),
+      ]);
       row.addEventListener('click', () => {
-        told.textContent = '';
+        told.textContent = desk.trouble ?? '';
+        if (desk.trouble !== undefined) return;
         editor.save();
         void toDesk.move(desk.path).then((outcome) => {
           if (outcome !== 'moved') told.textContent = moveRefusals[outcome];
@@ -209,7 +233,6 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       if (removed) return;
       if (now === undefined) {
         removed = true;
-        editor.dispose();
         actions.replaceChildren();
         element.replaceChildren();
         leave();
@@ -217,7 +240,10 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       }
       editor.show(now.text);
       firstLine = noteTitle(now.text);
-      if (isNameFree()) ownName.cameAs(now.name ?? '');
+      if (isNameFree()) {
+        nameTyped = now.name ?? '';
+        ownName.cameAs(nameTyped);
+      }
       showName();
     },
     summary() {
@@ -227,6 +253,10 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
     save: editor.save,
     remakeEditor: editor.remake,
     focus: () => editor.focus(),
+    dispose() {
+      ownName.saveNow();
+      editor.dispose();
+    },
   };
 }
 

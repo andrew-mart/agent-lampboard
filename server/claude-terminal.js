@@ -6,7 +6,7 @@ import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { clearDraft, isInBox, sendTyped, takeOut, takeQueueOut, typeIntoBox } from './prompt-box.js';
+import { byLetters, clearDraft, isEmpty, isInBox, sendTyped, takeOut, takeQueueOut, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
 import { driveStop } from './stop.js';
 
@@ -79,7 +79,7 @@ export function claudeSession(pane, { status, statusSince }) {
     sendNow: (prompt, how) => sendNow(terminal, prompt, how),
     takeOut: (text) => takeOut(terminal, text),
     takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
-    clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, draftOf),
+    clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, { draftOf, eraseAround: byLetters(terminal) }),
     btw: (question) => driveBtw(terminal, question),
     resumeBtw: (question) => readBtw(terminal, question),
     answer: (answer, menu) => answerClaude(terminal, answer, menu),
@@ -161,7 +161,7 @@ async function openPicker(terminal) {
   if (showsModelPicker(plainScreen(styled))) return { ok: true, picker: true };
   const draft = draftOf(styled);
   if (!draft.ok) return draft;
-  if (draft.text !== '' || holdsQueued(styled)) return { ok: false, error: 'box-not-empty' };
+  if (!isEmpty(draft) || holdsQueued(styled)) return { ok: false, error: 'box-not-empty' };
   const opened = await openModelPicker(terminal);
   return opened.ok ? { ok: true, picker: true } : opened;
 }
@@ -177,8 +177,8 @@ function draftOf(styled) {
   const screen = plainScreen(styled);
   if (hasBtwPanel(screen)) return { ok: false, error: 'asking' };
   if (holdsQueued(styled)) return { ok: true, text: '' };
-  const box = inputBox(screen);
-  return box === undefined ? { ok: false, error: 'asking' } : { ok: true, text: box };
+  const text = shownInBox(screen);
+  return text === undefined ? { ok: false, error: 'asking' } : { ok: true, text, isCut: inputBox(screen) === undefined };
 }
 
 /**

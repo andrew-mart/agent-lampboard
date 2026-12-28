@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { lockForReading, lockForReplacing } from '../test-support/file-system.js';
 import { tempDir } from '../test-support/temp-dir.js';
-import { parseHerdrLayout, runningSessionFolder } from '../public/model/herdr.js';
+import { parseHerdrLayout, terminalFolder } from '../public/model/herdr.js';
 import { answersSeen, groupLamp, paneLamp, withMark } from '../public/model/lamps.js';
 import { createCodexThreads } from '../server/codex-live.js';
 import { createSessionIndex } from '../server/sessions.js';
@@ -2276,8 +2276,7 @@ test('The files button for a fresh Codex session uses its own pane even in a spl
   const view = await viewWithHistory(herdr, {}, [{ id: running, cwd: undefined, name: undefined, activeAt: undefined }]);
   const layout = parseHerdrLayout(await view.layout());
 
-  assert.equal(runningSessionFolder(layout, running), 'D:/shop');
-  assert.equal(runningSessionFolder(layout, 'closed'), undefined);
+  assert.equal(terminalFolder(layout, { kind: 'session', id: running }), 'D:/shop');
 });
 
 test('A Codex tab keeps its feed when the thread moves into a worktree and the shell stays in the original folder', async () => {

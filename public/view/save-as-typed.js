@@ -12,44 +12,40 @@ const saveAfterMs = 1000;
  */
 
 /**
- * @param {string} text — as it is before anything is typed
+ * @param {() => string} now — the text as typed by now; as it is at first, there is nothing to save of it
  * @param {(written: Written) => void} save
  */
-export function saveAsTyped(text, save) {
-  let latest = text;
-  let saved = text;
+export function saveAsTyped(now, save) {
+  let saved = now();
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
+  const isSaved = () => now() === saved;
   const saveNow = () => {
     clearTimeout(timer);
     window.removeEventListener('beforeunload', askBeforeClosing);
     document.removeEventListener('visibilitychange', saveNow);
-    if (latest === saved) return;
+    if (isSaved()) return;
     const over = saved;
-    saved = latest;
-    save({ text: latest, over });
+    saved = now();
+    save({ text: saved, over });
   };
   /** @param {Event} event */
   const askBeforeClosing = (event) => {
-    if (latest !== saved) event.preventDefault();
+    if (!isSaved()) event.preventDefault();
     saveNow();
   };
   return {
-    /** The text by now, saved or not yet. */
-    now: () => latest,
-    isSaved: () => latest === saved,
-    /** @param {string} next — the whole text, one more key typed */
-    typed(next) {
-      latest = next;
+    isSaved,
+    /** One more key. */
+    typed() {
       clearTimeout(timer);
       timer = setTimeout(saveNow, saveAfterMs);
       window.addEventListener('beforeunload', askBeforeClosing);
       document.addEventListener('visibilitychange', saveNow);
     },
-    /** @param {string} next — the text as it came from elsewhere: there is nothing to save of it */
-    cameAs(next) {
-      latest = next;
-      saved = next;
+    /** @param {string} text — it came so from elsewhere: there is nothing to save of it */
+    cameAs(text) {
+      saved = text;
     },
     saveNow,
   };

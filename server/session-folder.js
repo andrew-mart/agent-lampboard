@@ -1,5 +1,5 @@
 // @ts-check
-import { runningSessionFolder } from '../public/model/herdr.js';
+import { terminalFolder } from '../public/model/herdr.js';
 
 /**
  * The folder a session works in: the last its transcript tells, or its live terminal's before the first message.
@@ -10,5 +10,5 @@ import { runningSessionFolder } from '../public/model/herdr.js';
  * @returns {Promise<string | undefined>}
  */
 export async function sessionFolder(session, { sessions, herdrView }) {
-  return (await sessions.info(session))?.cwd ?? runningSessionFolder(await herdrView.layout(), session);
+  return (await sessions.info(session))?.cwd ?? terminalFolder(await herdrView.layout(), { kind: 'session', id: session });
 }

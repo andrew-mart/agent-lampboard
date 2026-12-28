@@ -12,8 +12,8 @@ import { briefLooks, endsDrawn, isSameDrawn, lettersDrawn, settleOn, settleWhile
  * @typedef {import('../public/model/refusals.js').Refused<'send'>} NotSent
  * @typedef {{ ok: true } | NotSent & { isTyped?: true }} Sent — isTyped: the text went to the terminal all the same, and may stand
  *   in its box
- * @typedef {{ ok: true, text: string } | { ok: false, error: 'asking' | 'subagent' | 'side' }} Draft — what the box holds not sent
- *   yet, empty without any; or why no key may go to the box now
+ * @typedef {{ ok: true, text: string, isCut?: boolean } | { ok: false, error: 'asking' | 'subagent' | 'side' }} Draft — what the box
+ *   holds not sent yet, empty without any, and whether it shows a part of that alone; or why no key may go to the box now
  * @typedef {(screen: string | undefined) => Draft} DraftOf
  */
 
@@ -28,12 +28,16 @@ const typedLooks = { still: 60, most: 1200 };
 const sendTries = 3;
 /** Keys sent to herdr at once, erasing. */
 const eraseChunk = 100;
-/** Backspaces more than the box shows, for the breaks it draws in a long line. */
+/** Keys more than the box shows letters: it draws breaks in a long line, and no blanks at the end of its text. */
 const eraseMore = 10;
 /** How many times a box is erased before it is let be. */
 const eraseTries = 3;
 /** The looks at a box being erased in all. */
 const erasedMost = 40;
+/** How many times a draft taller than its box is erased at most, a part of it in view each time. */
+const clearPasses = 6;
+/** The looks such a draft may stand still, before the lines that came into view are erased as well. */
+const scrolledStill = 4;
 
 /** The mark Claude Code — or Codex — puts into its box for a paste. */
 const pasteMark = /\[Pasted (?:text|Content)/;
@@ -64,6 +68,15 @@ export function isEndOf(shown, text) {
 }
 
 /**
+ * Whether a text stands behind the ! of a shell command that is none of its own: it would run there, whoever typed the !.
+ * @param {string} shown
+ * @param {string} text
+ */
+function isForTheShell(shown, text) {
+  return shown.trimStart().startsWith('!') && !text.trimStart().startsWith('!');
+}
+
+/**
  * A text typed into the box, and a wait until the box shows it. A long text comes into Claude Code — and Codex — as a
  * paste, and a key that comes while it is still being pasted joins it — Enter as a line break, and nothing is sent; agy
  * takes it a few characters at a time. The wait goes on while the box keeps changing. A text that never shows was taken by
@@ -73,7 +86,7 @@ export function isEndOf(shown, text) {
  * @param {AgentTerminal} terminal
  * @param {string} text
  * @returns {Promise<{ ok: true, screen: string } | NotSent & { isTyped: true }>} — screen: the one that shows it; asking: the
- *   agent asks something in the box's place
+ *   agent asks something in the box's place; box-not-empty: somebody typed a ! ahead of it meanwhile
  */
 export async function typeIntoBox(terminal, text) {
   if (!(await terminal.text(text))) return { ok: false, error: 'send-failed', isTyped: true };
@@ -93,6 +106,7 @@ export async function typeIntoBox(terminal, text) {
     await takeOutOfQuestion(terminal, seen, text);
     return { ok: false, error: 'asking', isTyped: true };
   }
+  if (isForTheShell(box.textIn(seen) ?? '', text)) return { ok: false, error: 'box-not-empty', isTyped: true };
   return { ok: true, screen: seen };
 }
 
@@ -129,7 +143,8 @@ function showsTyped(box, screen, text) {
 
 /**
  * Whether a prompt stands in the box already: the page's own, left there when the agent asked something over it — behind a draft or
- * before one, as much of it as shows, its words broken where the box is narrow — or else the same words, whoever typed them.
+ * before one, as much of it as shows, its words broken where the box is narrow — or else the same words, whoever typed them. Not
+ * behind the ! of a shell command.
  * @param {PromptBox} box
  * @param {string} screen
  * @param {string} prompt
@@ -137,6 +152,7 @@ function showsTyped(box, screen, text) {
  */
 export function isInBox(box, screen, prompt, { wasLeft }) {
   const shown = box.textIn(screen) ?? '';
+  if (isForTheShell(shown, prompt)) return false;
   if (!wasLeft) return isSameWords(shown, prompt);
   if (startsDrawn(shown, prompt) || endsDrawn(shown, prompt) || pasteAlone.test(shown)) return true;
   return box.isCutAbove(screen) && isEndOf(shown, prompt);
@@ -233,19 +249,44 @@ export async function erase(terminal, count, key = 'backspace') {
 }
 
 /**
- * The draft erased from the box, nothing sent and no turn stopped: by backspaces and deletes — the cursor may be in its
- * middle — and the box looked at until it is empty.
- * @param {Terminal} terminal
- * @param {DraftOf} draftOf
+ * Clears the box of a draft, nothing sent and no turn stopped. The cursor may be in its middle: it is erased on both sides of that.
+ * One taller than the box shows a part alone, and is erased again as more of it comes into view.
+ * @param {Pick<Terminal, 'read' | 'wait'>} terminal
+ * @param {object} box
+ * @param {DraftOf} box.draftOf
+ * @param {(shown: string) => Promise<boolean>} box.eraseAround — as much as shows, before the cursor and behind it; false: herdr did
+ *   not take the keys
+ * @param {Terminal['read']} [box.lookToPress] - the look right before the keys, where they are to be brought to the box first
  * @returns {Promise<import('../public/model/composer.js').ClearInputOutcome>}
  */
-export async function clearDraft(terminal, draftOf) {
-  const draft = await steadyDraft(terminal, draftOf);
-  if (!draft.ok) return draft;
-  if (draft.text === '') return { ok: true, cleared: false };
-  const length = [...draft.text].length;
-  if (!(await erase(terminal, length)) || !(await erase(terminal, length, 'delete'))) return { ok: false, error: 'send-failed' };
-  return (await emptied(terminal, draftOf, briefLooks)) ? { ok: true, cleared: true } : { ok: false, error: 'box-not-cleared' };
+export async function clearDraft(terminal, { draftOf, eraseAround, lookToPress = terminal.read }) {
+  for (let pass = 0; pass < clearPasses; pass++) {
+    const draft = await steadyDraft({ read: lookToPress, wait: terminal.wait }, draftOf);
+    if (!draft.ok) return draft;
+    if (isEmpty(draft)) return { ok: true, cleared: pass > 0 };
+    if (!(await eraseAround(draft.text))) return { ok: false, error: 'send-failed' };
+    if (await emptied(terminal, draftOf, draft.isCut === true ? scrolledStill : briefLooks)) return { ok: true, cleared: true };
+    if (draft.isCut !== true) break;
+  }
+  return { ok: false, error: 'box-not-cleared' };
+}
+
+/** Whether there is none: of a draft taller than its box the part in view may be blank. @param {Draft} draft */
+export function isEmpty(draft) {
+  return draft.ok && draft.text === '' && draft.isCut !== true;
+}
+
+/**
+ * Erases a text letter by letter, where Ctrl+U and Ctrl+K are not to be pressed: in agy the latter approves what a sub-agent asks, and
+ * in Claude Code its user may have given either of them something else to do.
+ * @param {Terminal} terminal
+ * @returns {(shown: string) => Promise<boolean>}
+ */
+export function byLetters(terminal) {
+  return async (shown) => {
+    const count = [...shown].length + eraseMore;
+    return (await erase(terminal, count)) && erase(terminal, count, 'delete');
+  };
 }
 
 /**
@@ -254,9 +295,9 @@ export async function clearDraft(terminal, draftOf) {
  * @param {DraftOf} draftOf
  * @returns {Promise<Draft | { ok: false, error: 'input-changed' }>}
  */
-export async function steadyDraft(terminal, draftOf) {
+async function steadyDraft(terminal, draftOf) {
   const draft = draftOf(await terminal.read());
-  if (!draft.ok || draft.text === '') return draft;
+  if (!draft.ok || isEmpty(draft)) return draft;
   await terminal.wait(stepMs);
   const again = draftOf(await terminal.read());
   return again.ok && again.text !== draft.text ? { ok: false, error: 'input-changed' } : again;
@@ -269,12 +310,12 @@ export async function steadyDraft(terminal, draftOf) {
  * @param {number} still — the looks it may stand still with text in it
  * @returns {Promise<boolean>}
  */
-export async function emptied(terminal, draftOf, still) {
+async function emptied(terminal, draftOf, still) {
   const text = (/** @type {string} */ screen) => {
     const draft = draftOf(screen);
     return draft.ok ? draft.text : undefined;
   };
-  return (await settleWhileChanging(terminal, (screen) => text(screen) === '', text, { still, most: erasedMost })) !== undefined;
+  return (await settleWhileChanging(terminal, (screen) => isEmpty(draftOf(screen)), text, { still, most: erasedMost })) !== undefined;
 }
 
 /**

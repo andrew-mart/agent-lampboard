@@ -6,6 +6,7 @@ import { compactAtOf } from '../model/agy-compact.js';
 import { askerNames } from '../model/composer.js';
 import { placeOf } from '../model/herdr.js';
 import { isRecord } from '../model/narrow.js';
+import { paneAddress } from '../model/page-address.js';
 import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -23,10 +24,9 @@ const askingMs = 5000;
  * @param {string} sessionId
  * @param {object} actions
  * @param {import('../model/herdr-commands.js').CarryOut} actions.carryOut
- * @param {(paneId: string) => void} actions.onExited — the agent quit: its pane, as herdr told it when Exit was pressed.
- *   Herdr looked at again once it quit has the session in no pane
+ * @param {import('./page-address.js').PageAddress['willLead']} actions.willLead — to the shell of an agent that quits
  */
-export function createRestartRow(sessionId, { carryOut, onExited }) {
+export function createRestartRow(sessionId, { carryOut, willLead }) {
   const compact = compactAtBox(sessionId, readAgyCompact(sessionId));
   /** @param {RestartLauncher} launcher @param {'none' | 'given'} variables @returns {Promise<Done>} */
   const restart = async (launcher, variables) => {
@@ -40,7 +40,7 @@ export function createRestartRow(sessionId, { carryOut, onExited }) {
     restartButton(sessionId, { variables: 'given', launcher: 'as-it-ran', restart }),
     restartButton(sessionId, { variables: 'none', launcher: 'other', restart }),
   ];
-  const exit = exitButton(sessionId, { exit: () => carryOut('exitSession', { session: sessionId }), onExited });
+  const exit = exitButton(sessionId, { exit: () => carryOut('exitSession', { session: sessionId }), willLead });
   const name = h('dt', { text: 'Restart' });
   const row = h('div', { className: 'head-detail' }, [name, h('dd', { className: 'head-restarts' }, [compact.element, ...restarts.map(({ button }) => button), exit.button])]);
   return {
@@ -111,6 +111,54 @@ function compactAtBox(sessionId, kept) {
 }
 
 /**
+ * How a button that asks for a second press stands: it asks for the first, or for the second; what it does was not done; or it was,
+ * and a press has nothing more to do.
+ * @typedef {'ready' | 'asking' | 'failed' | 'done'} Standing
+ */
+
+/**
+ * A button that does what it says at a second press within a few seconds: the first has it ask for that.
+ * @param {string} className
+ * @param {object} how
+ * @param {(standing: Standing) => { words: string, title: string, glyph: string }} how.says
+ * @param {() => Promise<Standing>} how.act — how it stands once that is over
+ */
+function askingButton(className, { says, act }) {
+  const button = h('button', { className, attrs: { type: 'button', hidden: '' } });
+  /** @type {Standing} */
+  let standing = 'ready';
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let forgetting;
+  /** @param {Standing} next */
+  const stand = (next) => {
+    clearTimeout(forgetting);
+    standing = next;
+    const { words, title, glyph } = says(next);
+    button.classList.toggle('asking', next === 'asking');
+    button.classList.toggle('failed', next === 'failed');
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.replaceChildren(icon(glyph), h('span', { text: words }));
+  };
+  button.addEventListener('click', () => {
+    if (standing === 'done') return;
+    if (standing !== 'asking') {
+      stand('asking');
+      forgetting = setTimeout(() => stand('ready'), askingMs);
+      return;
+    }
+    stand('ready');
+    button.disabled = true;
+    void act().then((next) => {
+      button.disabled = false;
+      stand(next);
+    });
+  });
+  stand('ready');
+  return { button, stand, standing: () => standing };
+}
+
+/**
  * @param {string} sessionId
  * @param {{
  *   variables: 'given' | 'none',
@@ -120,56 +168,27 @@ function compactAtBox(sessionId, kept) {
  *   other; restart: the session restarted, once confirmed
  */
 function restartButton(sessionId, { variables: set, launcher, restart }) {
-  const button = h('button', { className: 'head-restart', attrs: { type: 'button' } });
   /** The agent in the session's tab, as herdr told it last. */
   let agent = 'Claude Code';
   let runsThroughGpt = false;
-  /** The variables the session restarts with, as the viewer tells them. */
-  /** @type {readonly string[]} */
+  /** The variables the session restarts with, as the viewer tells them. @type {readonly string[]} */
   let variables = [];
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let asking;
   /** @returns {RestartLauncher} */
   const target = () => {
     if (launcher === 'as-it-ran') return launcher;
     return runsThroughGpt ? 'claude' : 'claude-gpt';
   };
-  /** @param {'ready' | 'asking' | 'failed'} state */
-  const draw = (state) => {
-    const to = target();
-    const where = { 'as-it-ran': '', claude: ' in ordinary Claude Code', 'claude-gpt': ' through GPT' }[to];
-    const resumed = `${agent} quits in its tab — its turn and background commands end — and resumes the session there${where}${variables.length === 0 ? '' : `, with ${variables.join(' ')}`}`;
-    const ready = { 'as-it-ran': variables.length === 0 ? 'Restart the session' : `Restart with ${variables.join(' ')}`, claude: 'Restart in Claude Code', 'claude-gpt': 'Restart in Claude GPT' }[to];
-    const titles = { ready: `Restart the session: ${resumed}`, asking: `Press again to restart: ${resumed}`, failed: 'The session could not be restarted — press to try again' };
-    const words = { ready, asking: 'Press again to restart', failed: 'Not restarted — try again' };
-    button.classList.toggle('asking', state === 'asking');
-    button.classList.toggle('failed', state === 'failed');
-    button.title = titles[state];
-    button.setAttribute('aria-label', button.title);
-    button.replaceChildren(icon(state === 'asking' ? 'check' : 'reload'), h('span', { text: words[state] }));
-  };
-  const settle = () => {
-    clearTimeout(asking);
-    asking = undefined;
-  };
-  button.hidden = true;
-  draw('ready');
-  button.addEventListener('click', () => {
-    if (asking === undefined) {
-      asking = setTimeout(() => {
-        asking = undefined;
-        draw('ready');
-      }, askingMs);
-      draw('asking');
-      return;
-    }
-    settle();
-    draw('ready');
-    button.disabled = true;
-    void restart(target(), set).then((outcome) => {
-      button.disabled = false;
-      draw(outcome.ok ? 'ready' : 'failed');
-    });
+  const { button, stand, standing } = askingButton('head-restart', {
+    says(state) {
+      const to = target();
+      const where = { 'as-it-ran': '', claude: ' in ordinary Claude Code', 'claude-gpt': ' through GPT' }[to];
+      const resumed = `${agent} quits in its tab — its turn and background commands end — and resumes the session there${where}${variables.length === 0 ? '' : `, with ${variables.join(' ')}`}`;
+      if (state === 'asking') return { words: 'Press again to restart', title: `Press again to restart: ${resumed}`, glyph: 'check' };
+      if (state === 'failed') return { words: 'Not restarted — try again', title: 'The session could not be restarted — press to try again', glyph: 'reload' };
+      const ready = { 'as-it-ran': variables.length === 0 ? 'Restart the session' : `Restart with ${variables.join(' ')}`, claude: 'Restart in Claude Code', 'claude-gpt': 'Restart in Claude GPT' };
+      return { words: ready[to], title: `Restart the session: ${resumed}`, glyph: 'reload' };
+    },
+    act: async () => ((await restart(target(), set)).ok ? 'ready' : 'failed'),
   });
   return {
     button,
@@ -182,8 +201,7 @@ function restartButton(sessionId, { variables: set, launcher, restart }) {
       variables = set === 'given' ? (layout.restartEnv ?? []) : [];
       button.hidden = restarting === undefined || (set === 'given' && variables.length === 0) || (launcher === 'other' && layout.claudeGpt !== true);
       if (restarting !== undefined) agent = askerNames[restarting];
-      if (button.hidden) settle();
-      if (asking === undefined && !button.classList.contains('failed')) draw('ready');
+      if (standing() === 'ready' || (button.hidden && standing() === 'asking')) stand('ready');
     },
   };
 }
@@ -194,56 +212,29 @@ function restartButton(sessionId, { variables: set, launcher, restart }) {
  * herdr tab. Once the agent quit it says so, until herdr no longer tells the agent in the tab — herdr takes a few
  * seconds to see it gone, and a press meanwhile finds nothing to quit — and the page goes on to the tab's terminal.
  * @param {string} sessionId
- * @param {{ exit: () => Promise<Done>, onExited: (paneId: string) => void }} how
+ * @param {{ exit: () => Promise<Done>, willLead: import('./page-address.js').PageAddress['willLead'] }} how
  */
-function exitButton(sessionId, { exit, onExited }) {
-  const button = h('button', { className: 'head-restart head-exit', attrs: { type: 'button' } });
+function exitButton(sessionId, { exit, willLead }) {
   /** The agent in the session's tab, as herdr told it last. */
   let agent = 'Claude Code';
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let asking;
-  /** The agent quit from here, herdr telling it in the tab still. */
-  let exited = false;
-  /** The session's pane, as herdr told it last. */
-  /** @type {string | undefined} */
+  /** The session's pane, as herdr told it last. @type {string | undefined} */
   let paneId;
-  /** @param {'ready' | 'asking' | 'failed' | 'exited'} state */
-  const draw = (state) => {
-    const quits = `${agent} quits in its tab — its turn and background commands end — and the tab stays at its shell`;
-    const titles = { ready: `Exit to the terminal: ${quits}`, asking: `Press again to exit: ${quits}`, failed: `${agent} did not quit — press to try again`, exited: `${agent} quit — the tab is at its shell` };
-    const words = { ready: 'Exit to the terminal', asking: 'Press again to exit', failed: 'Not exited — try again', exited: 'Exited to the terminal' };
-    button.classList.toggle('asking', state === 'asking');
-    button.classList.toggle('failed', state === 'failed');
-    button.title = titles[state];
-    button.setAttribute('aria-label', button.title);
-    button.replaceChildren(icon(state === 'asking' || state === 'exited' ? 'check' : 'shell'), h('span', { text: words[state] }));
-  };
-  const settle = () => {
-    clearTimeout(asking);
-    asking = undefined;
-  };
-  button.hidden = true;
-  draw('ready');
-  button.addEventListener('click', () => {
-    if (exited) return;
-    if (asking === undefined) {
-      asking = setTimeout(() => {
-        asking = undefined;
-        draw('ready');
-      }, askingMs);
-      draw('asking');
-      return;
-    }
-    settle();
-    draw('ready');
-    button.disabled = true;
-    const from = paneId;
-    void exit().then((outcome) => {
-      button.disabled = false;
-      exited = outcome.ok;
-      draw(outcome.ok ? 'exited' : 'failed');
-      if (outcome.ok && from !== undefined) onExited(from);
-    });
+  const { button, stand, standing } = askingButton('head-restart head-exit', {
+    says(state) {
+      const quits = `${agent} quits in its tab — its turn and background commands end — and the tab stays at its shell`;
+      if (state === 'asking') return { words: 'Press again to exit', title: `Press again to exit: ${quits}`, glyph: 'check' };
+      if (state === 'failed') return { words: 'Not exited — try again', title: `${agent} did not quit — press to try again`, glyph: 'shell' };
+      if (state === 'done') return { words: 'Exited to the terminal', title: `${agent} quit — the tab is at its shell`, glyph: 'check' };
+      return { words: 'Exit to the terminal', title: `Exit to the terminal: ${quits}`, glyph: 'shell' };
+    },
+    async act() {
+      // herdr looked at again once the agent quit has the session in no pane
+      const from = paneId;
+      const lead = willLead();
+      const { ok } = await exit();
+      if (ok && from !== undefined) lead(paneAddress(from));
+      return ok ? 'done' : 'failed';
+    },
   });
   return {
     button,
@@ -254,12 +245,7 @@ function exitButton(sessionId, { exit, onExited }) {
       button.hidden = quitting === undefined;
       paneId = pane?.id;
       if (quitting !== undefined) agent = askerNames[quitting];
-      if (button.hidden) {
-        settle();
-        exited = false;
-        button.classList.remove('failed');
-      }
-      if (asking === undefined && !exited && !button.classList.contains('failed')) draw('ready');
+      if (button.hidden || standing() === 'ready') stand('ready');
     },
   };
 }

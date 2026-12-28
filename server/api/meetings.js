@@ -61,8 +61,7 @@ export function meetingAddresses({ state: { meetings }, connectCodex, sessions, 
   async function joinVoice({ url, request, socket, head }) {
     const session = url.searchParams.get('session');
     if (!isSessionId(session)) return refuseSocket(socket, '403 Forbidden');
-    const tab = placeOf(await herdrView.layout(), { kind: 'session', id: session })?.tab;
-    const isLive = tab?.panes.some((pane) => pane.agent === 'codex' && pane.session === session) === true;
+    const isLive = placeOf(await herdrView.layout(), { kind: 'session', id: session })?.pane.agent === 'codex';
     if (!isLive || isClosed) return refuseSocket(socket, '404 Not Found');
     voice.upgrade(request, socket, head, session);
   }

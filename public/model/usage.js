@@ -36,10 +36,9 @@ function windowOf(json) {
 /**
  * @typedef {{ from: number, to: number, kind: 'spare' | 'over' }} UsageGap — the stretch between how much is used and how
  *   much of the window has gone by, percent: spare while the use lags behind the time, overspent once it runs ahead
- * @typedef {{ name: '5h' | '7d', isCounted: boolean, percent: number | undefined, elapsed: number | undefined, gap: UsageGap | undefined }} UsageMeter —
+ * @typedef {{ name: '5h' | '7d', isCounted: boolean, percent: number | undefined, gap: UsageGap | undefined }} UsageMeter —
  *   isCounted: the plan counts the window at all — one of Codex's may count the week alone; percent: how much is used, none
- *   if the window reset after the reading; elapsed: how much of the window has gone by, percent; gap: none while either
- *   is not known
+ *   if the window reset after the reading; gap: none while either that or how much of the window has gone by is not known
  */
 
 /** The windows: their names, on the meter and on hover — the window, and the whole of it — and their length. */
@@ -65,7 +64,7 @@ export function usageView(usage, now) {
   return {
     meters: shown.map(({ name, isCounted, window, elapsed }) => {
       const gap = window === undefined || elapsed === undefined ? undefined : gapOf(Math.min(100, window.percent), elapsed);
-      return { name, isCounted, percent: window?.percent, elapsed, gap };
+      return { name, isCounted, percent: window?.percent, gap };
     }),
     title: [
       ...shown.filter(({ isCounted }) => isCounted).map(({ said, whole, window, elapsed }) =>

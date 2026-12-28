@@ -34,8 +34,12 @@ class Answer {
  * @param {string | undefined} error — the reason, none where the server tells none @param {number} status
  */
 export const refusal = (error, status) => new Answer({ ok: false, error }, status);
+/** A refusal that tells more than its reason. @param {Readonly<Record<string, unknown>>} told @param {number} status */
+export const refusalWith = (told, status) => new Answer({ ok: false, ...told }, status);
 /** Nothing there of what the page named: said in plain words. */
 export const notFound = new Answer(undefined, 404);
+/** What the viewer failed at, a file of its own it cannot read, say: why, in plain words. */
+export const failed = new Answer(undefined, 500);
 
 /**
  * A reply about a session: asked of none, it cannot be given.
@@ -215,9 +219,9 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
   return {
     /**
      * A page's ways to reach the viewer, by the names a browser has for them; the page before it is cut off.
-     * @param {{ html: string, ofBuild: string }} page — as the viewer serves it
+     * @param {{ ofBuild: string }} page — of the build the viewer serves
      */
-    connect({ html, ofBuild }) {
+    connect({ ofBuild }) {
       disconnect();
       build = ofBuild;
       const page = pages;
@@ -240,7 +244,6 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
           return new Response('Forbidden: request did not come from the viewer page', { status: 403 });
         }
         const ofViewer = { 'X-Viewer-Build': build };
-        if (one.request === 'GET /') return new Response(html, { headers: ofViewer });
         const { json, status } = answerTo(one);
         await letThrough(one.request);
         await onItsWay(turnsOf(one.request));

@@ -148,6 +148,15 @@ test('Alt+Up goes back through the prompts of a session, from the one at the top
   assert.deepEqual(read, ['Question 6', 'Question 5', 'Question 4', 'Question 5']);
 });
 
+// What a terminal takes xterm.js keeps from the page, but for a key that writes a letter: on a Mac those with Alt do
+test('On a Mac Alt+T writes a letter in a terminal, and opens no tab', async (t) => {
+  const page = await openPage(t, knows, { at: '#/pane/w1:p2', device: 'Mac' });
+
+  await page.key('Alt+T');
+
+  assert.equal(page.cursor(), 'Terminal input');
+});
+
 test('A terminal opened has the cursor: what is typed goes to it, the keys the page has a use for too', async (t) => {
   const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
 

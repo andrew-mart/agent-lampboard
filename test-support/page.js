@@ -16,7 +16,7 @@
 // Whatever is done to the page or the viewer returns once the page has done with it: nothing is waited for by the clock.
 import { readFileSync } from 'node:fs';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { createBrowser } from './browser.js';
+import { createBrowser, listenersOf } from './browser.js';
 import { createClock } from './clock.js';
 import { pingEveryMs } from './memory-line.js';
 import { createMemoryViewer } from './memory-viewer.js';
@@ -76,9 +76,10 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
     pagesOpened += 1;
     const build = pagesOpened.toString(16);
     const { window } = new JSDOM(html, { url: `http://localhost/${hash}`, pretendToBeVisual: true, virtualConsole: consoleTelling(errors) });
-    browser.open(window, { files: ['app.js', 'style.css'].map((name) => `/b/${build}/${name}`), now: clock.now });
-    Object.assign(window, clock.globals, viewer.line.connect({ html, ofBuild: build }));
+    browser.open(window, { now: clock.now });
+    Object.assign(window, clock.globals, viewer.line.connect({ ofBuild: build }));
     setVisibility(window.document, visibility);
+    const editors = listenersOf(window.document, 'selectionchange');
     clock.globals.setInterval(viewer.line.ping, pingEveryMs);
     const giveNamesBack = lendNames(window);
     const close = () => {
@@ -95,7 +96,7 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       close();
       throw error;
     }
-    return { window, close };
+    return { window, editors, close };
   };
   if (isOutOfReach) await viewer.byTest.leaves();
   let opened = await open(at, isBehindOthers ? 'hidden' : 'visible');
@@ -138,9 +139,21 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       opened.close();
       opened = await open(hash);
     },
+    /** Whether the browser asks its user first, the page being closed now, or loaded anew. */
+    async isAskedBeforeClosing() {
+      const { window } = opened;
+      const isAsked = !window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }));
+      await settled();
+      return isAsked;
+    },
     /** The browser's Back. */
     async back() {
       opened.window.history.back();
+      await settled();
+    },
+    /** And its Forward. */
+    async forward() {
+      opened.window.history.forward();
       await settled();
     },
     /** Another tab, another app comes over the page. */
@@ -152,6 +165,12 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       window.dispatchEvent(new window.Event('focus'));
       await settled();
     },
+    /** The window hears of something from the browser. @param {{ type: string, persisted?: boolean }} event - persisted: with a page kept as it was left */
+    async hears({ type, ...how }) {
+      const { window } = opened;
+      window.dispatchEvent(Object.assign(new window.Event(type), how));
+      await settled();
+    },
     /** Another window of the browser stores something, and this one is told so. @param {string} key @param {string} value */
     async anotherWindowStores(key, value) {
       const { window } = opened;
@@ -159,12 +178,14 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       window.dispatchEvent(new window.StorageEvent('storage', { key, newValue: value }));
       await settled();
     },
+    /** How many in the page hear where the selection is: every editor does until it is let go of, shown or not. */
+    editors: () => opened.editors(),
     /** How many sounds the page has made. */
     sounds: browser.sounds,
     /** The addresses it opened in other tabs of the browser. */
     openedBeside: browser.tabs,
-    /** What the browser holds to open the page with, the viewer out of reach. */
-    leftToOpenOffline: browser.cached,
+    /** What the service worker of the browser was told, by this page and those before it. */
+    toldWorker: browser.toldWorker,
   };
 }
 

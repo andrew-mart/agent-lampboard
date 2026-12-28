@@ -1,6 +1,8 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { barAboveSession, changingSidebar, createHerdrSidebar, drawnFrom, page, partsOfViews, pressIn, settled, web, window } from '../test-support/herdr-views.js';
+import { parseHistory } from '../public/model/history.js';
+import { createFolders } from '../public/view/folder-offers.js';
 
 beforeEach(() => window.document.body.replaceChildren());
 
@@ -156,3 +158,12 @@ for (const [what, open] of Object.entries(forms)) {
     assert.deepEqual([Reflect.get(Object(sent), 'folder'), remembered], ['D:\\dev\\shop', ['remember', 'D:\\dev\\shop']]);
   });
 }
+
+test('The folders of a computer that parts its paths by backslashes are written so, once it has said that', async () => {
+  const machine = { instance: 'current', port: 7788, editor: false, vscode: false, separator: /** @type {const} */ ('\\'), browse: [], computers: [] };
+  const folders = createFolders(Promise.resolve(machine), () => parseHistory({ s1: { workspace: 'web', tab: 'tests', open: true, folder: 'D:/dev/shop', lastSeen: 1 } }));
+  const before = folders.separator();
+  await settled();
+
+  assert.deepEqual([before, folders.separator(), folders.workedIn()], ['/', '\\', ['D:\\dev\\shop']]);
+});

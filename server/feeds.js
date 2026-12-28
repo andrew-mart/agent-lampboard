@@ -64,6 +64,8 @@ export function createFeedPages() {
       opened?.feeds.get(feed)?.abort();
       opened?.feeds.delete(feed);
     },
+    /** Whether a feed goes over the page's stream now. @param {string} page @param {string} feed */
+    follows: (page, feed) => pages.get(page)?.feeds.has(feed) === true,
     /**
      * Echo on the stream itself. An HTTP answer alone says nothing about delivery on the old connection.
      * @param {string} page @param {string} feed @param {string} check

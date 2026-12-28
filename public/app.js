@@ -1,14 +1,15 @@
 // @ts-check
 // The page put together: what there is on it, what each part is given of the others, and who is told what. What a part does is
 // in its own file. The address names what is shown: a session, #/<id>, or the terminal of a herdr pane, #/pane/<id>.
+// A part that needs one made further down is given a function that looks for it, called only once that one is there.
 import { afterLook } from './model/after-look.js';
 import { parseSkills } from './model/command-suggest.js';
 import { askerNames } from './model/composer.js';
 import { parseComputersNow } from './model/computers.js';
-import { openedAt, placeOf, sideLinks } from './model/herdr.js';
+import { placeOf, sideLinks } from './model/herdr.js';
 import { whereItRan } from './model/history.js';
-import { parseMachine } from './model/machine.js';
 import { folderOf, whereItRuns } from './model/opened.js';
+import { addressOf, openedAt, sessionAddress } from './model/page-address.js';
 import { projectOfFile } from './model/project.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
 import { afterDrawing } from './view/after-drawing.js';
@@ -17,7 +18,7 @@ import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark
 import { createChime } from './view/chime.js';
 import { commandOf } from './view/command-mentions.js';
 import { createComposer } from './view/composer-view.js';
-import { createComputer } from './view/computer.js';
+import { askForMachine, createComputer } from './view/computer.js';
 import { createDiagnostics } from './view/diagnostics.js';
 import { createDocDock } from './view/doc-dock.js';
 import { byId, h, isByTouch, isNarrow } from './view/dom.js';
@@ -42,7 +43,7 @@ import { keepPageToOpen, openOfflineStore } from './view/offline-store.js';
 import { createOtherComputers } from './view/other-computers.js';
 import { createOutlines } from './view/outline-view.js';
 import { createOverlays } from './view/overlays.js';
-import { createPageAddress, isHomeScreenApp } from './view/page-address.js';
+import { createPageAddress, isHomeScreenApp, runsAsApp } from './view/page-address.js';
 import { createPageState } from './view/page-state.js';
 import { createPathOpener } from './view/path-opener.js';
 import { createPhrases } from './view/phrase-bar.js';
@@ -58,17 +59,15 @@ import { createSessionRelay } from './view/session-relay.js';
 import { mountSession, openSubagentTranscript } from './view/session-view.js';
 import { createSettings } from './view/settings.js';
 import { createSidebar } from './view/sidebar.js';
-import { createSystemMeters } from './view/system-meters.js';
+import { createSystemMeters, systemEveryMs } from './view/system-meters.js';
 import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
 import { createTasksView } from './view/tasks-view.js';
-import { mountTerminal } from './view/terminal-view.js';
+import { createTerminals } from './view/terminal-view.js';
 import { createUsageRows } from './view/usage-rows.js';
-import { browsed, browsedProjectAt, projectAt } from './view/viewer-files.js';
+import { browsedProjectAt, lookAt, projectAt } from './view/viewer-files.js';
 import { createVoiceDock } from './view/voice.js';
 import { lockPageZoom } from './view/zoom-lock.js';
-
-/** @typedef {import('./model/herdr.js').Opened} Opened */
 
 /**
  * The sessions, herdr's workspaces and tabs, the answers seen and kept: the viewer tells the page over its stream when
@@ -84,8 +83,7 @@ const usageEveryMs = 60_000;
 const layout = byId('layout', HTMLElement);
 const main = byId('main', HTMLElement);
 const isFromHomeScreen = isHomeScreenApp();
-/** The page runs as an app, in a window of its own. */
-const isApp = isFromHomeScreen || matchMedia('(display-mode: standalone)').matches;
+const isApp = runsAsApp();
 /** What is open over the page, and in what order: Escape closes the one opened last. */
 const overlays = createOverlays();
 /** Of the view. One that resizes the feed keeps the reader at the message they were at. */
@@ -133,7 +131,7 @@ const pages = isFromHomeScreen ? 'replaced' : 'kept';
 const drawers = createDrawers({ root: document.documentElement, backdrop: byId('drawer-backdrop', HTMLElement), history, pages });
 // a session or a herdr row chosen in the list makes way for it, the one shown too
 drawers.closeOnLinksIn(byId('sidebar', HTMLElement));
-const address = createPageAddress({ location, history: pages });
+const address = createPageAddress({ page: window, history: pages, drawers });
 address.followLinksIn(document);
 /** Whether a phone shows a session, nothing slid in over it: a swipe from an edge slides in what is there. */
 const swipeOpens = () => isNarrow() && document.documentElement.dataset.view === 'session' && !drawers.isOpen();
@@ -162,11 +160,11 @@ watchCloseSwipe(window, {
 // ---------- The viewer's computer
 
 /** What the viewer says of itself: whether it has an editor, whether it runs VS Code, how its computer parts a path. */
-const machine = askViewer('/api/machine').then(parseMachine);
-/** That computer: how busy it is, what is opened there, its power. */
+const machine = askForMachine();
+/** That computer: what is opened there, its power. */
 const computer = createComputer(machine);
 /** How busy it is, in the corner of the tabs' row. */
-const systemMeters = createSystemMeters({ readProcesses: computer.load.readProcesses }, overlays);
+const systemMeters = createSystemMeters(overlays);
 /** The folders there to open a new workspace or a new tab in. */
 const folders = createFolders(machine, () => state.now().history);
 /** The others whose files open here. */
@@ -183,7 +181,7 @@ const desks = createDesks({
   editing: notesEditing,
   iconOf,
   separator: folders.separator,
-  goTo: (id) => address.go(`#/${id}`),
+  goTo: (id) => address.go(sessionAddress(id)),
 }, overlays);
 const filePanel = createFilePanel({
   panel: byId('file-panel', HTMLElement),
@@ -211,13 +209,21 @@ const dock = createDocDock({
 /** The conversations of the open session's tab and the tabs closed, for the panel. */
 const historyView = createHistoryView({
   open: (id) => {
-    // on a narrow screen the panel covers the feed
-    if (isNarrow()) filePanel.close();
-    address.go(`#/${id}`);
+    address.go(sessionAddress(id));
+    makeWay();
   },
-  reopen: (id) => herdr.carryOut('reopenSession', { session: id }),
+  reopen: async (id) => {
+    const lead = address.willLead();
+    const opened = await herdr.carryOut('reopenSession', { session: id });
+    if (opened.ok && lead(sessionAddress(id))) makeWay();
+    return opened;
+  },
   now: () => Date.now(),
 });
+/** What is gone to from the panel shows: on a narrow screen the panel covers it. */
+function makeWay() {
+  if (isNarrow()) filePanel.close();
+}
 
 // ---------- What a session is shown by
 
@@ -230,7 +236,7 @@ const heads = createHeads({
   panel: filePanel,
   history: historyView,
   toggleDrawer: drawers.toggle,
-  go: address.go,
+  address,
 }, overlays);
 const outlines = createOutlines({ layout, onJump: drawers.close });
 /** What the prompt boxes of the sessions hold, whichever of them is shown. */
@@ -241,12 +247,12 @@ const boxes = createPromptBoxes({
     phrases.onSent();
   },
   // /btw in Codex opens a side conversation: the page goes to it
-  onSideOpened: (side) => address.go(`#/${side}`),
+  onSideOpened: (side) => address.go(sessionAddress(side)),
 });
 /** Those sent most, over whichever box is shown. */
 const phrases = createPhrases(settings);
 const voices = createVoiceDock(
-  (id) => whereItRuns({ kind: 'session', id }, state.now().layout) ?? `Codex · ${id.slice(0, 8)}`,
+  (id) => whereItRuns({ kind: 'session', id }, state.now().layout),
   (calls) => state.change({ calls }),
 );
 const rewindDialog = createRewindDialog({
@@ -257,7 +263,7 @@ const rewindDialog = createRewindDialog({
     if (prompt !== undefined) box.giveBack(prompt);
     box.poke();
   },
-});
+}, overlays);
 
 /**
  * A session's feed: it goes on for as long as the page keeps it, shown or out of sight, while its head, its outline and its
@@ -275,13 +281,11 @@ function mountFeed(id, agent, startAt) {
   const view = mountSession({
     scroller,
     sessionId: id,
-    agentId: undefined,
     program: askerNames[agent],
     bookmarks,
     // the check beside each bookmark flag hidden, as its user asked: the checks kept stay on the viewer (/api/checks),
     // shown again once the feed is given their store (check-store.js)
     checks: undefined,
-    // Antigravity CLI is rewound in its terminal alone
     onRewind: (prompt) => rewindDialog.open(id, prompt, agent),
     queue: { sendNow: sendQueue, takeBack: takeBackQueue },
     startAt,
@@ -309,24 +313,25 @@ function mountFeed(id, agent, startAt) {
 
 const tabSwitcher = createTabSwitcher({
   entries: () => switcherEntries(state.now().recentTabs, state.now().lit),
-  open: ({ kind, id }) => address.go(kind === 'session' ? `#/${id}` : `#/pane/${id}`),
+  open: (opened) => address.go(addressOf(opened)),
   rowOf: (entry) => sidebar.rowOf(paneFacts(entry, state.now().seen)),
 }, overlays);
 document.body.append(tabSwitcher.element);
 /** A file or folder opened by its path, in the folders the viewer was given for it (--browse). */
 const pathOpener = createPathOpener({
-  folders: machine.then((known) => known?.browse ?? []),
+  folders: machine.then(({ browse }) => browse),
   foldersElsewhere: otherComputers.browse,
-  look: browsed,
+  look: lookAt,
   openFile: filePanel.open,
   openFolder: (path) => filePanel.showProject(browsedProjectAt(path)),
   iconOf,
 }, overlays);
-const sidebar = createSidebar({ layout, state, herdr, folders, go: address.go, pathButton: pathOpener.button }, overlays);
+const sidebar = createSidebar({ layout, state, herdr, folders, address, pathButton: pathOpener.button }, overlays);
+// after the table of the open tabs (sidebar.js), which is after the switcher: open at once, the later one lies over the others
 document.body.append(pathOpener.element);
 const tabBar = createTabBar({
   carryOut: herdr.carryOut,
-  open: address.go,
+  address,
   folders,
   toggleKept: herdr.toggleKept,
   corner: systemMeters.element,
@@ -356,18 +361,13 @@ const column = createFeedColumn({
  *   step: (direction: 'previous' | 'next') => void,
  *   answerPoint: (point: string) => void,
  *   putCommand: (command: string) => void,
+ *   isBegun: () => boolean,
  *   close: () => void,
  * } | undefined}
  */
 let session;
-/** The herdr pane whose terminal is open instead. @type {{ id: string, close: () => void } | undefined} */
+/** The herdr pane whose terminal is open instead. @type {{ id: string, isBegun: () => boolean, close: () => void } | undefined} */
 let terminal;
-/**
- * The session following the active one goes to: its box does not take the focus, as what the user is typing is meant for the
- * session before it.
- * @type {string | undefined}
- */
-let followedTo;
 
 /** All that stands around the feed shown is let go of, or the terminal itself: something else is to be shown. */
 function leave() {
@@ -391,7 +391,7 @@ function openSession(id) {
   const composer = createComposer(box, {
     agent,
     voices,
-    takesFocus: followedTo !== id,
+    mayTakeCursor: address.mayTakeCursor,
     phrases,
     // a dialog in the terminal — /mcp sent opened it: the slash commands sent may never be written down
     onDialog: view.forgetSentCommands,
@@ -402,7 +402,6 @@ function openSession(id) {
     },
     placeOf: () => whereItRan(id, state.now()),
   });
-  followedTo = undefined;
   const head = heads.overSession(id, {
     feed,
     typeCommand: box.typeCommand,
@@ -455,6 +454,7 @@ function openSession(id) {
     step: outline.step,
     answerPoint: composer.answerPoint,
     putCommand: composer.putCommand,
+    isBegun: composer.isBegun,
     close() {
       letGo();
       stopHearing();
@@ -469,12 +469,13 @@ function openSession(id) {
   state.change({ shown: { kind: 'session', id, agent } });
 }
 
+const terminals = createTerminals({ mayTakeCursor: address.mayTakeCursor });
 /** The terminal of a herdr pane — a shell, nvim, another agent — in place of a session. @param {string} id */
 function openTerminal(id) {
   if (terminal?.id === id) return;
   leave();
   const pane = () => placeOf(state.now().layout, { kind: 'pane', id })?.pane;
-  const view = mountTerminal({ pane: id, size: pane()?.size });
+  const view = terminals.mount({ pane: id, size: pane()?.size });
   const head = heads.overTerminal(id);
   column.showTerminal(view.element, head.element);
   // one opened before the page heard from herdr has its size only then
@@ -484,6 +485,7 @@ function openTerminal(id) {
   });
   terminal = {
     id,
+    isBegun: view.isBegun,
     close() {
       letGo();
       view.dispose();
@@ -493,9 +495,24 @@ function openTerminal(id) {
   state.change({ shown: { kind: 'pane', id, session: pane()?.session } });
 }
 
+/**
+ * What is open, as the tab it is in has it: a Codex side conversation open in its thread's tab shows that tab's row, as the
+ * thread does.
+ * @param {Pick<import('./view/page-state.js').PageNow, 'lit' | 'opened'>} now
+ * @returns {import('./model/herdr.js').Opened | undefined}
+ */
+function openInTab({ lit, opened }) {
+  const thread = opened?.kind === 'session' ? sideLinks(lit, opened.id, undefined).thread : undefined;
+  return thread === undefined ? opened : { kind: 'session', id: thread };
+}
+
 /** What the address of the page names is opened. */
 function openAddressed() {
   const opened = openedAt(location.hash);
+  const { lit } = state.now();
+  const inTab = openInTab({ lit, opened });
+  // what belongs to another goes first: a dialog open still would keep the cursor from the box of this one
+  overlays.pageShows([opened?.id, inTab && placeOf(lit, inTab)?.tab.id]);
   if (opened?.kind === 'session') openSession(opened.id);
   else if (opened?.kind === 'pane') openTerminal(opened.id);
   // A narrow screen shows the session list while the address names no session — going back to it shows the list
@@ -517,8 +534,8 @@ window.addEventListener('hashchange', () => {
 function followLatest() {
   const { isFollowing, latest } = state.now();
   if (!isFollowing || latest === undefined || latest.id === session?.id) return;
-  followedTo = latest.id;
-  address.go(`#/${latest.id}`);
+  // what its reader is typing is meant for the session before
+  address.goByItself(sessionAddress(latest.id), { withCursor: false });
 }
 
 // ---------- Who is told what
@@ -529,12 +546,7 @@ state.watch(['isHerdrThere'], ({ isHerdrThere }) => {
   // what only herdr has — its tabs' history — shows with it
   document.documentElement.toggleAttribute('data-herdr', isHerdrThere);
 });
-state.watch(['lit', 'opened', 'seen'], ({ lit, opened, seen }) => {
-  // a Codex side conversation open in its thread's tab shows that tab's row, as the thread does
-  const beside = opened?.kind === 'session' ? sideLinks(lit, opened.id, undefined) : undefined;
-  const thread = beside?.open === true ? beside.thread : undefined;
-  tabBar.show({ lit, seen, opened: thread === undefined ? opened : { kind: 'session', id: thread } });
-});
+state.watch(['lit', 'opened', 'seen'], ({ lit, opened, seen }) => tabBar.show({ lit, seen, opened: openInTab({ lit, opened }) }));
 state.watch(['history', 'sessions', 'layout', 'shown', 'minute'], historyView.show);
 state.watch(['layout'], ({ layout }) => voices.update(layout));
 // what follows from what herdr and the list tell now
@@ -550,22 +562,19 @@ state.watch(['layout', 'sessions', 'shown'], (now, before) => {
   }
   if (goTo === undefined) return;
   if (session !== undefined) {
-    // what was sent to it and not written down never will be; the history of its tab tells it as the one before
+    // what was sent to it and not written down never will be
     column.feedOf(session.id)?.view.forgetSent();
-    void herdr.readHistory();
+    // the history of its tab tells it as the one before: out of sight too, for the viewer may be gone once the page is come back to
+    void herdr.lookAtHistory();
   }
-  address.go(`#/${goTo}`);
+  // what is half written, in its box or on a terminal's line, stays with the one before: its other half would be a prompt of
+  // its own in the next one's
+  address.goByItself(sessionAddress(goTo), { withCursor: (session ?? terminal)?.isBegun() !== true });
 });
 
-/**
- * The prompts that wait go: those of the sessions not shown too, and those that a page closed out of the viewer's reach left
- * in the browser.
- */
-function sendWaiting() {
-  boxes.sendWaiting();
-}
-// an agent that asked something may have been answered, whether herdr shows anything of it or not
-state.watch(['layout', 'minute'], sendWaiting);
+// The prompts that wait go — those of the sessions not shown too, and those that a page closed out of the viewer's reach left in the
+// browser: an agent that asked something may have been answered, whether herdr shows anything of it or not
+state.watch(['layout', 'minute'], boxes.sendWaiting);
 
 /**
  * The documents of the side panel changed, or it was opened or put away: those put away are in the dock, and how busy the
@@ -686,14 +695,8 @@ feedHub.onChanged((topics) => {
   herdr.changed(topics);
 });
 pollWhileShown(window, { ask: createUsageRows().refresh, everyMs: usageEveryMs, first: 'now' });
-pollWhileShown(window, {
-  // a phone's screen has no room for them there: it shows them in a session's details, asked for while those are open
-  ask: async (patience) => (isNarrow() ? undefined : computer.load.read(patience)),
-  told: systemMeters.show,
-  everyMs: computer.load.everyMs,
-  first: 'now',
-});
-keepPageToOpen();
+pollWhileShown(window, { ask: systemMeters.read, told: systemMeters.show, everyMs: systemEveryMs, first: 'now' });
+keepPageToOpen(state);
 
 /**
  * Opens what the address names, and from then on keeps up with the list of sessions. A session opens from the list: from the

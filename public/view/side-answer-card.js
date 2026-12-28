@@ -3,7 +3,7 @@
 // with arrows to the answers before it, while there are several.
 import { answerBlocks, sideAnswerMarkdown } from '../model/side-answer.js';
 import { h } from './dom.js';
-import { icon } from './icons.js';
+import { iconButton } from './icon-button.js';
 import { renderMarkdown } from './markdown.js';
 import { isSameAside } from './side-question.js';
 
@@ -14,7 +14,7 @@ export function createSideAnswerCard({ askAgain, close }) {
   const element = h('section', { className: 'side-answer', attrs: { hidden: '', 'aria-label': 'Side question', 'aria-live': 'polite' } });
   /** @param {string} name @param {string} title @param {string} glyph @param {() => void} act */
   const button = (name, title, glyph, act) => {
-    const made = h('button', { className: `icon-button side-answer-${name}`, title, attrs: { type: 'button', 'aria-label': title } }, [icon(glyph)]);
+    const made = iconButton(`side-answer-${name}`, glyph, title);
     made.addEventListener('click', act);
     return made;
   };
