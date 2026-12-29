@@ -255,6 +255,30 @@ test('How the two are shown is chosen by buttons and remembered; long lines are 
   );
 });
 
+test('Of a new file, and of a deleted one, the only version is shown, in one column however wide the panel is, and no button that is for two', async () => {
+  const c1 = 'c1'.repeat(20);
+  const files = [changed('new.js', [edit(c1, none, 'T', 'new.js')], { status: 'added' }), changed('gone.js', [edit(c1, 'S', none, 'gone.js')], { status: 'deleted' }), changed('src/rate.js', [edit(c1, 'A', 'B')])];
+  const { show, compared } = await leaf({ answer: () => ({ ...changes, files }) });
+  await show('src/rate.js');
+  button('Show only what differs').click();
+  await settled();
+  /** @type {Record<string, unknown>} */
+  const seen = {};
+  for (const { path } of files) {
+    await show(path);
+    const ways = [...window.document.querySelectorAll('.change-bar-ways > *')].filter((one) => one instanceof window.HTMLElement && !one.hidden);
+    const { only, look } = compared.at(-1) ?? {};
+    seen[path] = { only, look: `${look?.layout} ${look?.isFolded ? 'folded' : 'whole'}`, ways: ways.length, isWrapOffered: ways.includes(button('Wrap long lines')), sides: [textOf('.change-side-before'), textOf('.change-side-after')] };
+  }
+  window.localStorage.clear();
+
+  assert.deepEqual(seen, {
+    'new.js': { only: 'after', look: 'column whole', ways: 2, isWrapOffered: true, sides: ['No file before', 'After c1c1c1c1c, as the file is now'] },
+    'gone.js': { only: 'before', look: 'column whole', ways: 2, isWrapOffered: true, sides: ['Before c1c1c1c1c', 'Deleted'] },
+    'src/rate.js': { only: undefined, look: 'columns folded', ways: 8, isWrapOffered: true, sides: ['Before c1c1c1c1c', 'After c1c1c1c1c'] },
+  });
+});
+
 test('Keys go through the differences and find in the file from anywhere in the panel but its fields, and from nowhere beside it; a button finds, too', async () => {
   const { show, told, place, aside } = await leaf();
   await show('src/rate.js');

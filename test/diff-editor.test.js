@@ -32,9 +32,9 @@ const before = ['import { a } from "./a.js";', '', 'export function rate(limit) 
 const after = ['import { a } from "./a.js";', '', '/** Per hour. */', 'export function rate(limit) {', '  return limit * 3600;', '}', '', 'rate(1);', ''].join('\n');
 
 /**
- * @param {{ before?: string, after?: string, look?: Partial<DiffLook> }} [of]
+ * @param {{ before?: string, after?: string, only?: 'before' | 'after', look?: Partial<DiffLook> }} [of]
  */
-async function compared({ before: old = before, after: now = after, look = {} } = {}) {
+async function compared({ before: old = before, after: now = after, only, look = {} } = {}) {
   const host = window.document.createElement('div');
   window.document.body.replaceChildren(host);
   /** @type {unknown[][]} */
@@ -43,6 +43,7 @@ async function compared({ before: old = before, after: now = after, look = {} } 
     before: old,
     after: now,
     path: 'src/rate.js',
+    only,
     look: { layout: 'columns', isFolded: false, ignoresBlanks: false, ...look },
     onName: (intent, side, { name, line, column }) => named.push([intent, side, name, line, column]),
     onMenu: () => undefined,
@@ -96,16 +97,24 @@ test('A line that is new as a whole is told from one in which some words are, th
   assert.deepEqual([...host.querySelectorAll('.cm-after .cm-changedLine')].map((line) => [line.textContent, line.classList.contains('cm-wholeLine')]), [['total(200);', false], ['  rate();', true], ['', true], ['  store();', true]]);
 });
 
-test('A file that was not there has no line gone, and a deleted one no line new, whether or not its text ends with a break', async () => {
-  /** @type {readonly [before: string, after: string][]} */
-  const texts = [['', 'a\nb'], ['', 'a\nb\n'], ['a\nb', ''], ['a\nb\n', '']];
-  const marked = [];
-  for (const [old, now] of texts) {
-    const { lines } = await compared({ before: old, after: now });
-    marked.push([lines('.cm-before'), lines('.cm-after')]);
+test('A version by itself, that of a new file or of a deleted one, is shown alone: every line of it marked, and no difference to go to', async () => {
+  /** @type {readonly { before: string, after: string, only: 'before' | 'after' }[]} */
+  const files = [{ before: '', after: 'a\nb', only: 'after' }, { before: '', after: 'a\nb\n', only: 'after' }, { before: 'a\nb', after: '', only: 'before' }, { before: 'a\nb\n', after: '', only: 'before' }];
+  const seen = [];
+  for (const file of files) {
+    const { host, shown, lines } = await compared({ ...file, look: { layout: 'column' } });
+    shown.step(1);
+    const besideText = host.querySelectorAll('.cm-deletedChunk, .cm-blank, .diff-map').length;
+    seen.push({ lines: [lines('.cm-before'), lines('.cm-after')], besideText, differences: [shown.differences, shown.at()] });
   }
 
-  assert.deepEqual(marked, [[[' '], ['*a', '*b']], [[' '], ['*a', '*b', ' ']], [['*a', '*b'], [' ']], [['*a', '*b', ' '], [' ']]]);
+  const nothingElse = { besideText: 0, differences: [0, 0] };
+  assert.deepEqual(seen, [
+    { lines: [[], ['*a', '*b']], ...nothingElse },
+    { lines: [[], ['*a', '*b', ' ']], ...nothingElse },
+    { lines: [['*a', '*b'], []], ...nothingElse },
+    { lines: [['*a', '*b', ' '], []], ...nothingElse },
+  ]);
 });
 
 test('What is alike stands in one row on both sides, whatever was put in, taken out or changed into more lines before it', async () => {

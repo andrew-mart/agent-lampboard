@@ -1,7 +1,7 @@
 // @ts-check
 // Two versions of a file compared, in CodeMirror, each of them whole: side by side, every line against the one it was (diff-columns.js),
-// or in one column, what was taken out over what came in its place. What differs is found in diff-changes.js. Neither version can be
-// written in; a name in either is gone from as in an editor.
+// or in one column, what was taken out over what came in its place; and one of them by itself, where there is no other. What differs is
+// found in diff-changes.js. Neither version can be written in; a name in either is gone from as in an editor.
 import { unifiedMergeView } from '@codemirror/merge';
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { EditorSelection, EditorState, StateEffect, StateField, Text } from '@codemirror/state';
@@ -49,8 +49,8 @@ import { languageSupport } from './language-support.js';
  * The two as they are drawn.
  * @typedef {object} Drawn
  * @property {HTMLElement} scroller
- * @property {EditorView} after
- * @property {EditorView | undefined} before — none in one column: what was taken out stands there between the lines
+ * @property {EditorView} main — of the version after, or of the one that is by itself
+ * @property {EditorView | undefined} before — beside it; none in one column: what was taken out stands there between the lines
  * @property {() => void} place — the view has another size
  * @property {() => void} destroy
  */
@@ -66,18 +66,21 @@ const aside = 100;
  * @param {string} compared.before
  * @param {string} compared.after
  * @param {string} compared.path — for the language
+ * @param {Side | undefined} compared.only — the version to be shown by itself: the other one is empty, or there is none
  * @param {DiffLook} compared.look
  * @param {(intent: NameIntent, side: Side, name: CodeName, text: string) => void} compared.onName — text: the version's
  * @param {(at: { x: number, y: number }, side: Side, name: CodeName, text: string) => void} compared.onMenu — the right button on a name
  * @param {() => void} compared.onMoved — the reader came to another difference
  * @returns {Promise<DiffShown>}
  */
-export async function createDiffEditor(host, { before, after, path, look, onName, onMenu, onMoved }) {
+export async function createDiffEditor(host, { before, after, path, only, look, onName, onMenu, onMoved }) {
   const language = languageOfPath(path);
   // colours that do not come, the viewer updated meanwhile, leave the text plain
   const support = language === undefined ? [] : await languageSupport(language).then((one) => [one], () => []);
   const [old, now] = [Text.of(before.split('\n')), Text.of(after.split('\n'))];
-  const differences = differencesBetween(before, after, look);
+  const marked = differencesBetween(before, after, look);
+  // by itself a version differs from end to end: there is nothing to go to
+  const differences = only === undefined ? marked : [];
 
   const finds = h('div', { className: 'diff-finds' });
   const body = h('div', { className: 'diff-body' });
@@ -90,7 +93,7 @@ export async function createDiffEditor(host, { before, after, path, look, onName
   let drawn;
   /** @param {number} fold */
   const openFold = (fold) => {
-    for (const view of [drawn?.before, drawn?.after]) view?.dispatch({ effects: unfold.of(fold) });
+    for (const view of [drawn?.before, drawn?.main]) view?.dispatch({ effects: unfold.of(fold) });
   };
   /** @param {Side} side */
   const extensions = (side) => [
@@ -114,19 +117,24 @@ export async function createDiffEditor(host, { before, after, path, look, onName
     sizes,
     support,
   ];
-  const view = look.layout === 'columns'
-    ? createColumns(body, { before: old, after: now, differences, extensions: (side) => [extensions(side), marksOf(side === 'before' ? old : now, differences, side)] })
-    : oneColumn(body, { before: old, after: now, differences, extensions: [extensions('after'), look.layout === 'wrapped' ? EditorView.lineWrapping : []] });
+  /** @param {Side} side */
+  const withMarks = (side) => [extensions(side), marksOf(side === 'before' ? old : now, marked, side)];
+  const wraps = look.layout === 'wrapped' ? EditorView.lineWrapping : [];
+  const view = only !== undefined
+    ? inOneEditor(body, only === 'before' ? old : now, [withMarks(only), wraps])
+    : look.layout === 'columns'
+      ? createColumns(body, { before: old, after: now, differences, extensions: withMarks })
+      : inOneEditor(body, now, [extensions('after'), wraps, takenOut(old, now, differences)]);
   drawn = view;
 
   /** The difference come to by a step: as long as the reader does not scroll by themselves, it is the one they are at. */
   /** @type {number | undefined} */
   let steppedTo;
-  /** The line at a height of the view, of the version after. @param {number} share */
+  /** The line at a height of the view. @param {number} share */
   const lineAt = (share) => {
     const box = view.scroller.getBoundingClientRect();
-    const { doc } = view.after.state;
-    return doc.lineAt(Math.min(doc.length, view.after.lineBlockAtHeight(box.top + box.height * share - view.after.documentTop).from)).number;
+    const { doc } = view.main.state;
+    return doc.lineAt(Math.min(doc.length, view.main.lineBlockAtHeight(box.top + box.height * share - view.main.documentTop).from)).number;
   };
   const at = () => {
     if (steppedTo !== undefined) return steppedTo;
@@ -163,7 +171,7 @@ export async function createDiffEditor(host, { before, after, path, look, onName
     steppedTo = next;
     // of lines only taken out the version after has none: they are in the one before, or between its lines
     const isInBefore = view.before !== undefined && difference.after.from === difference.after.to;
-    const editor = isInBefore ? (view.before ?? view.after) : view.after;
+    const editor = isInBefore ? (view.before ?? view.main) : view.main;
     scrollTo(editor, startOf(difference, isInBefore ? 'before' : 'after', editor.state.doc), comesAt);
     tellMoved();
   };
@@ -191,26 +199,27 @@ export async function createDiffEditor(host, { before, after, path, look, onName
     scroll();
   });
   resizes.observe(view.scroller);
-  resizes.observe(view.after.dom);
+  resizes.observe(view.main.dom);
 
   return {
     differences: differences.length,
     at,
     step,
     goTo(line, side) {
-      const editor = side === 'before' ? (view.before ?? view.after) : view.after;
+      const editor = side === 'before' ? (view.before ?? view.main) : view.main;
       const { from } = editor.state.doc.line(Math.min(Math.max(1, line), editor.state.doc.lines));
       steppedTo = undefined;
       editor.dispatch({ selection: EditorSelection.cursor(from), effects: comeTo.of(from) });
       scrollTo(editor, from, 'middle');
     },
     showFrom(line) {
+      const { doc } = view.main.state;
       // over the first line there is a little room, and it is a part of the beginning
-      if (line > 1) scrollTo(view.after, now.line(Math.min(line, now.lines)).from, 0);
+      if (line > 1) scrollTo(view.main, doc.line(Math.min(line, doc.lines)).from, 0);
     },
     lineAtTop: () => lineAt(0),
-    focus: () => view.after.focus(),
-    find: () => void openSearchPanel(view.after),
+    focus: () => view.main.focus(),
+    find: () => void openSearchPanel(view.main),
     dispose() {
       scrolling.abort();
       resizes.disconnect();
@@ -221,16 +230,20 @@ export async function createDiffEditor(host, { before, after, path, look, onName
 }
 
 /**
- * The version after, and what was taken out between its lines.
  * @param {HTMLElement} parent
- * @param {{ before: Text, after: Text, differences: readonly Difference[], extensions: import('@codemirror/state').Extension }} versions
+ * @param {Text} doc
+ * @param {import('@codemirror/state').Extension} extensions
  * @returns {Drawn}
  */
-function oneColumn(parent, { before, after, differences, extensions }) {
+function inOneEditor(parent, doc, extensions) {
+  const view = new EditorView({ parent, state: EditorState.create({ doc, extensions }) });
+  return { scroller: view.scrollDOM, main: view, before: undefined, place: () => undefined, destroy: () => view.destroy() };
+}
+
+/** What was taken out, between the lines of the version after, and what came. @param {Text} before @param {Text} after @param {readonly Difference[]} differences */
+function takenOut(before, after, differences) {
   const changes = differences.flatMap(({ parts }) => parts);
-  const taken = unifiedMergeView({ original: before, mergeControls: false, diffConfig: { override: () => changes } });
-  const view = new EditorView({ parent, state: EditorState.create({ doc: after, extensions: [extensions, wholeLinesOf(after, differences), taken] }) });
-  return { scroller: view.scrollDOM, after: view, before: undefined, place: () => undefined, destroy: () => view.destroy() };
+  return [wholeLinesOf(after, differences), unifiedMergeView({ original: before, mergeControls: false, diffConfig: { override: () => changes } })];
 }
 
 /** Where a difference starts: at the word in its first line that differs first, or else at that line. @param {Difference} difference @param {Side} side @param {Text} doc */
@@ -316,7 +329,7 @@ function nameAtCursor({ doc, selection }) {
  * @param {readonly Difference[]} differences
  * @param {(index: number) => void} onPress
  */
-function differenceMap({ scroller, before, after }, differences, onPress) {
+function differenceMap({ scroller, before, main }, differences, onPress) {
   const marks = differences.map((difference, index) => {
     const kind = difference.before.from === difference.before.to ? 'in' : difference.after.from === difference.after.to ? 'out' : 'both';
     const mark = h('span', { className: `diff-map-mark diff-map-${kind}` });
@@ -332,10 +345,10 @@ function differenceMap({ scroller, before, after }, differences, onPress) {
   };
   const place = () => {
     // a file shorter than the view leaves a part of its edge empty
-    const whole = Math.max(after.contentHeight, scroller.clientHeight);
+    const whole = Math.max(main.contentHeight, scroller.clientHeight);
     if (whole === 0) return;
     differences.forEach((difference, index) => {
-      const spans = [spanOf(after, difference.after), ...(before === undefined ? [] : [spanOf(before, difference.before)])];
+      const spans = [spanOf(main, difference.after), ...(before === undefined ? [] : [spanOf(before, difference.before)])];
       const [top, bottom] = [Math.min(...spans.map((span) => span.top)), Math.max(...spans.map((span) => span.bottom))];
       marks[index]?.style.setProperty('top', `${(top / whole) * 100}%`);
       marks[index]?.style.setProperty('height', `max(3px, ${((bottom - top) / whole) * 100}%)`);

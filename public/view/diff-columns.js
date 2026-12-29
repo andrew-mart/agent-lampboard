@@ -37,7 +37,7 @@ export function createColumns(parent, { before, after, differences, extensions }
   return {
     scroller,
     before: old,
-    after: now,
+    main: now,
     /** The view has another size. */
     place: sideways.place,
     destroy() {

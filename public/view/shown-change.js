@@ -1,7 +1,7 @@
 // @ts-check
 // What a branch changed in a file, on a leaf of the side panel: the file before and after, compared (diff-editor.js), with all its
-// edits as one or one of them, the way through the differences, and on to the next file of the list (changes-view.js). The
-// comparison is loaded when the first change is shown.
+// edits as one or one of them, the way through the differences, and on to the next file of the list (changes-view.js). A new file, or a
+// deleted one, has one version alone to show. The comparison is loaded when the first change is shown.
 import { choicesOf } from '../model/change-parts.js';
 import { changedLines, lineAfter } from '../model/line-diff.js';
 import { whyPartIsMissing } from './ask-viewer.js';
@@ -97,6 +97,8 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
   let versions;
   /** Those read last: shown otherwise, they are not asked for again. @type {{ key: string, versions: FileVersions | undefined } | undefined} */
   let known;
+  /** The one version that the file has, as it was read last. @type {Side | undefined} */
+  let only;
   /** @type {DiffShown | undefined} */
   let diff;
   /** The drawings asked for: one that comes once another was is for nobody. */
@@ -106,13 +108,14 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
 
   const isWide = () => element.clientWidth === 0 || element.clientWidth >= minColumnsWidth;
   /** Wrapped, long lines are in one column: side by side a line takes one row, and by that the two stand line against line. */
-  const layout = () => (recall(keys.wrapped) === 'on' ? 'wrapped' : isWide() && recall(keys.columns) !== 'one' ? 'columns' : 'column');
-  /** @returns {import('./diff-editor.js').DiffLook} */
-  const look = () => ({ layout: layout(), isFolded: recall(keys.folded) === 'on', ignoresBlanks: recall(keys.blanks) === 'ignored' });
+  const layout = () => (recall(keys.wrapped) === 'on' ? 'wrapped' : only === undefined && isWide() && recall(keys.columns) !== 'one' ? 'columns' : 'column');
+  /** @returns {import('./diff-editor.js').DiffLook} — of one version nothing is alike, to be folded or left out */
+  const look = () => ({ layout: layout(), isFolded: only === undefined && recall(keys.folded) === 'on', ignoresBlanks: only === undefined && recall(keys.blanks) === 'ignored' });
   const drawLook = () => {
     const { layout: now, isFolded, ignoresBlanks } = look();
     for (const [button, isOn] of /** @type {const} */ ([[folded, isFolded], [wrapped, now === 'wrapped'], [blanks, ignoresBlanks], [oneColumn, now !== 'columns']])) button.setAttribute('aria-pressed', String(isOn));
-    oneColumn.hidden = !isWide();
+    for (const forTwo of [blanks, folded, oneColumn, back, at, on]) forTwo.hidden = only !== undefined;
+    if (!isWide()) oneColumn.hidden = true;
   };
 
   /** The file as the list has it now. */
@@ -198,6 +201,8 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
     if (turn !== turns) return;
     if (loaded === undefined) return sayInstead(`The two cannot be compared: ${whyPartIsMissing}.`);
     letGo();
+    only = onlyOneOf(read);
+    drawLook();
     said.hidden = true;
     sides.hidden = false;
     ways.hidden = false;
@@ -205,7 +210,7 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
     sides.classList.toggle('in-one', look().layout !== 'columns');
     const view = h('div', { className: 'change-view' });
     host.replaceChildren(view);
-    const made = await loaded.createDiffEditor(view, { before: read.before, after: read.after, path: shownFile.path, look: look(), onName: goFrom, onMenu: offerWays, onMoved: drawAt });
+    const made = await loaded.createDiffEditor(view, { before: read.before, after: read.after, path: shownFile.path, only, look: look(), onName: goFrom, onMenu: offerWays, onMoved: drawAt });
     if (turn !== turns) return made.dispose();
     diff = made;
     versions = read;
@@ -367,6 +372,12 @@ function toggle(iconName, name, how) {
   button.setAttribute('aria-label', name);
   button.setAttribute('aria-pressed', 'false');
   return button;
+}
+
+/** The version that there is something to see of, if the other is empty, or there is none. @param {{ before: string, after: string }} versions @returns {Side | undefined} */
+function onlyOneOf({ before, after }) {
+  if (before === '') return 'after';
+  return after === '' ? 'before' : undefined;
 }
 
 /** What tells one of a file's choices from the others, whatever else the branch has done since. @param {ChangeChoice} choice */
