@@ -169,23 +169,30 @@ test('The project is searched from its files, open in the side panel, and a line
   assert.match(page.texts('.panel-body').join(), /perMinute = 60;.*perHour = 900;/);
 });
 
-test("The changes of a session's branch open in the side panel, those of a file under its name, since another branch once it is chosen", async (t) => {
+test("What a session's branch changed opens in the side panel: its files, and what was changed in one of them, ticked as viewed; counted another way once that is chosen", async (t) => {
   const page = await openPage(t, { sessions: [limits] }, { at: `#/${limits.id}` });
-  const base = { name: 'main', sha: '1a2b3c4d'.repeat(5), how: 'made-from' };
-  const renamed = { path: 'src/limits.ts', oldPath: 'src/limit.ts', status: 'renamed', added: 1, removed: 0 };
-  page.viewer.answers('GET /api/changes', { ok: true, root: limits.cwd, branch: 'limits', base, commits: [], files: [renamed], branches: ['main', 'next'] });
-  page.viewer.answers('GET /api/changes/file', { ok: true, binary: false, rows: [{ kind: 'add', newNo: 2, text: 'perHour = 900' }] });
+  const [start, from, to] = ['1a2b3c4d', '2b3c4d5e', '3c4d5e6f'].map((part) => part.repeat(5));
+  const mark = 'x'.repeat(22);
+  const renamed = { path: 'src/limits.ts', oldPath: 'src/limit.ts', status: 'renamed', added: 1, removed: 1, mark, edits: [{ path: 'src/limits.ts', oldPath: 'src/limit.ts', from, to, isSubmodule: false }] };
+  const made = { how: 'made-from', sha: start };
+  page.viewer.answers('GET /api/changes', {
+    ok: true, root: limits.cwd, branch: 'limits', isCheckedOut: true, mode: 'own', starts: [{ ...made, branch: 'limits', parent: 'main' }], since: 'limits', base: { ...made, name: 'main' },
+    commits: [], files: [renamed], branches: ['limits', 'main'], viewed: [],
+  });
+  page.viewer.answers('GET /api/changes/versions', { ok: true, before: 'perHour = 60;\n', after: 'perHour = 900;\n', isNow: true });
 
   await page.press("The branch's changes");
   await page.press('src/limit.ts → src/limits.ts');
-  const files = page.texts('.changes-files').join();
-  await page.choose('next', { of: 'Compare with' });
+  const compared = page.texts('.change-host .cm-changedLine');
+  await page.press('Viewed');
+  await page.press('What is compared');
+  await page.choose('net', { of: 'Changes to show' });
 
-  assert.match(files, /perHour = 900/);
   const session = limits.id;
-  assert.deepEqual(page.viewer.asked('GET /api/changes').map(({ query }) => query), [{ session }, { session, base: 'next' }]);
-  const file = { base: base.sha, path: 'src/limits.ts', status: 'renamed', old: 'src/limit.ts' };
-  assert.deepEqual(page.viewer.asked('GET /api/changes/file').map(({ query }) => query), [{ session, ...file }]);
+  assert.deepEqual(compared, ['perHour = 60;', 'perHour = 900;']);
+  assert.deepEqual(page.viewer.asked('GET /api/changes').map(({ query }) => query), [{ session, mode: 'own' }, { session, mode: 'net' }]);
+  assert.deepEqual(page.viewer.asked('GET /api/changes/versions').map(({ query }) => query), [{ session, mode: 'own', path: 'src/limits.ts', from, to }]);
+  assert.deepEqual(page.viewer.asked('POST /api/changes/viewed').map(({ body }) => body), [{ marks: [mark], viewed: true }]);
 });
 
 test('What a file imports and what imports it are listed over it, and one of them opens', async (t) => {

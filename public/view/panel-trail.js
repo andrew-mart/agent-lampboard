@@ -7,11 +7,14 @@
 // latest come first, they stay once the panel is put away, and the browser keeps them over a reload.
 import { count, isRecord, text } from '../model/narrow.js';
 
-/** @typedef {import('./file-links.js').FileTarget} FileTarget */
+/**
+ * @typedef {import('./file-links.js').FileTarget} FileTarget
+ * @typedef {import('./shown-change.js').ChangeTarget} ChangeTarget
+ */
 
 /**
  * How far something was read. A file shows drawn as a document or as its source; a list and a note are always drawn. Of a video
- * scrollTop is the second it was played to.
+ * scrollTop is the second it was played to, of a file's change the line at its top.
  * @typedef {{ view: 'document' | 'source', scrollTop: number }} ReadingPlace
  */
 
@@ -33,17 +36,25 @@ import { count, isRecord, text } from '../model/narrow.js';
  */
 
 /**
+ * What a branch changed in a file. It stands at the right of the list of changes, as a file does.
+ * @template Change
+ * @typedef {{ kind: 'change', change: Change, place?: ReadingPlace | undefined }} ChangeStep
+ */
+
+/**
  * What the panel shows, or showed on the way. place: where it was left, and where it is shown from when it comes back. A
  * step without one is shown from its beginning, a file from its line.
  * @template List
- * @typedef {FileStep | NoteStep<List> | ListStep<List>} Step
+ * @template [Change=ChangeTarget]
+ * @typedef {FileStep | ChangeStep<Change> | NoteStep<List> | ListStep<List>} Step
  */
 
 /**
  * A step as the trail has it. visit: it tells this coming to the step from any other, for as long as the step is on the trail,
  * though how it was read is noted on it anew. isOver: a link in the step before led to it, and it lies over that one.
  * @template List
- * @typedef {Step<List> & { visit: number, isOver: boolean }} StepTaken
+ * @template [Change=ChangeTarget]
+ * @typedef {Step<List, Change> & { visit: number, isOver: boolean }} StepTaken
  */
 
 /**
@@ -72,14 +83,15 @@ import { count, isRecord, text } from '../model/narrow.js';
 /**
  * What the panel has to draw.
  * @template List
+ * @template [Change=ChangeTarget]
  * @typedef {object} PanelNow
- * @property {StepTaken<List> | undefined} shown — what is on the screen: nothing while the panel is put away
- * @property {StepTaken<List> | undefined} under — what it lies over: the document, or the list, with the link that led to it.
+ * @property {StepTaken<List, Change> | undefined} shown — what is on the screen: nothing while the panel is put away
+ * @property {StepTaken<List, Change> | undefined} under — what it lies over: the document, or the list, with the link that led to it.
  *   Nothing for what was opened from outside, or picked in a list opened so
- * @property {string | undefined} doc — the key of the document shown. A list has none.
+ * @property {string | undefined} doc — the key of the document shown. A list has none, nor has a file's change.
  * @property {readonly string[]} docs — the keys of those on the panel: the one shown, and the one under it
- * @property {List | undefined} beside — the list that stands at the left of the file shown
- * @property {readonly StepTaken<List>[]} behind — the steps Back leads through, the nearest last
+ * @property {List | undefined} beside — the list that stands at the left of the file shown, or of a file's change
+ * @property {readonly StepTaken<List, Change>[]} behind — the steps Back leads through, the nearest last
  */
 
 /**
@@ -88,15 +100,16 @@ import { count, isRecord, text } from '../model/narrow.js';
  * from: the one under what is shown, seen beside it, may be gone from too. What it led to before is left then. With none
  * told it is the one shown.
  * @template List
+ * @template [Change=ChangeTarget]
  * @typedef {object} PanelTrail
- * @property {(step: Step<List>) => void} open — Shows something opened from outside the panel. The way back starts over,
+ * @property {(step: Step<List, Change>) => void} open — Shows something opened from outside the panel. The way back starts over,
  *   but a list that stands beside the file shown stays there for another file. A note opens where it was last read.
- * @property {(step: Step<List>, from?: number) => void} follow — Follows a link: what it leads to lies over what the link is
+ * @property {(step: Step<List, Change>, from?: number) => void} follow — Follows a link: what it leads to lies over what the link is
  *   in, and Back returns there. A link to the very file it is in is no step: that file is shown again.
- * @property {(step: Step<List>, how?: { from?: number | undefined, line?: number | undefined }) => void} jump — Goes on from a
+ * @property {(step: Step<List, Change>, how?: { from?: number | undefined, line?: number | undefined }) => void} jump — Goes on from a
  *   file by a name in it, or to a list of what has to do with it. It takes the file's place, and Back returns to the file; if
  *   its text was being edited, at `line`.
- * @property {(step: Step<List>) => void} pick — Shows what was picked in a list, whether that list is shown or stands
+ * @property {(step: Step<List, Change>) => void} pick — Shows what was picked in a list, whether that list is shown or stands
  *   beside the file shown. Back returns to the list.
  * @property {(list: ListStep<List>) => void} instead — Shows a folder's files, because the file shown turned out to be that
  *   folder. The way back is the one the folder would have had, and the file is no document any more.
@@ -107,7 +120,7 @@ import { count, isRecord, text } from '../model/narrow.js';
  *   document with it.
  * @property {() => void} clear — Shows nothing, whatever lies over what. The documents are kept.
  * @property {(key: string) => void} forget — Forgets a document. If it is the one shown, it is left as by putAway.
- * @property {() => PanelNow<List>} now
+ * @property {() => PanelNow<List, Change>} now
  * @property {() => readonly (Doc<List> & { key: string, name: string })[]} docs — The documents, the latest first. A key is
  *   "file:" and a path, or "note:" and an id.
  * @property {() => readonly List[]} lists — The lists and notes that the reader can come to: on the screen, a step back, or
@@ -121,27 +134,28 @@ const mostBehind = 50;
 
 /**
  * @template {{ name: () => string, beside: boolean }} List — beside: whether it stays beside a file picked in it
+ * @template [Change=ChangeTarget]
  * @param {object} panel
  * @param {KeptDocs} panel.kept
  * @param {(visit: number) => Reading | undefined} panel.reader — how a step is read now, none for one that is not drawn: what is
  *   shown is, and what lies under it may be
  * @param {() => void} panel.changed — called when something else is to be shown, or the way back or the documents changed
  * @param {(list: List) => void} panel.gone — called with a list or a note once its reader can come to it no more
- * @returns {PanelTrail<List>}
+ * @returns {PanelTrail<List, Change>}
  */
 export function createPanelTrail({ kept, reader, changed, gone }) {
-  /** @type {readonly StepTaken<List>[]} */
+  /** @type {readonly StepTaken<List, Change>[]} */
   let steps = [];
   /** @type {readonly Doc<List>[]} */
   let docs = docsKept(kept.read());
   let visits = 0;
-  /** @param {Step<List>} step @param {{ isOver?: boolean | undefined }} [how] @returns {StepTaken<List>} */
+  /** @param {Step<List, Change>} step @param {{ isOver?: boolean | undefined }} [how] @returns {StepTaken<List, Change>} */
   const taken = (step, { isOver = false } = {}) => ({ ...step, visit: ++visits, isOver });
 
-  /** The document shown. A list is none. */
+  /** The document shown. */
   const documentShown = () => {
     const shown = steps.at(-1);
-    return shown?.kind === 'list' ? undefined : shown;
+    return shown !== undefined && isDocument(shown) ? shown : undefined;
   };
   const keyShown = () => {
     const shown = documentShown();
@@ -149,14 +163,14 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
   };
   /** The documents on the panel: the one shown, and the one under it, if that is another. */
   const documentsHere = () => {
-    const here = [steps.at(-1), underLast(steps)].flatMap((step) => (step === undefined || step.kind === 'list' ? [] : step));
+    const here = [steps.at(-1), underLast(steps)].flatMap((step) => (step === undefined || !isDocument(step) ? [] : step));
     return here.filter((step, at) => here.findIndex((one) => keyOf(one) === keyOf(step)) === at);
   };
   /** @param {string} key */
   const placeKept = (key) => docs.find((doc) => keyOf(doc) === key)?.place;
 
   const lists = () => {
-    const found = [...steps, ...docs].map((one) => (one.kind === 'file' ? undefined : one.list));
+    const found = [...steps, ...docs].map((one) => (one.kind === 'file' || one.kind === 'change' ? undefined : one.list));
     return [...new Set(found)].filter((list) => list !== undefined);
   };
   /** The lists and notes the reader could come to so far. @type {readonly List[]} */
@@ -177,13 +191,13 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
       const read = drawn.includes(step) ? reader(step.visit) : undefined;
       if (read === undefined) return step;
       const { place = step.place, isEdited, runsScripts } = read;
-      const key = step.kind === 'list' ? undefined : keyOf(step);
+      const key = isDocument(step) ? keyOf(step) : undefined;
       if (key !== undefined && place !== step.place) docs = docs.map((doc) => (keyOf(doc) === key ? { ...doc, place } : doc));
       return step.kind === 'file' ? { ...step, place, isEdited, runsScripts } : { ...step, place };
     });
   };
   /**
-   * @param {(steps: readonly StepTaken<List>[]) => readonly StepTaken<List>[]} next — makes the trail from now on out of the one so far
+   * @param {(steps: readonly StepTaken<List, Change>[]) => readonly StepTaken<List, Change>[]} next — makes the trail from now on out of the one so far
    * @param {string} [forgotten] - a document kept no more
    */
   const go = (next, forgotten) => {
@@ -239,7 +253,7 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
     putAway: (visit) => go((left) => without(left, visit)),
     closeForGood(visit) {
       const step = leaving(visit);
-      go((left) => without(left, visit), step === undefined || step.kind === 'list' ? undefined : keyOf(step));
+      go((left) => without(left, visit), step === undefined || !isDocument(step) ? undefined : keyOf(step));
     },
     clear: () => go(() => []),
     forget(key) {
@@ -280,6 +294,17 @@ function asRead(step) {
   return { kind: 'note', id: step.id, session: step.session, list: step.list, place: step.place };
 }
 
+/**
+ * Whether a step is one of a document. A list is none, and a file's change is none either: the branch goes on changing it.
+ * @template List
+ * @template Change
+ * @param {StepTaken<List, Change>} step
+ * @returns {step is Exclude<StepTaken<List, Change>, { kind: 'list' | 'change' }>}
+ */
+function isDocument(step) {
+  return step.kind === 'file' || step.kind === 'note';
+}
+
 /** @param {FileStep | { kind: 'note', id: string }} doc */
 function keyOf(doc) {
   return doc.kind === 'file' ? `file:${doc.target.path}` : `note:${doc.id}`;
@@ -287,7 +312,7 @@ function keyOf(doc) {
 
 /**
  * Where on the trail stands what its last step lies over, -1 for nothing: the step before the last one that a link led to.
- * @param {readonly StepTaken<{ beside: boolean }>[]} steps
+ * @param {readonly StepTaken<{ beside: boolean }, unknown>[]} steps
  */
 function placeUnderLast(steps) {
   const at = steps.findLastIndex((step) => step.isOver) - 1;
@@ -298,8 +323,9 @@ function placeUnderLast(steps) {
 
 /**
  * @template {{ beside: boolean }} List
- * @param {readonly StepTaken<List>[]} steps
- * @returns {StepTaken<List> | undefined}
+ * @template Change
+ * @param {readonly StepTaken<List, Change>[]} steps
+ * @returns {StepTaken<List, Change> | undefined}
  */
 function underLast(steps) {
   return steps[placeUnderLast(steps)];
@@ -308,7 +334,8 @@ function underLast(steps) {
 /**
  * The trail as far as a step on it; the whole of it if none is told, or it is gone.
  * @template List
- * @param {readonly StepTaken<List>[]} steps
+ * @template Change
+ * @param {readonly StepTaken<List, Change>[]} steps
  * @param {number | undefined} visit
  */
 function upTo(steps, visit) {
@@ -320,36 +347,45 @@ function upTo(steps, visit) {
  * The trail once what it ends with is left, with all that lies over the same: what is under it shows, or nothing. Or, once
  * what is under it is left: what lay over that stays, and the list beside them.
  * @template {{ beside: boolean }} List
- * @param {readonly StepTaken<List>[]} steps
+ * @template Change
+ * @param {readonly StepTaken<List, Change>[]} steps
  * @param {number} [visit] - of the one left
- * @returns {readonly StepTaken<List>[]}
+ * @returns {readonly StepTaken<List, Change>[]}
  */
 function without(steps, visit) {
   const at = placeUnderLast(steps);
   if (at === -1 || steps[at]?.visit !== visit) return steps.slice(0, at + 1);
-  const beside = steps.slice(0, at).findLast((step) => step.kind !== 'file');
+  const beside = steps.slice(0, at).findLast((step) => !isOfFile(step));
   const over = steps.slice(at + 1).map((step, index) => (index === 0 ? { ...step, isOver: false } : step));
   return beside?.kind === 'list' && beside.list.beside ? [beside, ...over] : over;
 }
 
 /**
- * The list that stands at the left of the file shown. It is the nearest one behind the file, however many links were
- * followed since, if that one stays beside its files.
+ * The list that stands at the left of the file shown, or of a file's change. It is the nearest one behind the file, however many
+ * links were followed since, if that one stays beside its files.
  * @template {{ beside: boolean }} List
- * @param {readonly StepTaken<List>[]} steps
- * @returns {Extract<StepTaken<List>, { kind: 'list' }> | undefined}
+ * @template Change
+ * @param {readonly StepTaken<List, Change>[]} steps
+ * @returns {Extract<StepTaken<List, Change>, { kind: 'list' }> | undefined}
  */
 function listBeside(steps) {
-  if (steps.at(-1)?.kind !== 'file') return undefined;
-  const nearest = steps.findLast((step) => step.kind !== 'file');
+  const last = steps.at(-1);
+  if (last === undefined || !isOfFile(last)) return undefined;
+  const nearest = steps.findLast((step) => !isOfFile(step));
   return nearest?.kind === 'list' && nearest.list.beside ? nearest : undefined;
+}
+
+/** Whether a step shows a file, or what was changed in one. @param {{ kind: string }} step */
+function isOfFile({ kind }) {
+  return kind === 'file' || kind === 'change';
 }
 
 /**
  * The trail without its earliest file once it is too long. The list that file was picked in stays, because the files after
  * it stand beside it; a list goes only when there are nothing but lists behind.
  * @template List
- * @param {readonly StepTaken<List>[]} steps
+ * @template Change
+ * @param {readonly StepTaken<List, Change>[]} steps
  */
 function shortened(steps) {
   const behind = steps.slice(0, -1);
@@ -358,8 +394,8 @@ function shortened(steps) {
 }
 
 /**
- * @param {Step<unknown> | undefined} first
- * @param {Step<unknown>} second
+ * @param {Step<unknown, unknown> | undefined} first
+ * @param {Step<unknown, unknown>} second
  */
 function isSameFile(first, second) {
   if (first?.kind !== 'file' || second.kind !== 'file') return false;

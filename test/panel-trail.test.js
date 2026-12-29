@@ -4,15 +4,17 @@ import { createPanelTrail } from '../public/view/panel-trail.js';
 
 /**
  * @typedef {{ name: () => string, beside: boolean }} List — a list as the trail needs to know it
- * @typedef {import('../public/view/panel-trail.js').PanelTrail<List>} Trail
- * @typedef {import('../public/view/panel-trail.js').Step<List>} Step
+ * @typedef {{ path: string }} Change — a file's change as the trail needs to know it
+ * @typedef {import('../public/view/panel-trail.js').PanelTrail<List, Change>} Trail
+ * @typedef {import('../public/view/panel-trail.js').Step<List, Change>} Step
  * @typedef {import('../public/view/panel-trail.js').ListStep<List>} ListStep
  * @typedef {import('../public/view/panel-trail.js').ReadingPlace} ReadingPlace
  */
 
-/** The project's files stay beside a file opened from them; the branch's changes, a history do not. */
+/** The project's files stay beside a file opened from them, and the branch's changes beside a file's; a history does not. */
 const files = list('Files', { beside: true });
 const uses = list('Uses', { beside: true });
+const branch = list('Branch', { beside: true });
 const changes = list('Changes');
 
 /** @param {string} name @param {{ beside: boolean }} [how] @returns {ListStep} */
@@ -21,11 +23,13 @@ function list(name, { beside } = { beside: false }) {
 }
 /** @param {string} path @param {number} [line] @returns {Step} */
 const file = (path, line) => ({ kind: 'file', target: { path, line, endLine: undefined } });
+/** @param {string} path @returns {Step} */
+const change = (path) => ({ kind: 'change', change: { path } });
 /** @param {string} id @param {string} [name] @returns {Step} */
 const note = (id, name = `Note ${id}`) => ({ kind: 'note', id, session: 's1', list: { name: () => name, beside: false } });
 
 /** @param {Step} step */
-const named = (step) => (step.kind === 'file' ? step.target.path : step.list.name());
+const named = (step) => (step.kind === 'file' ? step.target.path : step.kind === 'change' ? `±${step.change.path}` : step.list.name());
 
 /** A trail with nothing drawn: where the reader is in what it shows is told by the test. @param {unknown} [kept] */
 function trailOf(kept) {
@@ -140,6 +144,46 @@ test('Beside a file stands the list nearest behind it, the links followed since 
     ],
     [undefined, 'Files', 'Files', undefined, 'Uses', 'Files', undefined, undefined, undefined],
   );
+});
+
+test("A file's change stands beside the changes it was picked in, and so does all that a name in it leads to; the next one picked comes in its place", () => {
+  /** @param {...(trail: Trail) => void} steps */
+  const seen = (...steps) => {
+    const { trail, path } = trailOf();
+    for (const step of steps) step(trail);
+    return [path(), trail.now().beside?.name()];
+  };
+
+  assert.deepEqual(
+    [
+      seen(open(branch), pick(change('a.js'))),
+      seen(open(branch), pick(change('a.js')), pick(change('b.js'))),
+      seen(open(branch), pick(change('a.js')), jump(change('b.js')), jump(file('c.js'))),
+      seen(open(branch), pick(change('a.js')), jump(change('b.js')), back),
+      seen(open(branch), pick(change('a.js')), jump(uses), pick(file('c.js'))),
+    ],
+    [
+      ['Branch › ±a.js', 'Branch'],
+      ['Branch › ±b.js', 'Branch'],
+      ['Branch › ±a.js › ±b.js › c.js', 'Branch'],
+      ['Branch › ±a.js', 'Branch'],
+      ['Branch › ±a.js › Uses › c.js', 'Uses'],
+    ],
+  );
+});
+
+test("A file's change is no document, and is come back to where it was left", () => {
+  const { trail, documents, readTo } = trailOf();
+  trail.open(branch);
+  trail.pick(change('a.js'));
+  readTo(120);
+  trail.jump(file('c.js'));
+  const kept = documents();
+  trail.back();
+  const place = trail.now().shown?.place;
+  trail.closeForGood();
+
+  assert.deepEqual({ kept, place, left: documents(), shown: trail.now().shown }, { kept: ['file:c.js'], place: { view: 'document', scrollTop: 120 }, left: ['file:c.js'], shown: undefined });
 });
 
 test('A link to the very file shown is no step further, however its path is written; one to another line of it is', () => {

@@ -3325,6 +3325,70 @@ test('branchAndChanges_Should_ReadPanesFolder_WhenAskedByPaneId', async (t) => {
   );
 });
 
+/** A pane in the folder of a branch, feat, that changed one file; and what the page asks and tells there. @param {import('node:test').TestContext} t */
+async function paneOnBranch(t) {
+  const repo = await gitRepo();
+  await repo.commit({ 'cart.js': 'one\n' }, 'Add the cart');
+  await repo.git('branch', 'next');
+  await repo.git('checkout', '-q', '-b', 'feat');
+  await repo.commit({ 'cart.js': 'one\ntwo\n' }, 'Add two');
+  const { base, port } = await withServer(t, { paneFolder: repo.dir });
+  /** @param {string} address @param {Record<string, string>} [query] */
+  const ask = async (address, query = {}) => {
+    const response = await fetch(`${base}${address}?${new URLSearchParams({ pane: 'w1:p1', ...query })}`);
+    return response.ok ? await response.json() : response.status;
+  };
+  /** @param {string} address @param {object} told */
+  const tell = async (address, told) => {
+    const { status, body } = await post(port, address, pageHeaders(port), JSON.stringify(told));
+    return status === 200 ? JSON.parse(body) : status;
+  };
+  return { repo, ask, tell };
+}
+
+test('A changed file comes in both versions, by the change told of it', async (t) => {
+  const { ask } = await paneOnBranch(t);
+
+  const { files } = await ask('/api/changes', { mode: 'own' });
+  const { commit, path, from, to } = files[0].edits[0];
+  const versions = await ask('/api/changes/versions', { mode: 'own', commit, path, from, to });
+  const refused = [await ask('/api/changes', { mode: 'any' }), await ask('/api/changes/versions', { mode: 'own', path, from }), await ask('/api/changes/versions', { mode: 'own', from, to })];
+
+  assert.deepEqual({ versions, refused }, { versions: { ok: true, before: 'one\n', after: 'one\ntwo\n', isNow: true }, refused: [400, 400, 400] });
+});
+
+test('A change marked as viewed is told as viewed until the mark is taken off', async (t) => {
+  const { ask, tell } = await paneOnBranch(t);
+  const viewed = async () => {
+    const { files, viewed } = await ask('/api/changes', { mode: 'own' });
+    return files.map((/** @type {{ mark: string }} */ { mark }) => viewed.includes(mark));
+  };
+  const { files } = await ask('/api/changes', { mode: 'own' });
+  const marks = files.map((/** @type {{ mark: string }} */ { mark }) => mark);
+
+  const before = await viewed();
+  const marked = [await tell('/api/changes/viewed', { marks, viewed: true }), await viewed()];
+  const unmarked = [await tell('/api/changes/viewed', { marks, viewed: false }), await viewed()];
+  const refused = [await tell('/api/changes/viewed', { marks: 'all', viewed: true }), await tell('/api/changes/viewed', { marks: ['../x'], viewed: true }), await tell('/api/changes/viewed', { marks })];
+
+  assert.deepEqual({ before, marked, unmarked, refused }, { before: [false], marked: [{ ok: true }, [true]], unmarked: [{ ok: true }, [false]], refused: [400, 400, 400] });
+});
+
+test('The parent chosen for a branch is kept, until the branch is left to find it by itself again', async (t) => {
+  const { ask, tell } = await paneOnBranch(t);
+  const start = async () => {
+    const [{ parent, how }] = (await ask('/api/changes', { mode: 'own' })).starts;
+    return [parent, how];
+  };
+
+  const found = await start();
+  const chosen = [await tell('/api/changes/parent', { pane: 'w1:p1', branch: 'feat', parent: 'next' }), await start()];
+  const left = [await tell('/api/changes/parent', { pane: 'w1:p1', branch: 'feat' }), await start()];
+  const refused = [await tell('/api/changes/parent', { pane: 'w1:p1', parent: 'next' }), await tell('/api/changes/parent', { branch: 'feat' })];
+
+  assert.deepEqual({ found, chosen, left, refused }, { found: ['main', 'made-from'], chosen: [{ ok: true }, ['next', 'chosen']], left: [{ ok: true }, ['main', 'made-from']], refused: [400, 400] });
+});
+
 test('Over a terminal in a split tab the branch is that of its own pane, not of the first one', async (t) => {
   const repo = await gitRepo();
   await repo.commit({ 'cart.js': 'one\n' }, 'Add the cart');

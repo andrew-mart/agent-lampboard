@@ -15,6 +15,7 @@ const modules = [
   '@codemirror/view',
   '@codemirror/commands',
   '@codemirror/language',
+  '@codemirror/merge',
   '@codemirror/search',
   '@codemirror/autocomplete',
   '@codemirror/lang-cpp',

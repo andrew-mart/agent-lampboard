@@ -7,7 +7,7 @@ const { window } = new JSDOM('<!doctype html><html><body><main id="layout"><asid
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, NodeFilter: window.NodeFilter, Text: window.Text, Element: window.Element, HTMLAnchorElement: window.HTMLAnchorElement });
 /** jsdom has no media queries. @param {(query: string) => boolean} holds */
 const setScreen = (holds) => {
-  window.matchMedia = (query) => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: holds(query) }));
+  window.matchMedia = (query) => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: holds(query), addEventListener: () => undefined, removeEventListener: () => undefined }));
   globalThis.matchMedia = window.matchMedia;
 };
 /** The page's theme is light, it is wide, and used by a mouse. */
@@ -19,6 +19,17 @@ for (const page of [globalThis, window]) Reflect.set(page, 'ResizeObserver', noR
 // and nothing scrolls
 const noScroll = () => undefined;
 window.Element.prototype.scrollIntoView = noScroll;
+// CodeMirror, in which the versions of a changed file are compared, looks for the DOM as it draws, and is told that its lines are nowhere
+Object.assign(globalThis, { MutationObserver: window.MutationObserver, Window: window.Window });
+/** @type {Map<number, ReturnType<typeof setTimeout>>} */
+const frames = new Map();
+window.requestAnimationFrame = (/** @type {FrameRequestCallback} */ draw) => {
+  const frame = frames.size + 1;
+  frames.set(frame, setTimeout(() => draw(performance.now()), 0));
+  return frame;
+};
+window.cancelAnimationFrame = (/** @type {number} */ frame) => clearTimeout(frames.get(frame));
+Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
 const { createFilePanel } = await import('../public/view/file-panel.js');
 const { pageAround } = await import('../test-support/around-view.js');
 const around = pageAround(window);
@@ -148,20 +159,34 @@ const shop = {
   lookUp: async () => undefined,
   transfer: noTransfer,
 };
-/** A branch that changed the shop's README. */
-const shopChanges = {
-  /** @returns {Promise<import('../public/model/branch-changes.js').BranchChanges>} */
+/**
+ * A branch of the shop that changed these files: two lines were put in at the top of each, and are not committed yet.
+ * @param {readonly string[]} paths
+ * @returns {import('../public/view/branch-review.js').ChangesSource}
+ */
+const changesIn = (paths) => ({
+  key: `session:${paths.join()}`,
   load: async () => ({
     ok: true,
     root: 'D:/dev/shop',
     branch: 'feat',
+    isCheckedOut: true,
+    mode: 'own',
+    starts: [{ branch: 'feat', parent: 'main', sha: 'a'.repeat(40), how: 'made-from' }],
+    since: 'feat',
+    after: undefined,
     base: { name: 'main', sha: 'a'.repeat(40), how: 'made-from' },
     commits: [],
-    files: [{ path: 'README.md', oldPath: undefined, status: 'modified', added: 1, removed: 0 }],
+    files: paths.map((path) => ({ path, oldPath: undefined, status: 'modified', added: 2, removed: 0, mark: path, edits: [{ commit: undefined, path, oldPath: path, from: 'b'.repeat(40), to: 'c'.repeat(40), isSubmodule: false }] })),
     branches: ['main', 'feat'],
+    viewed: [],
   }),
-  loadDiff: async () => undefined,
-};
+  loadVersions: async (_asked, { path }) => ({ ok: true, before: `the end of ${path}\n`, after: `one\ntwo\nthe end of ${path}\n`, isNow: true }),
+  mark: async () => true,
+  chooseParent: async () => true,
+});
+/** A branch that changed the shop's README. */
+const shopChanges = changesIn(['README.md']);
 /** A note as the page shows it in the panel. @param {string} id @param {() => Promise<void>} [reload] */
 const noteShown = (id, reload = async () => undefined) => ({
   id,
@@ -1427,34 +1452,116 @@ test('filePanel_Should_LetPagesFrameGrow_OnTouchScreen_PanelScrollingIt', async 
   assert.deepEqual({ mouse: await grows(false), touch: await grows(true) }, { mouse: false, touch: true });
 });
 
-// The branch's changes come into the panel in place of a file; a changed file opened from them shows in the panel, and
-// the panel goes back to the changes as they were
-test('filePanel_Should_ShowBranchChanges_And_GoBackToThemFromFileOpenedThere', async () => {
-  const { panel, files } = filePanel();
-  /** @type {import('../public/model/branch-changes.js').BranchChanges} */
-  const changes = {
-    ok: true,
-    root: 'D:/dev/shop',
-    branch: 'feat',
-    base: { name: 'main', sha: 'a'.repeat(40), how: 'made-from' },
-    commits: [],
-    files: [{ path: 'src/limits.ts', oldPath: undefined, status: 'modified', added: 2, removed: 1 }],
-    branches: ['main', 'feat'],
-  };
-  const title = () => [panel.querySelector('.panel-name')?.textContent, panel.querySelector('.panel-path')?.textContent];
-  files.showChanges({ load: async () => changes, loadDiff: async () => undefined });
-  await new Promise((done) => setTimeout(done, 0));
-  const shownChanges = title();
-  const listed = panel.querySelector('.panel-body .changes');
+/** What the panel shows of a branch's changes: the title, what it is of, the list beside it, what Back leads to. @param {HTMLElement} panel */
+const reviewed = (panel) => ({
+  title: [panel.querySelector('.panel-name')?.textContent, panel.querySelector('.panel-path-text')?.textContent],
+  beside: panel.querySelector('.panel-side:not([hidden]) .changes') !== null,
+  marked: panel.querySelector('.change-row.selected .change-name')?.textContent,
+  back: panel.querySelector('.panel-back:not([hidden])')?.textContent,
+});
 
-  panel.querySelector('.change-open')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  const shownFile = title();
-  panel.querySelector('.panel-back')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+test("The branch's changes are a list in the panel; a file pressed there shows what was changed in it, the list beside it; and the file itself opens from there", async () => {
+  serveTexts({ 'D:/dev/shop/src/limits.ts': 'one\ntwo\nthe end of src/limits.ts\n' });
+  const { panel, files } = filePanel();
+  files.showChanges(changesIn(['src/limits.ts', 'src/rate.ts']));
+  await settled();
+  const list = reviewed(panel);
+  await press(panel, '.change[data-file="src/limits.ts"]');
+  const change = { ...reviewed(panel), compared: [...panel.querySelectorAll('.change-host .cm-after .cm-changedLine')].map((line) => line.textContent) };
+  await press(panel, '.change-next');
+  const next = reviewed(panel);
+  await press(panel, '.change-previous');
+  await press(panel, '.change-open-file');
+  const file = reviewed(panel);
+  await press(panel, '.panel-back');
+
+  const limits = { title: ['limits.ts', 'src/limits.ts'], beside: true, marked: 'limits.ts', back: '← Changes' };
+  assert.deepEqual(
+    { list, change, next, file, back: reviewed(panel) },
+    {
+      list: { title: ['Branch changes', 'feat since main'], beside: false, marked: undefined, back: undefined },
+      change: { ...limits, compared: ['one', 'two'] },
+      next: { title: ['rate.ts', 'src/rate.ts'], beside: true, marked: 'rate.ts', back: '← Changes' },
+      file: { title: ['limits.ts', 'D:/dev/shop/src/limits.ts'], beside: true, marked: 'limits.ts', back: '← ± limits.ts' },
+      back: limits,
+    },
+  );
+});
+
+test('A name in a change leads to the change of the file it is defined in, or to the file itself if the branch did not change that', async () => {
+  serveTexts({ 'D:/dev/shop/src/clock.ts': 'export function clock() {}\n' });
+  const { panel, files } = filePanel({
+    lines: [
+      { path: 'D:/dev/shop/src/rate.ts', line: 2, column: 17, text: 'export function two() {}' },
+      { path: 'D:/dev/shop/src/clock.ts', line: 1, column: 17, text: 'export function one() {}' },
+    ],
+  });
+  files.showChanges(changesIn(['src/limits.ts', 'src/rate.ts']));
+  await settled();
+  /** Goes from the name on this line of the change shown. @param {string} name */
+  const goFrom = async (name) => {
+    const line = [...panel.querySelectorAll('.change-host .cm-after .cm-line')].find((one) => one.textContent === name);
+    const editor = line?.closest('.cm-content');
+    assert.ok(line && editor, `no line “${name}”`);
+    const { EditorView } = await import('@codemirror/view');
+    const view = EditorView.findFromDOM(/** @type {HTMLElement} */ (editor));
+    view?.dispatch({ selection: { anchor: view.posAtDOM(line) } });
+    editor.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'F12', code: 'F12', keyCode: 123, bubbles: true, cancelable: true }));
+    await settled();
+  };
+  await press(panel, '.change[data-file="src/limits.ts"]');
+  await goFrom('two');
+  const changed = reviewed(panel);
+  const come = panel.querySelector('.change-host .cm-after .cm-lineComeTo')?.textContent;
+  await press(panel, '.panel-back');
+  await goFrom('one');
 
   assert.deepEqual(
-    { shownChanges, shownFile, back: title(), sameList: panel.querySelector('.panel-body .changes') === listed },
-    { shownChanges: ['Branch changes', 'feat since main'], shownFile: ['limits.ts', 'D:/dev/shop/src/limits.ts'], back: ['Branch changes', 'feat since main'], sameList: true },
+    { changed: [changed.title, changed.marked, changed.back, come], file: [reviewed(panel).title, reviewed(panel).back] },
+    { changed: [['rate.ts', 'src/rate.ts'], 'rate.ts', '← ± limits.ts', 'two'], file: [['clock.ts', 'D:/dev/shop/src/clock.ts'], '← ± limits.ts'] },
   );
+});
+
+test('The changes come back as they were left; and where there is room for both, with a file to begin with: the one left to view, or the one shown last', async (t) => {
+  const { panel, files } = filePanel();
+  const source = changesIn(['src/limits.ts', 'src/rate.ts']);
+  files.showChanges(source);
+  await settled();
+  const narrow = reviewed(panel).title[0];
+  await press(panel, '.change-folder');
+  files.close();
+  t.mock.method(panel, 'getBoundingClientRect', () => new window.DOMRect(0, 0, 1400, 900));
+  files.showChanges(source);
+  await settled();
+  const wide = [reviewed(panel).title[0], panel.querySelectorAll('.change-row').length];
+  await press(panel, '.change-next');
+  files.close();
+  files.showChanges(source);
+  await settled();
+
+  assert.deepEqual({ narrow, wide, again: reviewed(panel).title[0] }, { narrow: 'Branch changes', wide: ['limits.ts', 3], again: 'rate.ts' });
+});
+
+test('The changes take the whole window when asked, as long as they are gone through; Esc gives it back before it closes them', async () => {
+  const { panel, files } = filePanel();
+  files.showChanges(shopChanges);
+  await settled();
+  const isWhole = () => panel.classList.contains('whole');
+  const before = isWhole();
+  await press(panel, '.panel-whole');
+  await press(panel, '.change[data-file="README.md"]');
+  const asked = isWhole();
+  files.showNote(noteShown('n1'));
+  await settled();
+  const note = [isWhole(), panel.querySelector('.panel-whole')?.hasAttribute('hidden')];
+  files.showChanges(shopChanges);
+  await settled();
+  const again = isWhole();
+  files.putAway();
+  const given = [isWhole(), files.isOpen()];
+  files.putAway();
+
+  assert.deepEqual({ before, asked, note, again, given, closed: files.isOpen() }, { before: false, asked: true, note: [false, true], again: true, given: [false, true], closed: false });
 });
 
 // A long path scrolled sideways — the mouse selecting it past its end — keeps its place while its file is shown again at
@@ -2597,10 +2704,12 @@ test('A list opens from its beginning; going back to it leaves the file at the p
   await settled();
   const opened = body.scrollTop;
   body.scrollTop = 300;
-  await press(panel, '.change-open');
+  await press(panel, '.change[data-file="README.md"]');
   const { back } = standing({ panel, files });
+  await press(panel, '.change-open-file');
   body.scrollTop = 640;
 
+  await press(panel, '.panel-back');
   await press(panel, '.panel-back');
   const list = body.scrollTop;
   body.scrollTop = 120;

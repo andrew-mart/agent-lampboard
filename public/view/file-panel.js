@@ -2,7 +2,8 @@
 // Right-hand panel: a file linked from the feed, or, in place of a file, a list — the changes of the session's branch, its
 // project's files and their search — or a note. What it shows, and what its Back leads to, is kept as one trail
 // (panel-trail.js): each way in or out is a step there, and the panel is drawn from it. A step is shown on a leaf
-// (panel-leaf.js), a head over a file or a list. What a link in a document opened is on a leaf of its own, over the document's
+// (panel-leaf.js), a head over a file or a list. A file picked among a branch's changes shows what was changed in it, beside them,
+// and they may have the whole window. What a link in a document opened is on a leaf of its own, over the document's
 // or, once its reader wants both, beside it: the document stays as it was left, to be read on once what lies over it is
 // closed. A name in the code leads to where it is defined and used, the way back to the code as it was left.
 import { goalsOf, onlyGoal } from '../model/name-lookup.js';
@@ -24,8 +25,8 @@ import { createResizer, restoreWidth } from './resizer.js';
  * @property {(target: FileTarget) => void} open — a file opened fresh from outside the panel
  * @property {(target: FileTarget) => void} follow — a link followed from what is written in on the panel, a note or a file,
  *   keeping the way back to it
- * @property {(source: Omit<import('./changes-view.js').ChangesSource, 'openFile'>) => void} showChanges — the branch's
- *   changes in place of a file, read from the source
+ * @property {(source: import('./changes-view.js').ChangesSource) => void} showChanges — the branch's changes in place of a file,
+ *   as they were left if they were shown last; where there is room, with what was changed in one of the files beside them
  * @property {(history: ShownList) => void} showHistory — the conversations of herdr's tabs (history-view.js)
  * @property {(note: NoteShown) => void} showNote — a note opened from its name among the notes
  * @property {(history: ShownList) => void} showNotesHistory — the changes of the session's notes (notes-history-view.js)
@@ -38,7 +39,8 @@ import { createResizer, restoreWidth } from './resizer.js';
  * @property {() => void} pinsChanged — the pin over a file drawn again for the files pinned now
  * @property {() => void} notesEditorChanged — the notes' editor chosen anew, here or elsewhere: a markdown file being
  *   edited is made anew in it, its text kept
- * @property {() => void} putAway — what is on top put away: the document under it shows, or the panel is put away
+ * @property {() => void} putAway — what is on top put away: the document under it shows, or the panel is put away. One that has the
+ *   whole window gives it back first
  * @property {() => void} close — put away, whatever is on it, its documents kept
  * @property {() => boolean} isOpen
  * @property {() => boolean} reopen — the document shown last shown again after the panel was put away, a phone's second
@@ -84,6 +86,7 @@ import { createResizer, restoreWidth } from './resizer.js';
  *   what is chosen in the tree
  * @property {ProjectFiles} [files] the project's files, when it is those
  * @property {NoteShown} [note] the note, when it is one
+ * @property {import('./changes-view.js').ChangesView} [changes] a branch's changes, when it is those
  * @property {() => void} [onBack] what is done as Back leaves it
  * @typedef {ShownList & ListingParts} Listing
  */
@@ -152,10 +155,16 @@ const panelWidth = { property: '--panel-width', storageKey: 'viewer.panelWidth' 
 const pairWidth = { property: '--pair-width', storageKey: 'viewer.pairWidth' };
 /** How much of that the document has. @type {import('./resizer.js').PanelWidth} */
 const underWidth = { property: '--under-width', storageKey: 'viewer.underWidth' };
+/** The width of the files beside the one shown. @type {import('./resizer.js').PanelWidth} */
+const sideWidth = { property: '--side-width', storageKey: 'viewer.sideWidth' };
 /** A leaf is no narrower than this beside another, and the panel than twice that. */
 const narrowestLeaf = 280;
 /** Where it is kept whether a document stands beside what it opened. */
 const pairKey = 'viewer.panelPair';
+/** Where it is kept whether a branch's changes have the whole window. */
+const wholeKey = 'viewer.changesWhole';
+/** From this width on the panel has room for a branch's changes and what was changed in one of the files. */
+const widthForChange = 900;
 /** Where it is kept whether the project's files are hidden beside a file. */
 const treeKey = 'viewer.panelTree';
 const docsKey = 'viewer.docs';
@@ -226,12 +235,15 @@ export function createFilePanel(parts, overlays) {
       onFolder: (path) => go(trail.instead, filesOf(path)),
       onName: (intent, place) => void findName(leaf, intent, place),
       onLinks: (path) => showLinks(leaf, path),
+      onChange: (change) => trail.pick({ kind: 'change', change }),
+      onFile: ({ path, line }) => trail.jump({ kind: 'file', target: { path, line, endLine: undefined } }, { from: leaf.visit() }),
       onReload: (list) => void read(list),
       onBack: () => goBack(),
       onPutAway: () => trail.putAway(leaf.visit()),
       onClose: () => trail.closeForGood(leaf.visit()),
       onTree: () => switchTree(),
       onPair: () => switchPair(),
+      onWhole: () => switchWhole(),
     }, overlays);
     // on a phone the panel is a sheet over the session: pulled down by its top it follows the finger, and drawn far enough it is
     // put away, its document docked under the feed, to come back from there. What lies over a document is pulled off it alone
@@ -256,7 +268,7 @@ export function createFilePanel(parts, overlays) {
   let leaves = [newLeaf()];
 
   for (const width of [panelWidth, pairWidth]) restoreWidth(layout, width);
-  restoreWidth(panel, underWidth);
+  for (const width of [underWidth, sideWidth]) restoreWidth(panel, width);
   /** @param {import('./resizer.js').PanelWidth} width @param {number} min @param {string} className */
   const edge = (width, min, className) =>
     createResizer({ layout, width, side: 'right', min, max: () => window.innerWidth - 480, measure: () => panel.getBoundingClientRect().width, label: 'File panel width', className: `panel-resizer ${className}` });
@@ -271,8 +283,19 @@ export function createFilePanel(parts, overlays) {
     label: 'Document width',
     className: 'leaf-resizer',
   });
+  /** Between the files and the one shown beside them. */
+  const besideFiles = createResizer({
+    layout: panel,
+    width: sideWidth,
+    side: 'left',
+    min: 150,
+    max: () => panel.getBoundingClientRect().width - narrowestLeaf,
+    measure: () => side.getBoundingClientRect().width,
+    label: 'File list width',
+    className: 'side-resizer',
+  });
   leavesElement.append(...leaves.map((leaf) => leaf.element), between);
-  panel.replaceChildren(edge(panelWidth, 320, 'of-one'), edge(pairWidth, 2 * narrowestLeaf, 'of-pair'), side, leavesElement);
+  panel.replaceChildren(edge(panelWidth, 320, 'of-one'), edge(pairWidth, 2 * narrowestLeaf, 'of-pair'), side, besideFiles, leavesElement);
 
   /** The project's files shown last: shown again as they were left for the same project. */
   /** @type {ProjectFiles | undefined} */
@@ -293,6 +316,17 @@ export function createFilePanel(parts, overlays) {
     draw();
   };
 
+  /** Whether a branch's changes are to have the whole window: as the reader left it, the next time too. */
+  let isWholeWanted = recall(wholeKey) === 'on';
+  const switchWhole = () => {
+    isWholeWanted = !isWholeWanted;
+    remember(wholeKey, isWholeWanted ? 'on' : '');
+    draw();
+  };
+  /** The branch's changes shown last: shown again as they were left. */
+  /** @type {import('./changes-view.js').ChangesView | undefined} */
+  let changesShown;
+
   /** The step drawn on top last, by the trail's number of it. It is for draw alone: what the panel shows, the trail tells. */
   /** @type {number | undefined} */
   let drawn;
@@ -300,25 +334,31 @@ export function createFilePanel(parts, overlays) {
   const draw = () => {
     const { shown, under, beside, behind } = trail.now();
     const isPaired = under !== undefined && isPairWanted && !isNarrow();
+    // a branch's changes are gone through: they, or what was come to from them
+    const isOfChanges = [...behind, shown].some((step) => step?.kind === 'list' && step.list.changes !== undefined);
+    const isWhole = isOfChanges ? isWholeWanted : undefined;
     panel.hidden = shown === undefined;
     panel.classList.toggle('tree-hidden', !isTreeShown);
     panel.classList.toggle('paired', isPaired);
     layout.classList.toggle('with-panel', shown !== undefined);
-    layout.classList.toggle('with-pair', isPaired);
+    layout.classList.toggle('with-pair', isPaired || isOfChanges);
+    panel.classList.toggle('of-changes', isOfChanges);
+    panel.classList.toggle('whole', isWhole === true);
     drawBeside(beside);
-    const list = shown?.kind === 'file' ? beside : shown?.list;
+    const list = shown?.kind === 'file' || shown?.kind === 'change' ? beside : shown?.list;
     projectShown = list?.files ?? projectShown;
     const isAnother = shown?.visit !== drawn;
     drawn = shown?.visit;
     if (isAnother && shown?.kind === 'file') projectShown?.view.select(shown.target.path);
+    if (isAnother) list?.changes?.select(shown?.kind === 'change' ? shown.change.path : shown?.kind === 'file' ? list.changes.pathOf(shown.target.path) : list.changes.selected());
     // what lies under is on its leaf as it was left. Let go of since, it is drawn once it is seen: beside the other, or by itself
     const isUnderDrawn = isPaired || (under !== undefined && leaves.some((leaf) => leaf.visit() === under.visit));
     const [top, beneath] = arrange([shown, isUnderDrawn ? under : undefined].filter((step) => step !== undefined));
     const tree = beside === undefined ? undefined : isTreeShown ? 'shown' : 'hidden';
     // beside the file too, the project's files keep their buttons in the head: they go by the file, chosen in the tree
-    top?.stand({ behind, under, isPaired, tree, actions: list?.actions });
+    top?.stand({ behind, under, isPaired, tree, isWhole, actions: list?.actions });
     // no way back while something it opened is there: it would take that away
-    beneath?.stand({ behind: [], under: undefined, isPaired, tree, actions: under?.kind === 'file' ? undefined : under?.list.actions });
+    beneath?.stand({ behind: [], under: undefined, isPaired, tree, isWhole: undefined, actions: under?.kind === 'list' || under?.kind === 'note' ? under.list.actions : undefined });
     for (const leaf of leaves) leaf.element.classList.toggle('under', leaf === beneath);
     onDocs();
   };
@@ -371,10 +411,11 @@ export function createFilePanel(parts, overlays) {
    * @template {Step} S
    * @param {(step: S) => void} way
    * @param {S} step
+   * @returns {Promise<void>} — once the list is read
    */
-  const go = (way, step) => {
+  const go = async (way, step) => {
     way(step);
-    if (step.kind !== 'file') void read(step.list);
+    if (step.kind === 'list' || step.kind === 'note') await read(step.list);
   };
   const goBack = () => {
     const { shown } = trail.now();
@@ -392,8 +433,25 @@ export function createFilePanel(parts, overlays) {
     const from = leaf.visit();
     go((/** @type {Step} */ step) => trail.follow(step, from), stepTo(target));
   };
+  /**
+   * A place in a file, come to from another step: in what the branch changed in the file, if it was come to from the changes and that is
+   * one of them. The lines are those of the file as it is now, so the branch has to be the one checked out.
+   * @param {string} path @param {number | undefined} line @param {readonly Step[]} from — the steps so far, the nearest last
+   * @returns {Step}
+   */
+  const placeFrom = (path, line, from) => {
+    const last = from.findLast((step) => step.kind !== 'list' && step.kind !== 'note');
+    const of = last?.kind === 'change' ? last.change.of : undefined;
+    const changed = of?.changes()?.isCheckedOut === true ? of.pathOf(path) : undefined;
+    return of === undefined || changed === undefined ? { kind: 'file', target: { path, line, endLine: undefined } } : { kind: 'change', change: { of, path: changed, line } };
+  };
   /** A file picked in a list. @param {FileTarget} target */
-  const openFromList = (target) => go(trail.pick, stepTo(target));
+  const openFromList = (target) => {
+    const { shown, behind } = trail.now();
+    const steps = shown === undefined ? behind : [...behind, shown];
+    const step = stepTo(target);
+    void go(trail.pick, step.kind === 'file' ? { ...step, ...placeFrom(target.path, target.line, steps.slice(0, steps.findLastIndex(({ kind }) => kind === 'list') + 1)) } : step);
+  };
   /** What the file on a leaf imports, and what imports it. @param {PanelLeaf} leaf @param {string} path */
   const showLinks = (leaf, path) => {
     const { root, links } = project(path);
@@ -473,7 +531,8 @@ export function createFilePanel(parts, overlays) {
     const only = onlyGoal(intent, found, place);
     if (only !== undefined) {
       const path = samePath(only.path, place.path) ? place.path : only.path;
-      trail.jump({ kind: 'file', target: { path, line: only.line, endLine: undefined } }, gone);
+      const steps = trail.now();
+      trail.jump(placeFrom(path, only.line, [...steps.behind, steps.shown].filter((step) => step?.visit === from).flatMap((step) => step ?? [])), gone);
       return;
     }
     const isKnown = projectShown?.key === keyOf(source);
@@ -488,35 +547,50 @@ export function createFilePanel(parts, overlays) {
   /** Shows something opened from outside the panel. @param {Step} step */
   const open = (step) => {
     onOpen();
-    go(trail.open, step);
+    return go(trail.open, step);
+  };
+  /** @param {import('./changes-view.js').ChangesSource} source */
+  const changesOf = (source) => {
+    if (changesShown?.key === source.key) return changesShown;
+    /** @type {import('./changes-view.js').ChangesView} */
+    const view = createChangesView({ source, openChange: ({ path }) => trail.pick({ kind: 'change', change: { of: view, path, line: undefined } }), iconOf });
+    return view;
   };
   /** @type {FilePanel} */
   const api = {
-    open: (target) => open(stepTo(target)),
+    open: (target) => void open(stepTo(target)),
     follow(target) {
       const writtenIn = leaves.find((leaf) => leaf.element.contains(document.activeElement)) ?? leaves[0];
       if (writtenIn !== undefined) followFrom(writtenIn, target);
     },
     showChanges(source) {
-      const changes = createChangesView({ ...source, openFile: (path) => openFromList({ path, line: undefined, endLine: undefined }) });
-      changes.element.replaceChildren(h('div', { className: 'panel-message', text: 'Reading the branch…' }));
-      open(listStep(changes, { name: 'Branch changes', short: 'Changes', icon: 'branch', back: "Back to the branch's changes" }));
+      const changes = changesOf(source);
+      changesShown = changes;
+      const step = listStep(changes, { name: 'Branch changes', short: 'Changes', icon: 'branch', back: "Back to the branch's changes" });
+      const read = open({ ...step, list: { ...step.list, beside: true, changes } });
+      const { shown } = trail.now();
+      // where there is room beside them, with one of the files to begin with, unless the reader went on meanwhile
+      void read.then(() => {
+        const path = changes.begin();
+        const isThere = trail.now().shown?.visit === shown?.visit && panel.getBoundingClientRect().width >= widthForChange;
+        if (isThere && path !== undefined) trail.pick({ kind: 'change', change: { of: changes, path, line: undefined } });
+      });
     },
-    showHistory: (history) => open(listStep(history, { name: 'History', icon: 'history', back: 'Back to the history' })),
-    showNotesHistory: (history) => open(listStep(history, { name: 'Notes history', icon: 'history', back: 'Back to the notes history' })),
+    showHistory: (history) => void open(listStep(history, { name: 'History', icon: 'history', back: 'Back to the history' })),
+    showNotesHistory: (history) => void open(listStep(history, { name: 'Notes history', icon: 'history', back: 'Back to the notes history' })),
     showNote(note) {
       const { id, session, element, reload, summary, name, actions } = note;
-      open({ kind: 'note', id, session, list: { element, reload, summary, name, icon: 'note', back: undefined, beside: false, actions, note } });
+      void open({ kind: 'note', id, session, list: { element, reload, summary, name, icon: 'note', back: undefined, beside: false, actions, note } });
     },
-    showFolder: (path) => open(filesOf(path)),
-    showProject: (source) => open({ kind: 'list', list: filesListing(projectFiles(source)) }),
+    showFolder: (path) => void open(filesOf(path)),
+    showProject: (source) => void open({ kind: 'list', list: filesListing(projectFiles(source)) }),
     async listChanged(list) {
       if (holds(list)) await read(list);
     },
     notes: () => trail.lists().flatMap(({ note }) => note ?? []),
     pinsChanged: () => leaves.forEach((leaf) => leaf.pinsChanged()),
     notesEditorChanged: () => leaves.forEach((leaf) => leaf.remakeEditor()),
-    putAway: () => trail.putAway(),
+    putAway: () => (panel.classList.contains('whole') ? switchWhole() : trail.putAway()),
     close: trail.clear,
     isOpen: () => trail.now().shown !== undefined,
     reopen() {
@@ -532,7 +606,7 @@ export function createFilePanel(parts, overlays) {
       if (doc === undefined) return;
       // there already, under what covers it on a phone
       if (key === trail.now().doc) return onOpen();
-      if (doc.kind !== 'note' || doc.list !== undefined) return open(doc);
+      if (doc.kind !== 'note' || doc.list !== undefined) return void open(doc);
       // kept from before a reload: the page opens it, in the session it was opened from, and shows it here once it is read
       onOpen();
       openKeptNote(doc.id, doc.session);

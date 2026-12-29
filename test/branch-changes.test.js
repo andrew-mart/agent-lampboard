@@ -9,7 +9,8 @@ import { branchChanges, branchFileDiff } from '../server/branch-changes.js';
 /** What a reply says, in short. @param {Awaited<ReturnType<typeof branchChanges>>} changes */
 function summary(changes) {
   assert.ok(changes.ok);
-  return { branch: changes.branch, base: changes.base.name, how: changes.base.how, commits: changes.commits.map((commit) => commit.subject), files: changes.files };
+  const files = changes.files.map(({ path, oldPath, status, added, removed }) => ({ path, oldPath, status, added, removed }));
+  return { branch: changes.branch, base: changes.base.name, how: changes.base.how, commits: changes.commits.map((commit) => commit.subject), files };
 }
 
 // A branch's changes are all it changed since it was made — its commits and what is not committed yet, new files

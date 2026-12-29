@@ -11,6 +11,7 @@ import { parseOutcome } from '../public/model/composer.js';
 import { changeLaterPrompts, parseLaterPrompts } from '../public/model/later.js';
 import { count, isRecord } from '../public/model/narrow.js';
 import { changePins, parsePins } from '../public/model/pins.js';
+import { createBranchParents, createViewedChanges } from './changes-kept.js';
 import { createDiagnosticsLog } from './diagnostics.js';
 import { parseSavedHerdr } from './herdr.js';
 import { meetingStore } from './meeting-store.js';
@@ -87,6 +88,9 @@ export function openViewerState(folder) {
     unlitTabs: createStateSet(at('unlit-tabs.json'), { what: 'tabs with their lamps off', startsOver: true }),
     /** When each tab was opened last in a page, on any device, ms (public/model/last-opened.js), by the same ids. */
     lastOpened: createStateMap(at('last-opened.json'), { what: 'times the tabs were opened', valueOf: count, limit: 500, startsOver: true }),
+    /** The changes of branches that were viewed, on any device, and the parents chosen for branches by hand. */
+    viewedChanges: createViewedChanges(at('viewed-changes.json'), { limit: 20_000, startsOver: true }),
+    branchParents: createBranchParents(at('branch-parents.json'), { limit: 500, startsOver: true }),
     /**
      * What pages told under ids of their own, for it not to be done again when it is told again (told-once.js): the prompts
      * sent into terminals, and the changes of a session's lists and of its desk. They are enough for a page that comes back

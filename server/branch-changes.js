@@ -1,248 +1,274 @@
 // @ts-check
-// A branch's changes, from git: the branch it was made from — git records it in its reflogs as the branch is made —
-// the commit it left that branch at, and all it changed since, what is not committed yet included.
-import { readFile, stat } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+// A branch's changes, from git: where the branch starts (branch-starts.js), and what changed since — by its own commits one by
+// one, or as a whole — file by file, what is not committed yet included, where the branch is checked out.
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { partsOf } from '../public/model/change-parts.js';
+import { everywhere, readBranches, startsOf } from './branch-starts.js';
 import { git, repositoryTop } from './git-command.js';
+import { changesBetween, changesByCommits, changesByMerges } from './raw-changes.js';
 import { maxDiffRows, readUnifiedDiff } from './unified-diff.js';
+import { fileInside, hashedAsNow, isNoFile, untrackedFiles } from './working-files.js';
+import { folderOfBranch, isFolder } from './worktrees.js';
 
 /**
- * @typedef {import('../public/model/branch-changes.js').BranchChanges} BranchChanges
+ * @typedef {import('../public/model/branch-changes.js').BranchChangesFound} BranchChangesFound
+ * @typedef {import('../public/model/branch-changes.js').ChangesRefusal} ChangesRefusal
  * @typedef {import('../public/model/branch-changes.js').BranchBase} BranchBase
  * @typedef {import('../public/model/branch-changes.js').BranchCommit} BranchCommit
+ * @typedef {import('../public/model/branch-changes.js').BranchStart} BranchStart
  * @typedef {import('../public/model/branch-changes.js').ChangedFile} ChangedFile
+ * @typedef {import('../public/model/branch-changes.js').ChangesMode} ChangesMode
  * @typedef {import('../public/model/branch-changes.js').ChangeStatus} ChangeStatus
  * @typedef {import('../public/model/branch-changes.js').FileDiff} FileDiff
+ * @typedef {import('./branch-starts.js').Branches} Branches
  * @typedef {import('./git-command.js').GitReply} GitReply
+ * @typedef {import('./raw-changes.js').RawChange} RawChange
  */
 
-/** The commits listed at most: a branch far longer than that is shown by its files all the same. */
-const maxCommits = 500;
-/** A new file larger than this is not read to count its lines. */
-const maxCountedBytes = 2 * 1024 * 1024;
+/**
+ * What of a repository is asked for.
+ * @typedef {object} AskedChanges
+ * @property {ChangesMode | undefined} [mode] - what counts as a change; common, unless told: an older page tells none
+ * @property {string | undefined} [branch] - the one whose changes they are: the one checked out in the folder, unless told
+ * @property {string | undefined} [base] - the parent of that branch, of an older page: it is not kept
+ * @property {string | undefined} [since] - the branch from whose start they are counted: that one, or one that it goes back to
+ * @property {string | undefined} [after] - the commit after which they are counted, instead of a start
+ * @property {ReadonlyMap<string, string> | undefined} [parents] - the parents chosen by hand, by their branches
+ */
+
+/**
+ * What is compared.
+ * @typedef {object} Range
+ * @property {string} root — the repository's top folder, as asked
+ * @property {string | undefined} folder — the one where the branch is checked out: its files as they are now are what the branch came
+ *   to; none: its last commit is
+ * @property {string} base — the commit it is counted from
+ * @property {string} tip — the branch's last commit
+ */
+
+/** The commits listed at most. */
+const maxCommits = 5000;
 /** The tree with nothing in it: the base of a repository with no commit yet. */
 const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
-/** @type {Readonly<Record<string, ChangeStatus>>} */
-const statuses = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'copied', T: 'type-changed', U: 'modified' };
-
 /**
- * What the branch checked out in the folder changed since it left its base.
+ * What a branch changed since it started.
  * @param {string} dir — a folder in the repository
- * @param {{ base?: string | undefined }} options — base: a branch to compare with instead of the one the branch was made
- *   from
- * @returns {Promise<BranchChanges>}
+ * @param {AskedChanges} asked
+ * @returns {Promise<BranchChangesFound | { ok: false, error: ChangesRefusal }>}
  */
-export async function branchChanges(dir, { base }) {
-  if (!(await stat(dir).catch(() => undefined))?.isDirectory()) return { ok: false, error: 'not-a-repository' };
+export async function branchChanges(dir, { mode = 'common', branch: named, base: parent, since, after, parents = new Map() }) {
+  if (!(await isFolder(dir))) return { ok: false, error: 'not-a-repository' };
   const top = await repositoryTop(dir);
   if (!top.ok) return top;
   const { root } = top;
-  const branch = lineOf(await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']));
-  const found = (base === undefined ? undefined : await chosenBase(root, base)) ?? (await baseOf(root, branch));
-  const [commits, files, branches] = await Promise.all([commitsSince(root, found.sha), filesSince(root, found.sha), branchNames(root)]);
-  return { ok: true, root, branch, base: found, commits, files, branches };
+  const branches = await readBranches(root);
+  const branch = named ?? branches.current;
+  const tip = branches.tips.get(branch);
+  if (tip === undefined && branch !== branches.current) return { ok: false, error: 'no-branch' };
+
+  const starts = tip === undefined ? [] : await startsOf(root, branches, branch, parent === undefined ? parents : new Map([...parents, [branch, parent]]));
+  const start = starts.find((one) => one.branch === since) ?? starts[0];
+  const point = after === undefined || mode === 'common' ? undefined : await commitNamed(root, after);
+  if (after !== undefined && mode !== 'common' && point === undefined) return { ok: false, error: 'no-commit' };
+  const base = await baseOf(root, branches, { mode, start, point, tip });
+  const folder = branch === branches.current ? root : await folderOfBranch(root, branch);
+
+  const range = { root, folder, base: base.sha, tip: tip ?? emptyTree };
+  const [files, commits] = await Promise.all([changedFiles(range, mode), start === undefined ? [] : commitsAfter(root, start.sha, range.tip)]);
+  if (files === undefined) return { ok: false, error: 'refused' };
+  return {
+    ok: true,
+    root: folder ?? root,
+    branch: branch === 'HEAD' ? undefined : branch,
+    isCheckedOut: folder !== undefined,
+    mode,
+    starts,
+    since: start?.branch,
+    after: point,
+    base,
+    commits,
+    files,
+    branches: [...branches.tips.keys()],
+  };
 }
 
 /**
- * The base the branch is compared with: the branch it was made from; with no record of that, the main branch; on the
- * main branch, what it was pushed to; with none of them, the last commit.
+ * What the changes are counted from.
  * @param {string} root
- * @param {string | undefined} branch
+ * @param {Branches} branches
+ * @param {{ mode: ChangesMode, start: BranchStart | undefined, point: string | undefined, tip: string | undefined }} counted
  * @returns {Promise<BranchBase>}
  */
-async function baseOf(root, branch) {
-  const parent = branch === undefined ? undefined : await madeFrom(root, branch);
-  const fromParent = parent === undefined ? undefined : await forkedFrom(root, parent, 'made-from');
-  if (fromParent !== undefined) return fromParent;
-  const main = await mainBranch(root);
-  const fromMain = main === undefined || main === branch ? undefined : await forkedFrom(root, main, 'main-branch');
-  if (fromMain !== undefined) return fromMain;
-  const upstream = lineOf(await git(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']));
-  const fromUpstream = upstream === undefined ? undefined : await forkedFrom(root, upstream, 'upstream');
-  if (fromUpstream !== undefined) return fromUpstream;
-  return { name: 'HEAD', sha: lineOf(await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'])) ?? emptyTree, how: 'head' };
+async function baseOf(root, branches, { mode, start, point, tip }) {
+  if (tip === undefined || start === undefined) return { name: 'HEAD', sha: emptyTree, how: 'head' };
+  if (point !== undefined) return { name: point.slice(0, 9), sha: point, how: 'chosen' };
+  const how = start.how === 'guessed' ? 'main-branch' : start.how;
+  if (start.parent === undefined) return { name: 'HEAD', sha: start.sha, how };
+  // the last commit in common with the parent as it is here, or as it was fetched: whichever was merged last
+  const parents = everywhere(branches, start.parent).filter((name) => name !== start.branch);
+  const common = mode === 'common' ? lineOf(await git(root, ['merge-base', tip, ...parents])) : undefined;
+  return { name: start.parent, sha: common ?? start.sha, how };
 }
 
 /**
+ * A commit by its hash, or by the beginning of it.
  * @param {string} root
  * @param {string} name
- * @returns {Promise<BranchBase | undefined>}
- */
-async function chosenBase(root, name) {
-  return name.startsWith('-') ? undefined : forkedFrom(root, name, 'chosen');
-}
-
-/**
- * Where the checked-out branch left another: their last common commit.
- * @param {string} root
- * @param {string} name
- * @param {BranchBase['how']} how
- * @returns {Promise<BranchBase | undefined>}
- */
-async function forkedFrom(root, name, how) {
-  const sha = lineOf(await git(root, ['merge-base', 'HEAD', name]));
-  return sha === undefined ? undefined : { name, sha, how };
-}
-
-/**
- * The branch this one was made from, as git recorded it as it made the branch: the oldest line of the branch's own
- * reflog says "branch: Created from main" — or "from HEAD", and then HEAD's reflog says from which branch it moved into
- * the new one that same second. A branch whose reflog starts otherwise — cloned, fetched, made by git init — was not
- * made from another here; a checkout back to a branch that already was is no making of it.
- * @param {string} root
- * @param {string} branch
  * @returns {Promise<string | undefined>}
  */
-async function madeFrom(root, branch) {
-  const [making] = reflog(await git(root, ['reflog', 'show', '--date=unix', '--format=%gd%x09%gs', `refs/heads/${branch}`, '--'])).slice(-1);
-  const from = /^branch: Created from (.+)$/.exec(making?.subject ?? '')?.[1];
-  if (making === undefined || from === undefined) return undefined;
-  if (from !== 'HEAD') return (await isBranch(root, from)) ? from : undefined;
-  const moves = reflog(await git(root, ['reflog', 'show', '--date=unix', '--format=%gd%x09%gs', 'HEAD', '--']));
-  const into = moves.flatMap(({ at, subject }) => {
-    const [, left, entered] = /^checkout: moving from (\S+) to (\S+)$/.exec(subject) ?? [];
-    return entered === branch && left !== undefined && left !== branch && Math.abs(at - making.at) <= 2 ? [left] : [];
-  });
-  const left = into.at(-1);
-  return left !== undefined && (await isBranch(root, left)) ? left : undefined;
+async function commitNamed(root, name) {
+  if (!/^[0-9a-f]{4,64}$/i.test(name)) return undefined;
+  return lineOf(await git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`]));
 }
 
 /**
- * A reflog read with --date=unix --format=%gd%x09%gs: when each line was written, seconds, and what it says.
- * @param {GitReply} reply
- * @returns {{ at: number, subject: string }[]}
- */
-function reflog(reply) {
-  return linesOf(reply).map((line) => {
-    const [selector = '', ...subject] = line.split('\t');
-    return { at: Number(/@\{(\d+)\}$/.exec(selector)?.[1] ?? Number.NaN), subject: subject.join('\t') };
-  });
-}
-
-/**
- * The repository's main branch: the one its remote points at, else main or master.
- * @param {string} root
- * @returns {Promise<string | undefined>}
- */
-async function mainBranch(root) {
-  const remote = lineOf(await git(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']));
-  const local = remote?.replace(/^origin\//, '');
-  for (const name of [local, 'main', 'master', remote, 'origin/main', 'origin/master']) {
-    if (name !== undefined && (await isBranch(root, name))) return name;
-  }
-  return undefined;
-}
-
-/**
- * @param {string} root
- * @param {string} name
- */
-async function isBranch(root, name) {
-  for (const ref of [`refs/heads/${name}`, `refs/remotes/${name}`]) {
-    if ((await git(root, ['rev-parse', '--verify', '--quiet', ref])).ok) return true;
-  }
-  return false;
-}
-
-/**
+ * The branch's commits by first parents, the latest first.
  * @param {string} root
  * @param {string} base
+ * @param {string} tip
  * @returns {Promise<BranchCommit[]>}
  */
-async function commitsSince(root, base) {
-  const log = await git(root, ['log', `--max-count=${maxCommits}`, '--format=%H%x09%s', `${base}..HEAD`, '--']);
+async function commitsAfter(root, base, tip) {
+  const log = await git(root, ['log', '--first-parent', `--max-count=${maxCommits}`, '--format=%H%x09%as%x09%s', `${base}..${tip}`, '--']);
   return linesOf(log).map((line) => {
-    const [sha = '', ...subject] = line.split('\t');
-    return { sha, subject: subject.join('\t') };
+    const [sha = '', day = '', ...subject] = line.split('\t');
+    return { sha, day, subject: subject.join('\t') };
   });
 }
 
 /**
- * The files changed since the base — committed or not — and the new ones git does not track yet, by path.
- * @param {string} root
- * @param {string} base
- * @returns {Promise<ChangedFile[]>}
+ * @param {Range} range
+ * @param {ChangesMode} mode
+ * @returns {Promise<ChangedFile[] | undefined>} — by path; none: git refused
  */
-async function filesSince(root, base) {
-  const [names, counts, untracked] = await Promise.all([
-    git(root, ['diff', '--name-status', '-z', '-M', base, '--']),
-    git(root, ['diff', '--numstat', '-z', '-M', base, '--']),
-    git(root, ['ls-files', '--others', '--exclude-standard', '-z']),
+async function changedFiles(range, mode) {
+  switch (mode) {
+    case 'own':
+      return ownFiles(range);
+    case 'net':
+    case 'common': {
+      const whole = await wholeDifference(range);
+      return whole === undefined ? undefined : inOrder(whole.map((change) => fileOf([change], mode)));
+    }
+    case 'merges': {
+      const byHand = await changesByMerges(range.root, range);
+      return byHand.ok ? inOrder([...byPath(byHand.changes)].map((edits) => fileOf(edits, mode))) : undefined;
+    }
+    default: {
+      /** @type {never} */
+      const unknown = mode;
+      throw new Error(`unknown mode ${String(unknown)}`);
+    }
+  }
+}
+
+/**
+ * What the branch's own commits changed, and what is not committed yet.
+ * @param {Range} range
+ * @returns {Promise<ChangedFile[] | undefined>}
+ */
+async function ownFiles(range) {
+  const { root, folder, base, tip } = range;
+  const [committed, uncommitted] = await Promise.all([
+    tip === emptyTree ? { ok: /** @type {const} */ (true), changes: [] } : changesByCommits(root, { base, tip }),
+    folder === undefined ? [] : filesNow(folder, tip),
   ]);
-  const lines = lineCounts(counts.ok ? counts.out : '');
-  const tracked = changedNames(names.ok ? names.out : '').map((file) => ({ ...file, ...(lines.get(file.path) ?? { added: undefined, removed: undefined }) }));
-  const fresh = await Promise.all(
-    (untracked.ok ? untracked.out.split('\0') : [])
-      .filter((path) => path !== '')
-      .map(async (path) => ({ path, oldPath: undefined, status: /** @type {const} */ ('untracked'), added: await countLines(join(root, path)), removed: 0 })),
-  );
-  return [...tracked, ...fresh].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  if (!committed.ok || uncommitted === undefined) return undefined;
+  const files = byPath([...committed.changes, ...uncommitted]).filter((edits) => partsOf(edits).length > 0);
+  const linesOf = files.some((edits) => edits.length > 1) ? await linesBetween(range, uncommitted) : () => undefined;
+  return inOrder(files.map((edits) => ({ ...fileOf(edits, 'own'), ...linesOf(edits) })));
 }
 
 /**
- * git diff --name-status -z: a status and a path, or a status and two paths for a rename or a copy — R100, C75.
- * @param {string} out
- * @returns {{ path: string, oldPath: string | undefined, status: ChangeStatus }[]}
+ * Counts the lines that differ in the end in a file that several commits changed. git counts them in the difference of the whole
+ * branch: that is the same one, unless a merge changed the file as well.
+ * @param {Range} range
+ * @param {readonly RawChange[]} uncommitted — what the changed files are in the folder now
+ * @returns {Promise<(edits: readonly RawChange[]) => { added: number | undefined, removed: number | undefined } | undefined>}
  */
-function changedNames(out) {
-  const fields = out.split('\0');
-  /** @type {{ path: string, oldPath: string | undefined, status: ChangeStatus }[]} */
-  const files = [];
-  for (let index = 0; index < fields.length - 1; ) {
-    const code = fields[index] ?? '';
-    const status = statuses[code.charAt(0)] ?? 'modified';
-    const pair = status === 'renamed' || status === 'copied';
-    const oldPath = pair ? fields[index + 1] : undefined;
-    const path = fields[index + (pair ? 2 : 1)] ?? '';
-    files.push({ path, oldPath, status });
-    index += pair ? 3 : 2;
+async function linesBetween({ root, folder, base, tip }, uncommitted) {
+  const whole = await changesBetween(folder ?? root, base, folder === undefined ? tip : undefined);
+  const now = new Map(uncommitted.map(({ path, to }) => [path, to]));
+  const counted = new Map((whole.ok ? whole.changes : []).map((change) => [change.path, change]));
+  return (edits) => {
+    const [part, ...others] = partsOf(edits);
+    if (part === undefined || edits.length === 1) return undefined;
+    const same = counted.get(part.path);
+    const to = same === undefined || !isNoFile(same.to) ? same?.to : (now.get(part.path) ?? same.to);
+    const isSame = others.length === 0 && same?.from === part.from && to === part.to;
+    return isSame ? { added: same.added, removed: same.removed } : undefined;
+  };
+}
+
+/** @param {Range} range @returns {Promise<readonly RawChange[] | undefined>} — how the branch differs from the commit it is counted from */
+async function wholeDifference({ root, folder, base, tip }) {
+  if (folder !== undefined) return filesNow(folder, base);
+  const whole = await changesBetween(root, base, tip);
+  return whole.ok ? whole.changes : undefined;
+}
+
+/**
+ * How the files in a folder differ from a commit, those that git does not know yet included.
+ * @param {string} folder
+ * @param {string} from
+ * @returns {Promise<readonly RawChange[] | undefined>}
+ */
+async function filesNow(folder, from) {
+  const [known, untracked] = await Promise.all([changesBetween(folder, from), untrackedFiles(folder)]);
+  return known.ok ? hashedAsNow(folder, [...known.changes, ...untracked]) : undefined;
+}
+
+/**
+ * The edits of each file together, as they come. One that was renamed on the way is known by its last path.
+ * @param {readonly RawChange[]} changes
+ * @returns {(readonly RawChange[])[]}
+ */
+function byPath(changes) {
+  /** @type {Map<string, readonly RawChange[]>} */
+  const files = new Map();
+  for (const change of changes) {
+    const before = change.status === 'renamed' ? (files.get(change.oldPath) ?? []) : [];
+    if (change.status === 'renamed') files.delete(change.oldPath);
+    files.set(change.path, [...(files.get(change.path) ?? []), ...before, change]);
   }
-  return files;
+  return [...files.values()];
 }
 
 /**
- * git diff --numstat -z: lines added and removed by path — "-" for a binary file; a rename's paths come after it.
- * @param {string} out
- * @returns {Map<string, { added: number | undefined, removed: number | undefined }>}
+ * @param {readonly RawChange[]} edits — of one file, the earliest first
+ * @param {ChangesMode} mode
+ * @returns {ChangedFile}
  */
-function lineCounts(out) {
-  const fields = out.split('\0');
-  /** @type {Map<string, { added: number | undefined, removed: number | undefined }>} */
-  const counts = new Map();
-  for (let index = 0; index < fields.length - 1; ) {
-    const [added = '', removed = '', path = ''] = (fields[index] ?? '').split('\t');
-    const count = { added: added === '-' ? undefined : Number(added), removed: removed === '-' ? undefined : Number(removed) };
-    // a rename: its old and new paths follow in fields of their own
-    const renamed = path === '';
-    counts.set(renamed ? (fields[index + 2] ?? '') : path, count);
-    index += renamed ? 3 : 1;
-  }
-  return counts;
+function fileOf(edits, mode) {
+  const [first] = edits;
+  const last = edits.at(-1);
+  if (first === undefined || last === undefined) throw new Error('a changed file has an edit');
+  const { path } = last;
+  const isOne = edits.length === 1;
+  const parts = mode === 'merges' ? edits : partsOf(edits);
+  return {
+    path,
+    oldPath: first.oldPath === path ? undefined : first.oldPath,
+    status: isOne ? last.status : statusBetween(first, last),
+    added: isOne ? last.added : undefined,
+    removed: isOne ? last.removed : undefined,
+    edits: edits.map(({ commit, path, oldPath, from, to, isSubmodule }) => ({ commit, path, oldPath, from, to, isSubmodule })),
+    mark: createHash('sha256').update(JSON.stringify([path, ...parts.map(({ oldPath, from, to }) => [oldPath, from, to])])).digest('base64url').slice(0, 22),
+  };
 }
 
-/**
- * A new file's lines; none for a binary or a large one.
- * @param {string} file
- * @returns {Promise<number | undefined>}
- */
-async function countLines(file) {
-  const info = await stat(file).catch(() => undefined);
-  if (info === undefined || !info.isFile() || info.size > maxCountedBytes) return undefined;
-  const bytes = await readFile(file).catch(() => undefined);
-  if (bytes === undefined || bytes.includes(0)) return undefined;
-  const text = bytes.toString('utf8');
-  if (text === '') return 0;
-  return text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+/** What became of a file by several edits. @param {RawChange} first @param {RawChange} last @returns {ChangeStatus} */
+function statusBetween(first, last) {
+  if (isNoFile(first.from)) return 'added';
+  if (isNoFile(last.to)) return 'deleted';
+  return first.oldPath === last.path ? 'modified' : 'renamed';
 }
 
-/**
- * The repository's branches, local and remote, for a base to be chosen from.
- * @param {string} root
- * @returns {Promise<string[]>}
- */
-async function branchNames(root) {
-  return linesOf(await git(root, ['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'])).filter((name) => !name.endsWith('/HEAD'));
+/** @param {ChangedFile[]} files @returns {ChangedFile[]} */
+function inOrder(files) {
+  return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 /**
@@ -250,8 +276,7 @@ async function branchNames(root) {
  * @returns {string | undefined} — the reply's first line; none when git failed or said nothing
  */
 function lineOf(reply) {
-  const line = reply.ok ? reply.out.split('\n')[0]?.trim() : undefined;
-  return line === '' ? undefined : line;
+  return linesOf(reply)[0];
 }
 
 /**
@@ -271,7 +296,7 @@ function linesOf(reply) {
  * @returns {Promise<FileDiff>}
  */
 export async function branchFileDiff(dir, { base, path, oldPath, status }) {
-  if (!(await stat(dir).catch(() => undefined))?.isDirectory()) return { ok: false, error: 'not-a-repository' };
+  if (!(await isFolder(dir))) return { ok: false, error: 'not-a-repository' };
   const top = await repositoryTop(dir);
   if (!top.ok) return top;
   const { root } = top;
@@ -287,9 +312,8 @@ export async function branchFileDiff(dir, { base, path, oldPath, status }) {
  * @returns {Promise<FileDiff>}
  */
 async function newFileRows(root, path) {
-  const file = resolve(root, path);
-  const inside = relative(root, file);
-  if (inside === '' || inside.startsWith('..') || resolve(root, inside) !== file) return { ok: false, error: 'not-in-repository' };
+  const file = fileInside(root, path);
+  if (file === undefined) return { ok: false, error: 'not-in-repository' };
   const bytes = await readFile(file).catch(() => undefined);
   if (bytes === undefined) return { ok: false, error: 'not-in-repository' };
   if (bytes.includes(0)) return { ok: true, rows: [], binary: true };

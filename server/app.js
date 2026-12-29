@@ -5,6 +5,7 @@
 // and answers only requests whose Host is that address: a page from another site cannot read it via DNS rebinding.
 import http from 'node:http';
 import { isSessionId } from '../public/model/ids.js';
+import { changeAddresses } from './api/changes.js';
 import { computerAddresses } from './api/computer.js';
 import { feedAddresses } from './api/feeds.js';
 import { fileAddresses } from './api/files.js';
@@ -41,6 +42,7 @@ import { isTrouble } from './state-file.js';
  *   & import('./api/kept.js').KeptDeps
  *   & import('./api/herdr.js').HerdrDeps
  *   & import('./api/sessions.js').SessionsDeps
+ *   & import('./api/changes.js').ChangesDeps
  *   & import('./api/meetings.js').MeetingsDeps
  *   & import('./api/files.js').FilesDeps
  *   & import('./api/computer.js').ComputerDeps
@@ -73,6 +75,7 @@ export async function startServer({ host, port, publicAddresses, palette, comput
     keptAddresses(deps),
     herdrAddresses(deps),
     sessionAddresses(deps),
+    changeAddresses(deps),
     meetingAddresses(deps),
     fileAddresses(deps),
     computerAddresses(deps),

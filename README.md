@@ -144,7 +144,13 @@ Type `/` to see commands for the current agent, such as `/model`, `/rewind` and 
 
 ### Review changes beside the conversation
 
-Click a path like `src/routes/orders.ts:42` to open the file at that line. In a Markdown document the viewer works out which folder such a path starts from: it looks for the file from the document’s folder up, then in the folders the document names by their full paths, then in the folders next to it. **Branch changes** compares your branch with its base or another branch and includes commits, local edits and untracked files. **Blame** names who last changed each line, beside the code; press a name to see the commit: its message and what it changed in the file.
+Click a path like `src/routes/orders.ts:42` to open the file at that line. In a Markdown document the viewer works out which folder such a path starts from: it looks for the file from the document’s folder up, then in the folders the document names by their full paths, then in the folders next to it. **Blame** names who last changed each line, beside the code; press a name to see the commit: its message and what it changed in the file.
+
+**Branch changes** is a review of the whole branch: what its own commits changed, together with local edits and untracked files. What a merge brought in from the parent branch is left out, and the changes are still there once the branch itself is merged. The viewer finds the parent from git. You can choose another parent, another branch, a commit to count from, or another way to count: all that differs from the start of the branch, all but what came from the parent, or only what was edited by hand in merges.
+
+The files stand in a tree. Each one opens whole, before and after, side by side and line against line, with the changed words marked; in a narrow panel and on a phone the two share one column. **F7** and **Shift+F7** go through the differences. You can show the edit of a single commit, fold what is alike, leave blanks out of account, or give the review the whole window. Names lead to their definitions as in any code, and a file that is part of the review opens in its comparison. Tick a file as **Viewed**: it stays ticked on all your devices until the branch changes it again.
+
+![A branch's changes over the whole window: the tree of files on the left, a file before and after side by side](docs/changes.png)
 
 To open a file or folder that no conversation links to, start the viewer with the folders to browse: `--browse ~/projects --browse /srv`. The folder button above the session list then takes a path, typed or pasted, with its line if it has one (`app.ts:42`), and offers what is on the disk as you type. A file opens in the side panel, a folder as a tree you can search. Nothing outside these folders opens this way, not even through a symbolic link that leads out of them. Links in conversations and pinned files are not limited to them.
 

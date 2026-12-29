@@ -21,6 +21,23 @@ const ways = [
   { intent: 'implementations', name: 'Go to implementations', short: 'Implementations', glyph: 'implementations', key: 'Ctrl+F12' },
   { intent: 'uses', name: 'Find uses', short: 'Uses', glyph: 'uses', key: 'Shift+F12' },
 ];
+/**
+ * The ways to go from a name, in a menu under the pointer, and the name to be copied.
+ * @param {{ at: { x: number, y: number }, name: CodeName, onWay: (intent: NameIntent) => void, onClose: () => void }} of
+ * @param {import('./overlays.js').Overlays} overlays
+ */
+export function openNameMenu({ at, name, onWay, onClose }, overlays) {
+  return openContextMenu({
+    at,
+    label: name.name,
+    groups: [
+      ways.map(({ intent, name: way, glyph, key }) => ({ name: way, glyph, key, run: () => onWay(intent) })),
+      [{ name: 'Copy', glyph: 'copy', key: undefined, run: () => void navigator.clipboard.writeText(name.name) }],
+    ],
+    onClose,
+  }, overlays);
+}
+
 /** The name of the highlight a name lit in the code has in style.css. */
 const highlight = 'code-name';
 /** A selection let go stays that long in the buttons under the code: a tap on one lets it go first. */
@@ -167,13 +184,10 @@ export function createCodeNames({ body, onName }, overlays) {
     const chosen = inSelection ? selected : under;
     menu?.close();
     light(chosen);
-    menu = openContextMenu({
+    menu = openNameMenu({
       at: point,
-      label: chosen.name.name,
-      groups: [
-        ways.map(({ intent, name, glyph, key }) => ({ name, glyph, key, run: () => onName(intent, chosen.name, chosen.text) })),
-        [{ name: 'Copy', glyph: 'copy', key: undefined, run: () => void navigator.clipboard.writeText(chosen.name.name) }],
-      ],
+      name: chosen.name,
+      onWay: (intent) => onName(intent, chosen.name, chosen.text),
       onClose: () => {
         menu = undefined;
         unlight();

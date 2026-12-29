@@ -1,6 +1,7 @@
 // @ts-check
-// A leaf of the side panel: a file, a note or a list, and the head over it — its name and path, the way back, the buttons of the
-// file (shown-file.js, file-elsewhere.js) or the list, the pin, ↻, to put it away and to close it. The panel has one, or two
+// A leaf of the side panel: a file, what a branch changed in one, a note or a list, and the head over it — its name and path, the way
+// back, the buttons of the file (shown-file.js, file-elsewhere.js), of the change (shown-change.js) or the list, the pin, ↻, to put it
+// away and to close it. The panel has one, or two
 // while what a link opened lies over the document the link is in, or stands beside it (file-panel.js): the document stays on
 // its leaf as it was left. What a press on a leaf leads to the panel decides.
 import { copyTicked } from './copy-ticked.js';
@@ -12,6 +13,7 @@ import { createComputerMark } from './other-computers.js';
 import { panelButton } from './panel-button.js';
 import { docName } from './panel-trail.js';
 import { createPinButton } from './pin-button.js';
+import { createShownChange } from './shown-change.js';
 import { createShownFile } from './shown-file.js';
 
 /**
@@ -19,6 +21,7 @@ import { createShownFile } from './shown-file.js';
  * @typedef {import('./file-panel.js').Listing} Listing
  * @typedef {import('./file-links.js').FileTarget} FileTarget
  * @typedef {import('./panel-trail.js').StepTaken<Listing>} Step
+ * @typedef {import('./shown-change.js').ChangeTarget} ChangeTarget
  */
 
 /**
@@ -28,12 +31,15 @@ import { createShownFile } from './shown-file.js';
  * @property {(path: string) => void} onFolder — no press: the file turned out to be a folder
  * @property {import('./file-editor.js').OnName} onName — a name in the code gone from
  * @property {(path: string) => void} onLinks — what the file imports, and what imports it
+ * @property {(change: ChangeTarget) => void} onChange — the change of another file of the same list
+ * @property {(file: { path: string, line: number | undefined }) => void} onFile — the file of the change shown, itself
  * @property {(list: Listing) => void} onReload — the list is to be read again; a file the leaf reads itself
  * @property {() => void} onBack
  * @property {() => void} onPutAway
  * @property {() => void} onClose
  * @property {() => void} onTree — the project's files beside the file hidden, or shown again
  * @property {() => void} onPair — what the leaf lies over stood beside it, or covered by it again
+ * @property {() => void} onWhole — the whole window taken for a branch's changes, or given back
  */
 
 /**
@@ -44,6 +50,7 @@ import { createShownFile } from './shown-file.js';
  * @property {boolean} isPaired — that stands beside it
  * @property {'shown' | 'hidden' | undefined} tree — the project's files beside the file; none while there are none
  * @property {HTMLElement | undefined} actions — the buttons of the list shown, or of the one that stands beside the file
+ * @property {boolean | undefined} isWhole — the panel has the whole window; none while it shows no branch's changes
  */
 
 /**
@@ -52,6 +59,7 @@ import { createShownFile } from './shown-file.js';
  */
 function wayBackTo(step) {
   if (step.kind === 'file') return { label: `← ${docName(step)}`, title: `Back to ${step.target.path}` };
+  if (step.kind === 'change') return { label: `← ± ${nameOf(step.change.path)}`, title: `Back to what was changed in ${step.change.path}` };
   const { name, back } = step.list;
   return back ?? { label: `← ${name()}`, title: `Back to ${name()}` };
 }
@@ -89,6 +97,8 @@ export function createPanelLeaf(parts, presses, overlays) {
   const treeToggle = panelButton('widen', 'Hide the files: the file the whole panel', 'panel-tree');
   // over a document: the document beside it — and back
   const pairToggle = panelButton('columns', 'Show the document beside it', 'panel-pair');
+  // over a branch's changes: the whole window for them — and back
+  const whole = panelButton('maximize', 'Take the whole window', 'panel-whole');
   const reload = panelButton('reload', 'Reload file', 'panel-reload');
   // a list's own buttons — a note's — before ↻, in one row with the leaf's
   const listActions = h('span', { className: 'panel-list-actions' });
@@ -121,6 +131,13 @@ export function createPanelLeaf(parts, presses, overlays) {
     notesEngine: parts.notesEngine,
     edited: parts.edited,
   }, overlays);
+  const change = createShownChange({
+    onName: presses.onName,
+    onGo: (path) => {
+      if (step?.kind === 'change') presses.onChange({ of: step.change.of, path, line: undefined });
+    },
+    onFile: presses.onFile,
+  }, overlays);
   const outside = createFileElsewhere({ editor: parts.editor, vscode: parts.vscode, fileManager: parts.fileManager, say });
   // a file link inside a document opens in the panel, keeping the way back
   body.addEventListener('click', (event) => {
@@ -131,12 +148,12 @@ export function createPanelLeaf(parts, presses, overlays) {
     presses.onLink(target);
   });
   const title = h('div', { className: 'panel-title' }, [h('div', { className: 'panel-name-row' }, [headIcon, name, where, computer.name]), path]);
-  const tools = h('div', { className: 'panel-tools' }, [...file.looks, linksButton, ...outside.buttons, listActions, reload, pin.element, file.copy]);
+  const tools = h('div', { className: 'panel-tools' }, [change.tools, ...file.looks, linksButton, ...outside.buttons, listActions, reload, pin.element, file.copy]);
   // its top: a grip — on a phone, where the panel is a sheet to pull down — and the head, its buttons in a row of their own
   // there, under the file's name
   const top = h('div', { className: 'panel-top' }, [
     h('div', { className: 'panel-grip', attrs: { 'aria-hidden': 'true' } }),
-    h('header', { className: 'panel-head' }, [back, treeToggle, title, tools, pairToggle, putAway, close]),
+    h('header', { className: 'panel-head' }, [back, treeToggle, title, tools, pairToggle, whole, putAway, close]),
   ]);
   const element = h('div', { className: 'panel-main' }, [top, note, computer.silence, body, ...file.under]);
 
@@ -147,13 +164,15 @@ export function createPanelLeaf(parts, presses, overlays) {
     step = undefined;
     note.hidden = true;
     file.leave();
+    change.leave();
+    body.classList.remove('of-change');
     linksButton.hidden = true;
     reload.hidden = false;
     // a page in its frame would load anew as the leaf is moved, and run on out of sight
     body.replaceChildren();
   };
   /** Whose the file shown is, or the folder whose files are listed. */
-  const drawComputer = () => computer.show(step?.kind === 'file' ? step.target.path : step?.list.pinned?.().path);
+  const drawComputer = () => computer.show(step?.kind === 'file' ? step.target.path : step?.kind === 'change' ? undefined : step?.list.pinned?.().path);
   /** @param {Listing} list — under its name and its summary as they are now */
   const drawTitle = (list) => {
     name.textContent = list.name();
@@ -164,7 +183,22 @@ export function createPanelLeaf(parts, presses, overlays) {
     const item = list.pinned?.();
     pin.show(item?.path, item?.kind ?? 'file');
   };
-  /** A list or a note, where it was left. @param {Exclude<Step, { kind: 'file' }>} listed */
+  /** What a branch changed in a file. @param {Extract<Step, { kind: 'change' }>} shown */
+  const drawChange = ({ change: target, place }) => {
+    const { of, path: inside } = target;
+    const oldPath = of.file(inside)?.oldPath;
+    pin.show(undefined);
+    name.textContent = nameOf(inside);
+    headIcon.replaceChildren(iconOf(nameOf(inside), 'file', false));
+    reload.title = 'Read the changes again';
+    showPath(oldPath === undefined ? inside : `${oldPath} → ${inside}`);
+    pathText.title = pathText.textContent ?? '';
+    where.textContent = '';
+    body.classList.add('of-change');
+    body.replaceChildren(change.element);
+    change.show(target, place);
+  };
+  /** A list or a note, where it was left. @param {Extract<Step, { kind: 'list' | 'note' }>} listed */
   const drawList = ({ list, place }) => {
     drawTitle(list);
     headIcon.replaceChildren(icon(list.icon));
@@ -188,7 +222,7 @@ export function createPanelLeaf(parts, presses, overlays) {
     file.show(opened);
   };
   /** Whether it shows this list, or the note. @param {{ element: HTMLElement }} list */
-  const isOf = (list) => step !== undefined && step.kind !== 'file' && step.list.element === list.element;
+  const isOf = (list) => step !== undefined && step.kind !== 'file' && step.kind !== 'change' && step.list.element === list.element;
 
   linksButton.addEventListener('click', () => {
     if (step?.kind === 'file') presses.onLinks(step.target.path);
@@ -196,14 +230,17 @@ export function createPanelLeaf(parts, presses, overlays) {
   reload.addEventListener('click', () => {
     drawComputer();
     if (step?.kind === 'file') file.reload();
+    else if (step?.kind === 'change') void change.reload();
     else if (step !== undefined) presses.onReload(step.list);
   });
   copyPath.addEventListener('click', () => {
-    if (step?.kind === 'file') void copyTicked(copyPath, step.target.path);
+    const path = step?.kind === 'file' ? step.target.path : change.path();
+    if (path !== undefined) void copyTicked(copyPath, path);
   });
   back.addEventListener('click', presses.onBack);
   treeToggle.addEventListener('click', presses.onTree);
   pairToggle.addEventListener('click', presses.onPair);
+  whole.addEventListener('click', presses.onWhole);
   putAway.addEventListener('click', presses.onPutAway);
   close.addEventListener('click', presses.onClose);
 
@@ -239,6 +276,15 @@ export function createPanelLeaf(parts, presses, overlays) {
     pairToggle.setAttribute('aria-pressed', String(isPaired));
   };
 
+  /** @param {LeafStands['isWhole']} isWhole */
+  const drawWhole = (isWhole) => {
+    whole.hidden = isWhole === undefined;
+    whole.replaceChildren(icon(isWhole === true ? 'restore' : 'maximize'));
+    whole.title = isWhole === true ? 'Give the window back (Esc)' : 'Take the whole window';
+    whole.setAttribute('aria-label', whole.title);
+    whole.setAttribute('aria-pressed', String(isWhole === true));
+  };
+
   return {
     element,
     /** Its top, which a phone's panel is pulled down by. */
@@ -252,11 +298,13 @@ export function createPanelLeaf(parts, presses, overlays) {
       const target = next.kind === 'file' ? next.target : undefined;
       // what opens it on the viewer's computer is for a file that is there
       outside.show(target !== undefined && computers.nameOf(target.path) === undefined ? target : undefined);
-      copyPath.hidden = target === undefined;
-      // a list is none to put away
-      putAway.hidden = next.kind === 'list';
+      copyPath.hidden = target === undefined && next.kind !== 'change';
+      // a list is none to put away, nor is a change
+      putAway.hidden = next.kind === 'list' || next.kind === 'change';
       if (next.kind === 'file') drawFile(next);
+      else if (next.kind === 'change') drawChange(next);
       else drawList(next);
+      if (next.kind === 'change') outside.show(change.fileNow());
       drawComputer();
     },
     /** Its head as it stands in the panel now. @param {LeafStands} stands */
@@ -264,13 +312,14 @@ export function createPanelLeaf(parts, presses, overlays) {
       drawBack(stands);
       drawTree(stands.tree);
       drawPair(stands);
+      drawWhole(stands.isWhole);
       listActions.replaceChildren(...(stands.actions === undefined ? [] : [stands.actions]));
       listActions.hidden = stands.actions === undefined;
     },
     /** What it showed is let go of. */
     leave,
     /** How what it shows is read now. @returns {import('./panel-trail.js').Reading} */
-    reader: () => (step?.kind === 'file' ? file.reader() : { place: { view: 'document', scrollTop: body.scrollTop }, isEdited: false, runsScripts: false }),
+    reader: () => (step?.kind === 'file' ? file.reader() : step?.kind === 'change' ? change.reader() : { place: { view: 'document', scrollTop: body.scrollTop }, isEdited: false, runsScripts: false }),
     say,
     /** Takes back a word said, unless it has said another since. @param {string} message */
     unsay(message) {
@@ -287,15 +336,20 @@ export function createPanelLeaf(parts, presses, overlays) {
     },
     /** A list was read again: its title and summary with it, if it is the one shown. @param {{ element: HTMLElement }} list */
     listRead(list) {
-      if (step !== undefined && step.kind !== 'file' && isOf(list)) drawTitle(step.list);
+      if ((step?.kind === 'list' || step?.kind === 'note') && isOf(list)) drawTitle(step.list);
     },
     /** Something else is chosen in the list: the pin over it pins that. @param {{ element: HTMLElement }} list */
     listChosen(list) {
-      if (step !== undefined && step.kind !== 'file' && isOf(list)) drawPinOf(step.list);
+      if ((step?.kind === 'list' || step?.kind === 'note') && isOf(list)) drawPinOf(step.list);
     },
     pinsChanged: pin.refresh,
     remakeEditor: file.remakeEditor,
   };
+}
+
+/** @param {string} path — with forward slashes */
+function nameOf(path) {
+  return path.slice(path.lastIndexOf('/') + 1);
 }
 
 /**

@@ -1,13 +1,10 @@
 // @ts-check
 // The sessions there are, and what stands beside one: what git says of the folder it works in, the "/" commands that its agent
 // has for it, the agents' models to choose from and how much of their accounts is used.
-import { terminalFolder } from '../../public/model/herdr.js';
-import { isPaneId, isSessionId } from '../../public/model/ids.js';
 import { holderOf } from '../agents.js';
-import { branchChanges, branchFileDiff } from '../branch-changes.js';
-import { isCommit, readBranch } from '../git.js';
-import { refuse, sendJson } from '../http.js';
-import { sessionFolder } from '../session-folder.js';
+import { readBranch } from '../git.js';
+import { sendJson } from '../http.js';
+import { askedFolders } from './asked-folder.js';
 
 /**
  * @typedef {import('../http.js').Asked} Asked
@@ -24,24 +21,13 @@ import { sessionFolder } from '../session-folder.js';
  * @returns {import('../http.js').Addresses}
  */
 export function sessionAddresses({ sessions, agents, herdrView }) {
+  const { inFolder } = askedFolders({ sessions, herdrView });
   return {
     get: {
       '/api/sessions': sendSessions,
       // the branch checked out in the folder now, for the header
       '/api/branch': inFolder(async ({ response }, folder) => {
         return sendJson(response, { branch: folder === undefined ? undefined : await readBranch(folder) });
-      }),
-      // what that branch changed since it was made: its commits and files, what is not committed yet too; ?base=<a branch to
-      // compare with instead>
-      '/api/changes': inFolder(async ({ url, response }, folder) => {
-        const base = url.searchParams.get('base') || undefined;
-        return sendJson(response, folder === undefined ? noRepository : await branchChanges(folder, { base }));
-      }),
-      // one changed file's diff since the base the page was given
-      '/api/changes/file': inFolder(async ({ url, response }, folder) => {
-        const file = changedFileIn(url);
-        if (file === undefined) return refuse(response, 400, 'Bad file or base');
-        return sendJson(response, folder === undefined ? noRepository : await branchFileDiff(folder, file));
       }),
       ...ofAgents(),
     },
@@ -87,42 +73,4 @@ export function sessionAddresses({ sessions, agents, herdrView }) {
     const from = since === '' || !Number.isFinite(Number(since)) ? undefined : { run: url.searchParams.get('run') ?? undefined, version: Number(since) };
     return sendJson(response, await sessions.changes(from, url.searchParams.get('observed') ?? undefined));
   }
-
-  /**
-   * A question about the folder a session works in, or a pane of herdr's, for a terminal's header.
-   * @param {(asked: Asked, folder: string | undefined) => Promise<void> | void} answer
-   * @returns {(asked: Asked) => Promise<void>} — asked: ?session=<id> or ?pane=<id>
-   */
-  function inFolder(answer) {
-    return async (asked) => {
-      const { url, response } = asked;
-      const pane = url.searchParams.get('pane');
-      if (pane !== null) {
-        if (!isPaneId(pane)) return refuse(response, 400, 'Bad pane id');
-        return answer(asked, terminalFolder(await herdrView.layout(), { kind: 'pane', id: pane }));
-      }
-      const session = url.searchParams.get('session');
-      if (!isSessionId(session)) return refuse(response, 400, 'Bad session id');
-      return answer(asked, await sessionFolder(session, { sessions, herdrView }));
-    };
-  }
-}
-
-const noRepository = { ok: false, error: 'not-a-repository' };
-
-/** @typedef {import('../../public/model/branch-changes.js').ChangeStatus} ChangeStatus */
-/** @type {readonly ChangeStatus[]} */
-const changeStatuses = ['modified', 'added', 'deleted', 'renamed', 'copied', 'type-changed', 'untracked'];
-
-/**
- * The changed file a diff is asked for.
- * @param {URL} url — ?base=<a commit>&path=<the file>&old=<its path before it was renamed>&status=<how it changed>
- * @returns {{ base: string, path: string, oldPath: string | undefined, status: ChangeStatus } | undefined}
- */
-function changedFileIn({ searchParams }) {
-  const base = searchParams.get('base') ?? '';
-  const path = searchParams.get('path') ?? '';
-  const status = changeStatuses.find((one) => one === searchParams.get('status'));
-  if (!isCommit(base) || path === '' || status === undefined) return undefined;
-  return { base, path, oldPath: searchParams.get('old') || undefined, status };
 }

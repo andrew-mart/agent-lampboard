@@ -16,16 +16,20 @@ const maxGitOutput = 32 * 1024 * 1024;
 /**
  * @param {string} dir — the folder git runs in
  * @param {readonly string[]} args
- * @param {{ timeoutMs?: number, signal?: AbortSignal }} [options] - timeoutMs: when it is stopped, unless done; signal:
- *   aborted once nobody waits for the answer
+ * @param {{ timeoutMs?: number, signal?: AbortSignal, input?: string }} [options] - timeoutMs: when it is stopped, unless done;
+ *   signal: aborted once nobody waits for the answer; input: what it is given to read
  * @returns {Promise<GitReply>}
  */
-export function git(dir, args, { timeoutMs = 15_000, signal } = {}) {
+export function git(dir, args, { timeoutMs = 15_000, signal, input } = {}) {
   return new Promise((resolve) => {
-    execFile('git', [...gitSettings, ...args], { cwd: dir, timeout: timeoutMs, ...(signal && { signal }), maxBuffer: maxGitOutput, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout) => {
+    const { stdin } = execFile('git', [...gitSettings, ...args], { cwd: dir, timeout: timeoutMs, ...(signal && { signal }), maxBuffer: maxGitOutput, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout) => {
       if (error === null) resolve({ ok: true, out: stdout });
       else resolve({ ok: false, why: error.code === 'ENOENT' ? 'no-git' : error.killed === true || signal?.aborted === true ? 'stopped' : 'refused' });
     });
+    if (input === undefined) return;
+    // it may end before it has read all: why, it tells by its end
+    stdin?.on('error', () => undefined);
+    stdin?.end(input);
   });
 }
 

@@ -55,9 +55,18 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **check**: a green mark on a message that is dealt with. The viewer keeps checks, but `public/app.js` gives them to no feed, so the page shows none.
 - **outline**: the column to the right of the feed: notes, pins, bookmarks and prompts.
 - **side panel**: the panel at the right edge that shows a file, a note or a list, such as the changes of a branch. Its module is `public/view/file-panel.js`.
-- **leaf**: of the side panel: a file, a note or a list, and the head over it. What a link in a document opened is on a leaf of its own, over the document's or beside it.
+- **leaf**: of the side panel: a file, a file's change, a note or a list, and the head over it. What a link in a document opened is on a leaf of its own, over the document's or beside it.
 - **document put away**: a file or a note that the side panel has shown, kept as a card under the feed until it is closed.
 - **overlay**: what is open over the page: a menu, a small form, a question, a picture.
+
+### What a branch changed
+
+- **parent**: of a branch: the one it was made from, as git has recorded it, as the viewer finds it by the commits, or as its user chose it.
+- **start**: of a branch: the commit at which it left its parent. The parent has a start too, and so on, down to the main branch.
+- **edit**: what one commit changed in a file, or what is not committed there yet. All the edits of a branch in a file, one after another, are the file's **change**.
+- **versions**: a file's whole text before a change and after it. Lines that differ between the two, one after another, are a **difference**.
+- **viewed**: said of a changed file that its user has read and ticked, on any device. The viewer keeps a **mark** of what the change consists of, so one more edit
+  has the file to be viewed again. _Avoid_: seen, which is said of an answer.
 
 ## Where to look first
 
@@ -66,7 +75,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **The command**: `cli/main.js` (`main`) starts and stops the viewer, `cli/args.js` (`parseCommand`) reads the options, `cli/serve.js` (`serve`) starts a viewer by them.
 - **The viewer**: `server/viewer.js` (`startViewer`) puts it together out of parts. A test gives it made-up ones.
 - **Requests**: `server/app.js` decides who may ask and finds who answers. `server/http.js` describes a group of addresses (`Addresses`) and sends replies and streams.
-  A group is a module of `server/api/`: `prompts.js`, `feeds.js`, `sessions.js`, `herdr.js`, `kept.js`, `files.js`, `computer.js`, `meetings.js`, `vscode.js`.
+  A group is a module of `server/api/`: `prompts.js`, `feeds.js`, `sessions.js`, `herdr.js`, `kept.js`, `files.js`, `changes.js`, `computer.js`, `meetings.js`, `vscode.js`.
 - **Agents**: `server/agents.js` (`createAgents`) has an entry for each (`Agent`): its sessions in herdr's tabs, one of them in its pane, its commands, usage and models.
   An agent's modules are `server/claude-*.js`, `server/codex-*.js`, `server/agy-*.js`: `-tabs` finds its panes and starts it, `-terminal` carries out the page's commands, `-screen` reads its screen.
   One more agent is one more entry there, a line in `server/formats.js` on how to read its transcripts, and its files found in `server/sessions.js`.
@@ -80,6 +89,8 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
   `server/desks.js` knows which desk a session is at, `server/desk-files.js` the desks' files. `server/told-once.js` (`once`) does once what a page may tell many times.
 - **Files**: `server/files.js` reads and saves a text, `server/project.js` lists and searches a folder, `server/transfer.js` has downloads and uploads, `server/language-servers.js` looks up names.
   Files of another computer go through `server/computers.js` and `server/other-viewer.js`.
+- **What a branch changed**: `server/branch-changes.js` (`branchChanges`) has its files with their edits, `server/branch-starts.js` (`startsOf`) finds the parent and the start,
+  `server/file-versions.js` (`fileVersions`) reads a file before and after. `server/changes-kept.js` keeps the marks of what was viewed, and the parents chosen by hand.
 - **Voice calls and meetings with Codex**: `server/codex-voice.js`, `server/meeting-*.js`, and on the page `public/view/voice.js`, `public/view/meeting-*.js`.
 
 A prompt goes into a terminal through these, one after another:
@@ -110,7 +121,8 @@ The rest is in `public/view/`:
 - **The feed**: `feed-column.js` shows one, `session-view.js` (`mountSession`) draws it, `tool-view.js` a tool call in it, `markdown.js` (`renderMarkdown`) a text.
 - **Around the feed**: `heads.js` chooses the buttons over it, `session-header.js` draws them. `outline-view.js` is the outline, `session-desk.js` the desk in it (`notes-store.js`, `pins-store.js`).
 - **The sidebar and the tabs**: `sidebar.js` shows one of two lists, `herdr-sidebar.js` or `session-list.js`. `tab-bar.js` has the tabs over the feed, `tab-switcher.js` is for Ctrl+Tab.
-- **The side panel**: `file-panel.js`, with `panel-trail.js` for what it shows, over what, and where Back leads. `panel-leaf.js` is what each step is shown on. `shown-file.js`, `project-view.js`, `changes-view.js` and `note-panel.js` draw what is in it.
+- **The side panel**: `file-panel.js`, with `panel-trail.js` for what it shows, over what, and where Back leads. `panel-leaf.js` is what each step is shown on. `shown-file.js`, `project-view.js`, `changes-view.js`, `shown-change.js` and `note-panel.js` draw what is in it.
+  A file's change is compared by `diff-editor.js` (`createDiffEditor`), loaded with the first one: `diff-changes.js` finds the differences, `diff-columns.js` sets the versions side by side.
 - **For all of them**: `overlays.js` (`open`, `close`), `page-address.js` (`go`, `willLead`), `settings.js`, `dom.js` (`h`, `byId`), `icons.js`, `remembered.js` (`recall`, `remember`).
 
 ### `test/` and `test-support/`
