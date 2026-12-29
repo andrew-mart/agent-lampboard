@@ -307,8 +307,11 @@ export function createFilePanel(parts, overlays) {
   /** The files hidden beside the file, or shown: as the reader left them, the next time too. */
   let isTreeShown = recall(treeKey) !== 'hidden';
   const switchTree = () => {
-    isTreeShown = !isTreeShown;
-    remember(treeKey, isTreeShown ? '' : 'hidden');
+    if (hasWindow()) isAlone = !isAlone;
+    else {
+      isTreeShown = !isTreeShown;
+      remember(treeKey, isTreeShown ? '' : 'hidden');
+    }
     draw();
   };
   /** Whether a document is to stand beside what it opened, not under it: as the reader left it, the next time too. */
@@ -321,9 +324,14 @@ export function createFilePanel(parts, overlays) {
 
   /** Whether a branch's changes are to have the whole window: as the reader left it, the next time too. */
   let isWholeWanted = recall(wholeKey) === 'on';
+  /** Whether it is there for what was changed in a file alone, the files hidden: until the changes are opened anew. */
+  let isAlone = !isTreeShown;
+  const hasWindow = () => panel.classList.contains('whole');
   const switchWhole = () => {
     isWholeWanted = !isWholeWanted;
     remember(wholeKey, isWholeWanted ? 'on' : '');
+    // asked for over the list of the files, it is for them as well
+    isAlone = trail.now().shown?.kind !== 'list';
     draw();
   };
   /** The branch's changes shown last: shown again as they were left. */
@@ -340,8 +348,9 @@ export function createFilePanel(parts, overlays) {
     // a branch's changes are gone through: they, or what was come to from them
     const isOfChanges = [...behind, shown].some((step) => step?.kind === 'list' && step.list.changes !== undefined);
     const isWhole = isOfChanges ? isWholeWanted : undefined;
+    const areFilesShown = isWhole === true ? !isAlone : isTreeShown;
     panel.hidden = shown === undefined;
-    panel.classList.toggle('tree-hidden', !isTreeShown);
+    panel.classList.toggle('tree-hidden', !areFilesShown);
     panel.classList.toggle('paired', isPaired);
     layout.classList.toggle('with-panel', shown !== undefined);
     layout.classList.toggle('with-pair', isPaired || isOfChanges);
@@ -357,7 +366,7 @@ export function createFilePanel(parts, overlays) {
     // what lies under is on its leaf as it was left. Let go of since, it is drawn once it is seen: beside the other, or by itself
     const isUnderDrawn = isPaired || (under !== undefined && leaves.some((leaf) => leaf.visit() === under.visit));
     const [top, beneath] = arrange([shown, isUnderDrawn ? under : undefined].filter((step) => step !== undefined));
-    const tree = beside === undefined ? undefined : isTreeShown ? 'shown' : 'hidden';
+    const tree = beside === undefined ? undefined : areFilesShown ? 'shown' : 'hidden';
     // beside the file too, the project's files keep their buttons in the head: they go by the file, chosen in the tree
     top?.stand({ behind, under, isPaired, tree, isWhole, actions: list?.actions });
     // no way back while something it opened is there: it would take that away
@@ -576,6 +585,8 @@ export function createFilePanel(parts, overlays) {
     const changes = changesOf(source);
     if (tree !== undefined) changes.review.choose(tree);
     changesShown = changes;
+    // there are its files to choose from first
+    isAlone = !isTreeShown;
     const step = listStep(changes, { name: 'Branch changes', short: 'Changes', icon: 'branch', back: "Back to the branch's changes" });
     const read = way({ ...step, list: { ...step.list, beside: true, changes } });
     const { shown } = trail.now();
@@ -608,7 +619,7 @@ export function createFilePanel(parts, overlays) {
     notes: () => trail.lists().flatMap(({ note }) => note ?? []),
     pinsChanged: () => leaves.forEach((leaf) => leaf.pinsChanged()),
     notesEditorChanged: () => leaves.forEach((leaf) => leaf.remakeEditor()),
-    putAway: () => (panel.classList.contains('whole') ? switchWhole() : trail.putAway()),
+    putAway: () => (hasWindow() ? switchWhole() : trail.putAway()),
     close: trail.clear,
     isOpen: () => trail.now().shown !== undefined,
     reopen() {
