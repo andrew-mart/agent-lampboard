@@ -13,7 +13,7 @@ const done = { ok: true };
  * @param {Reply} reply
  * @returns {Reply}
  */
-const ofShown = (reply) => (asked) => (asked.query.pane === undefined ? ofSession(() => reply(asked))(asked) : reply(asked));
+const ofShown = (reply) => (asked) => (asked.query.pane === undefined && asked.query.folder === undefined ? ofSession(() => reply(asked))(asked) : reply(asked));
 /** The version of a file: another for each text it holds. @param {string} text */
 const versionOf = (text) => `of ${text}`;
 /** The ways to count a branch's changes. @type {ReadonlySet<unknown>} */
@@ -58,10 +58,11 @@ export function createMemoryComputer(disk) {
     },
     'GET /api/links': ({ query }) => ('path' in query && 'root' in query ? { ok: true, imports: [], importedBy: [], more: false } : undefined),
     'GET /api/branch': ofShown(() => ({})),
+    'GET /api/work-trees': ofSession(() => ({ trees: [] })),
     'GET /api/changes': ofShown(({ query: { mode } }) => (mode === undefined || changesModes.has(mode) ? noRepository() : undefined)),
     'GET /api/changes/versions': ofShown(({ query }) => (['mode', 'path', 'from', 'to'].every((field) => field in query) ? noRepository() : undefined)),
     'POST /api/changes/viewed': ({ body: { marks, viewed } }) => (Array.isArray(marks) && marks.every((mark) => /^[\w-]{22}$/.test(String(mark))) && typeof viewed === 'boolean' ? done : undefined),
-    'POST /api/changes/parent': ({ body: { session, pane, branch } }) => ((typeof session === 'string' || typeof pane === 'string') && typeof branch === 'string' ? noRepository() : undefined),
+    'POST /api/changes/parent': ({ body: { session, pane, folder, branch } }) => ([session, pane, folder].some((place) => typeof place === 'string') && typeof branch === 'string' ? noRepository() : undefined),
     'GET /api/changes/file': ofShown(({ query }) => (['base', 'path', 'status'].every((field) => field in query) ? noRepository() : undefined)),
     'GET /api/file/blame': noRepository,
     'POST /api/file/create': ({ body: { path, content, replace } }) => {

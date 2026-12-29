@@ -195,6 +195,30 @@ test("What a session's branch changed opens in the side panel: its files, and wh
   assert.deepEqual(page.viewer.asked('POST /api/changes/viewed').map(({ body }) => body), [{ marks: [mark], viewed: true }]);
 });
 
+test('The branches that a session works on, whichever folder it runs in, stand beside it, and the review is of the one it worked on last, or of the one pressed', async (t) => {
+  const another = { ...limits, id: 'b1c2a10b-1111-4222-8333-000000000002', title: 'Another' };
+  const page = await openPage(t, { sessions: [limits, another] });
+  const tree = (/** @type {string} */ branch) => ({ folder: `/home/ann/shop-${branch}`, branch, repository: 'shop', isOwn: false });
+  page.viewer.answers('GET /api/work-trees', { trees: [tree('fix'), tree('old'), { ...tree('main'), folder: limits.cwd, isOwn: true }] });
+  const [from, to, mark] = ['b'.repeat(40), 'c'.repeat(40), 'x'.repeat(22)];
+  const file = { path: 'rate.ts', status: 'modified', added: 1, removed: 0, mark, edits: [{ path: 'rate.ts', oldPath: 'rate.ts', from, to, isSubmodule: false }] };
+  page.viewer.answers('GET /api/changes', { ok: true, root: '/home/ann/shop-fix', isCheckedOut: true, mode: 'own', starts: [], base: { name: 'main', sha: 'a'.repeat(40), how: 'made-from' }, commits: [], files: [file], branches: [], viewed: [] });
+  await page.open(limits);
+  const branches = page.texts('.work-tree-branch');
+  // by this the styles show the button over a session whose own folder has no branch
+  const isWorkingElsewhere = page.texts('.session-head.works-elsewhere').length === 1;
+  await page.press("The branch's changes");
+  await page.press('What old changed — shop, /home/ann/shop-old');
+  await page.press('Viewed: rate.ts');
+  // where the other one works is not known yet
+  page.viewer.hold('GET /api/work-trees');
+  await page.open(another);
+
+  assert.deepEqual({ branches, isWorkingElsewhere, ofAnother: page.texts('.work-tree-branch') }, { branches: ['fix', 'old', 'main'], isWorkingElsewhere: true, ofAnother: [] });
+  assert.deepEqual(page.viewer.asked('GET /api/changes').map(({ query }) => query), [{ folder: '/home/ann/shop-fix', mode: 'own' }, { folder: '/home/ann/shop-old', mode: 'own' }]);
+  assert.deepEqual(page.viewer.asked('POST /api/changes/viewed').map(({ body }) => body), [{ folder: '/home/ann/shop-old', marks: [mark], viewed: true }]);
+});
+
 test('What a file imports and what imports it are listed over it, and one of them opens', async (t) => {
   const clock = '/home/ann/shop/src/clock.ts';
   const page = await openPage(t, { sessions: [limits], files: { ...files, [clock]: 'export const now = () => 0;\n' } }, { at: `#/${limits.id}` });

@@ -2,6 +2,10 @@
 // A branch's changes as the page has them: how they are asked for, what the viewer answered last, and which of them were viewed. A
 // mark shows at once and is taken back if the viewer does not keep it. Asked for in a way that is refused, the changes stay as they
 // were: gone, they would take with them the fields to ask otherwise.
+//
+// A session may work in other work trees than the one it runs in (server/work-trees.js): the changes are those of the first that the
+// viewer tells, or of the one that its reader chose there last.
+import { samePath } from '../model/paths.js';
 import { recall, remember } from './remembered.js';
 
 /**
@@ -10,13 +14,15 @@ import { recall, remember } from './remembered.js';
  * @typedef {import('../model/branch-changes.js').ChangesMode} ChangesMode
  * @typedef {import('../model/branch-changes.js').ChangesRefusal} ChangesRefusal
  * @typedef {import('../model/branch-changes.js').FileVersions} FileVersions
+ * @typedef {import('../model/work-trees.js').WorkTree} WorkTree
  */
 
 /**
  * How the changes are to be counted.
  * @typedef {object} ChangesAsked
  * @property {ChangesMode} mode
- * @property {string | undefined} branch — another than the one checked out
+ * @property {string | undefined} folder — of another work tree than the one that the session runs in
+ * @property {string | undefined} branch — another than the one checked out there
  * @property {string | undefined} since — the branch from whose start: that one, unless told
  * @property {string | undefined} after — the commit after which, instead of a start
  */
@@ -27,11 +33,14 @@ import { recall, remember } from './remembered.js';
 /**
  * What the viewer is asked and told of the changes in one place.
  * @typedef {object} ChangesSource
- * @property {string} key — tells the place from any other: a session's, a terminal's
+ * @property {string} key — tells the place from any other: a session's, a terminal's, a folder's
+ * @property {() => Promise<readonly WorkTree[] | undefined>} trees — those that are worked in there, the one to begin with first; none:
+ *   the viewer did not say
  * @property {(asked: ChangesAsked) => Promise<BranchChanges | undefined>} load
  * @property {(asked: ChangesAsked, change: ChangeAsked) => Promise<FileVersions | undefined>} loadVersions
- * @property {(marks: readonly string[], viewed: boolean) => Promise<boolean>} mark — whether the viewer keeps them so
- * @property {(branch: string, parent: string | undefined) => Promise<boolean>} chooseParent — with none the branch finds it by itself
+ * @property {(asked: ChangesAsked, marks: readonly string[], viewed: boolean) => Promise<boolean>} mark — whether the viewer keeps them so
+ * @property {(asked: ChangesAsked, branch: string, parent: string | undefined) => Promise<boolean>} chooseParent — with none the branch
+ *   finds it by itself
  */
 
 /** @typedef {ReturnType<typeof createBranchReview>} BranchReview */
@@ -44,7 +53,7 @@ const modes = ['own', 'net', 'common', 'merges'];
 /** @param {ChangesSource} source */
 export function createBranchReview(source) {
   /** How the changes shown were counted. @type {ChangesAsked} */
-  let asked = { mode: modes.find((mode) => mode === recall(modeKey)) ?? 'own', branch: undefined, since: undefined, after: undefined };
+  let asked = { mode: modes.find((mode) => mode === recall(modeKey)) ?? 'own', folder: undefined, branch: undefined, since: undefined, after: undefined };
   /** How they are to be counted, for all that was chosen: the same, once the viewer has answered. */
   let wanted = asked;
   /** @type {BranchChanges | 'unread' | 'unanswered'} */
@@ -53,6 +62,12 @@ export function createBranchReview(source) {
   let trouble;
   /** The branch checked out in the place, once it is known. @type {string | undefined} */
   let checkedOut;
+  /** Where the work tree chosen last is kept: for each place its own. */
+  const treeKey = `viewer.changesTree.${source.key}`;
+  /** Those that the viewer told last, and the one asked about. @type {readonly WorkTree[]} */
+  let trees = [];
+  /** Whether it is settled which of them is looked at. */
+  let isPlaced = false;
   /** @type {Set<string>} */
   let viewed = new Set();
   /** The answers waited for: an earlier one that comes later is dropped. */
@@ -73,17 +88,47 @@ export function createBranchReview(source) {
     if (way.branch === undefined) checkedOut = found.branch;
     remember(modeKey, way.mode);
   };
+  /** All of a work tree's changes, counted as the ones before. @param {WorkTree | undefined} tree @returns {ChangesAsked} — none: of where the session runs */
+  const allOf = (tree) => ({ mode: wanted.mode, folder: tree === undefined || tree.isOwn ? undefined : tree.folder, branch: undefined, since: undefined, after: undefined });
+  /** The work tree to begin with. */
+  const firstTree = () => {
+    const chosen = recall(treeKey);
+    return trees.find(({ folder }) => samePath(folder, chosen)) ?? trees[0];
+  };
+  /** The one whose changes are asked for so. @param {readonly WorkTree[]} among @param {ChangesAsked} way */
+  const treeOf = (among, { folder: named }) => among.find(({ folder, isOwn }) => (named === undefined ? isOwn : samePath(folder, named)));
+  /** The one asked about stays among them, told no more: it may be there all the same. @param {readonly WorkTree[]} now */
+  const withWanted = (now) => {
+    const kept = wanted.folder === undefined || treeOf(now, wanted) !== undefined ? undefined : treeOf(trees, wanted);
+    return kept === undefined ? now : [...now, kept];
+  };
+  /** What is asked for once a work tree is not there. @param {string} gone — its folder */
+  const withoutTree = (gone) => {
+    trees = trees.filter(({ folder }) => !samePath(folder, gone));
+    return allOf(firstTree());
+  };
   /** @param {BranchChanges | undefined} found */
   const troubleIn = (found) => (found === undefined ? 'unanswered' : found.ok ? undefined : found.error);
 
   const reload = async () => {
     const turn = ++turns;
+    const told = source.trees().then((now) => {
+      if (turn === turns && now !== undefined) trees = withWanted(now);
+      return now !== undefined;
+    });
+    // where to look is not known before
+    if (!isPlaced) {
+      const areTold = await told;
+      if (turn !== turns) return;
+      if (areTold) wanted = allOf(firstTree());
+      isPlaced = areTold;
+    }
     let way = wanted;
-    let found = await source.load(way);
+    let [found] = await Promise.all([source.load(way), told]);
     if (turn !== turns) return;
     trouble = troubleIn(found);
-    // what they were counted by is there no more: a branch removed since, say
-    const rest = found?.ok === false ? withoutRefused(way, found.error) : undefined;
+    // what they were counted by is there no more: a branch removed since, say, or the whole work tree
+    const rest = found?.ok !== false ? undefined : found.error === 'not-a-repository' && way.folder !== undefined ? withoutTree(way.folder) : withoutRefused(way, found.error);
     if (rest !== undefined) {
       way = rest;
       found = await source.load(way);
@@ -106,11 +151,25 @@ export function createBranchReview(source) {
     asked: () => asked,
     answer: () => answer,
     checkedOut: () => checkedOut,
+    trees: () => trees,
+    /** The one whose changes are shown; none in a folder that is asked about alone. */
+    tree: () => treeOf(trees, asked),
+    /** From now on the changes are those of this work tree, and the next time too: none until they are read. @param {WorkTree} tree */
+    choose(tree) {
+      remember(treeKey, tree.folder);
+      isPlaced = true;
+      wanted = allOf(tree);
+      if (treeOf(trees, wanted) === undefined) trees = [...trees, tree];
+      if (wanted.folder === asked.folder) return;
+      answer = 'unread';
+      tell();
+    },
     reload,
     trouble: () => trouble,
     /** Counts anew. What is not told stays as it was. @param {Partial<ChangesAsked>} how */
     async ask(how) {
       const turn = ++turns;
+      isPlaced = true;
       const before = wanted;
       let way = { ...before, ...how };
       wanted = way;
@@ -129,7 +188,7 @@ export function createBranchReview(source) {
     },
     /** @param {string} branch @param {string | undefined} parent @returns {Promise<boolean>} — whether the viewer keeps it */
     async chooseParent(branch, parent) {
-      const isKept = await source.chooseParent(branch, parent);
+      const isKept = await source.chooseParent(asked, branch, parent);
       if (isKept) await reload();
       return isKept;
     },
@@ -140,7 +199,7 @@ export function createBranchReview(source) {
       const marks = files.map(({ mark }) => mark).filter((mark) => viewed.has(mark) !== isViewed);
       if (marks.length === 0) return true;
       put(marks, isViewed);
-      const isKept = await source.mark(marks, isViewed);
+      const isKept = await source.mark(asked, marks, isViewed);
       if (!isKept) put(marks, !isViewed);
       return isKept;
     },

@@ -1,11 +1,16 @@
 // @ts-check
 // What a branch changed: its files, both versions of one, and what the viewer keeps of them for every device: which were viewed,
-// and the parents chosen by hand for branches.
+// and the parents chosen by hand for branches. And beside a session, the work trees whose branches there are to look at.
+import { resolve } from 'node:path';
+import { isSessionId } from '../../public/model/ids.js';
 import { text } from '../../public/model/narrow.js';
 import { branchChanges, branchFileDiff } from '../branch-changes.js';
 import { fileVersions } from '../file-versions.js';
-import { isCommit } from '../git.js';
-import { fieldsOf, refuse, sendJson } from '../http.js';
+import { folderKey } from '../folders.js';
+import { isCommit, workTreeOf } from '../git.js';
+import { fieldsOf, refuse, sendJson, sendRevalidated } from '../http.js';
+import { inTrouble } from '../state-file.js';
+import { createWorkTrees, workTreesOffered } from '../work-trees.js';
 import { repositoryKey } from '../worktrees.js';
 import { askedFolders } from './asked-folder.js';
 
@@ -13,7 +18,11 @@ import { askedFolders } from './asked-folder.js';
  * @typedef {import('../../public/model/branch-changes.js').ChangesMode} ChangesMode
  * @typedef {import('../../public/model/branch-changes.js').ChangeStatus} ChangeStatus
  *
- * @typedef {import('./asked-folder.js').FolderDeps & { state: Pick<import('../viewer-state.js').ViewerState, 'branchParents' | 'viewedChanges'> }} ChangesDeps
+ * @typedef {import('./asked-folder.js').FolderDeps & OwnDeps} ChangesDeps
+ * @typedef {object} OwnDeps
+ * @property {Pick<import('../sessions.js').SessionIndex, 'find' | 'info'>} sessions
+ * @property {Pick<import('../viewer-state.js').ViewerState, 'branchParents' | 'pins' | 'viewedChanges'>} state
+ * @property {Pick<import('../desks.js').Desks, 'own'>} desks
  */
 
 const noRepository = { ok: false, error: 'not-a-repository' };
@@ -28,8 +37,24 @@ const maxMarks = 5000;
  * @param {ChangesDeps} deps
  * @returns {import('../http.js').Addresses}
  */
-export function changeAddresses({ sessions, herdrView, state }) {
-  const { folderOf, inFolder } = askedFolders({ sessions, herdrView });
+export function changeAddresses({ sessions, herdrView, state, desks, computersOf }) {
+  const { inFolder, toldOf } = askedFolders({ sessions, herdrView, computersOf });
+  const workTrees = createWorkTrees({ find: sessions.find });
+
+  /** The top folder of the work tree that a folder is in. @param {string | undefined} folder */
+  const topOf = async (folder) => (folder === undefined ? undefined : workTreeOf(folder));
+  /** The work trees pinned beside a session, by themselves: one that a pinned folder is only a part of is none. @param {string} session */
+  const pinnedBeside = async (session) => {
+    const [desk, own] = await Promise.all([desks.own(session), state.pins.list(session).catch(inTrouble(() => []))]);
+    const folders = [...('why' in desk ? [] : desk.pins), ...own].flatMap(({ kind, path }) => (kind === 'folder' ? [resolve(path)] : []));
+    const tops = await Promise.all(folders.map(topOf));
+    return folders.filter((folder, at) => folderKey(tops[at] ?? '') === folderKey(folder));
+  };
+  /** @param {string} session @param {string | undefined} folder — that it runs in */
+  const treesBeside = async (session, folder) => {
+    const [own, touched, pinned] = await Promise.all([topOf(folder), workTrees.touchedBy(session), pinnedBeside(session)]);
+    return workTreesOffered({ own, touched, pinned });
+  };
 
   /**
    * The changes, with those of them that were viewed.
@@ -45,6 +70,12 @@ export function changeAddresses({ sessions, herdrView, state }) {
 
   return {
     get: {
+      // ?session=<id>: over a terminal there is its folder alone
+      '/api/work-trees': inFolder(async ({ url, response }, folder) => {
+        const session = url.searchParams.get('session');
+        if (!isSessionId(session)) return refuse(response, 400, 'Bad session id');
+        return sendRevalidated(response, { trees: await treesBeside(session, folder) });
+      }),
       '/api/changes': inFolder(async ({ url, response }, folder) => {
         const asked = changesAsked(url.searchParams);
         if (asked === undefined) return refuse(response, 400, 'Bad way to count changes');
@@ -63,16 +94,17 @@ export function changeAddresses({ sessions, herdrView, state }) {
       }),
     },
     post: {
-      '/api/changes/viewed': async ({ body, response }) => {
+      // { folder, marks, viewed }: the folder only where it is not on this computer, for the viewer there to keep them
+      '/api/changes/viewed': toldOf(async ({ body, response }) => {
         const { marks, viewed } = fieldsOf(body);
         if (!isMarks(marks) || typeof viewed !== 'boolean') return refuse(response, 400, 'Bad marks');
         await state.viewedChanges.mark(marks, viewed);
         return sendJson(response, { ok: true });
-      },
-      // { session or pane, branch, parent }: with no parent the branch is to find it by itself again
-      '/api/changes/parent': async ({ body, response }) => {
-        const { session, pane, branch, parent } = fieldsOf(body);
-        const found = await folderOf({ session, pane });
+      }),
+      // { session, pane or folder, branch, parent }: with no parent the branch is to find it by itself again
+      '/api/changes/parent': toldOf(async ({ body, response }, find) => {
+        const { branch, parent } = fieldsOf(body);
+        const found = await find();
         if (!found.ok) return refuse(response, 400, found.words);
         const name = text(branch);
         if (name === undefined || (parent !== undefined && text(parent) === undefined)) return refuse(response, 400, 'Bad branch');
@@ -80,7 +112,7 @@ export function changeAddresses({ sessions, herdrView, state }) {
         if (repository === undefined) return sendJson(response, noRepository);
         await state.branchParents.choose(repository, name, text(parent));
         return sendJson(response, { ok: true });
-      },
+      }),
     },
   };
 }

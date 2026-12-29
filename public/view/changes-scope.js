@@ -1,6 +1,7 @@
 // @ts-check
 // What a branch's changes are counted from, over their list: a line that says it, and under it, once pressed, the fields to choose it
-// by. The branch, its parent and the commit are chosen among hundreds: each has a field to type a part of the name in.
+// by. The branch, its parent and the commit are chosen among hundreds: each has a field to type a part of the name in. Over the line,
+// where the session works in several work trees, the one that is looked at, to choose another.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -9,6 +10,7 @@ import { icon } from './icons.js';
  * @typedef {import('../model/branch-changes.js').BranchChangesFound} BranchChangesFound
  * @typedef {import('../model/branch-changes.js').BranchStart} BranchStart
  * @typedef {import('../model/branch-changes.js').ChangesMode} ChangesMode
+ * @typedef {import('../model/work-trees.js').WorkTree} WorkTree
  */
 
 /** @type {readonly { mode: ChangesMode, name: string }[]} */
@@ -25,13 +27,18 @@ let fields = 0;
 
 /**
  * @param {BranchReview} review
- * @param {(message: string) => void} say
+ * @param {{ say: (message: string) => void, openTree: (tree: WorkTree) => void }} to
  * @returns {{ element: HTMLElement, draw: (changes: BranchChangesFound) => void }}
  */
-export function createChangesScope(review, say) {
+export function createChangesScope(review, { say, openTree }) {
   const name = h('span', { className: 'changes-branch' });
   const against = h('span', { className: 'changes-against' });
   const toggle = h('button', { className: 'changes-scope-toggle', title: 'What is compared', attrs: { type: 'button', 'aria-expanded': 'false' } }, [icon('branch'), name, against, icon('chevron')]);
+  const tree = selectField('Work tree', (chosen) => {
+    const found = review.trees().find(({ folder }) => folder === chosen);
+    if (found !== undefined) openTree(found);
+  });
+  tree.element.classList.add('changes-tree-field');
   /** The branch whose changes are shown. @type {string | undefined} */
   let shown;
   /** @type {readonly string[]} */
@@ -63,15 +70,25 @@ export function createChangesScope(review, say) {
     toggle.setAttribute('aria-expanded', String(!choices.hidden));
   });
 
+  const drawTrees = () => {
+    const [trees, looked] = [review.trees(), review.tree()];
+    tree.element.hidden = trees.length < 2;
+    tree.draw(trees.map((one) => ({ value: one.folder, label: treeNamed(one) })), looked?.folder);
+    tree.tell(looked?.folder ?? '');
+  };
+
   return {
-    element: h('div', { className: 'changes-scope' }, [toggle, choices]),
+    element: h('div', { className: 'changes-scope' }, [tree.element, toggle, choices]),
     draw(changes) {
+      drawTrees();
       const { starts, commits } = changes;
       const [own] = starts;
       const asked = review.asked();
       shown = changes.branch;
       branches = changes.branches;
       name.textContent = changes.branch ?? 'HEAD';
+      // the work tree over it tells the branch that is checked out there
+      name.hidden = !tree.element.hidden && asked.branch === undefined;
       against.textContent = countedFrom(changes);
       toggle.classList.toggle('narrowed', asked.branch !== undefined || asked.after !== undefined || own?.how === 'chosen');
       branch.draw(changes.branch ?? 'HEAD', branches.map((value) => ({ value, label: '' })), asked.branch !== undefined);
@@ -84,6 +101,11 @@ export function createChangesScope(review, say) {
       mode.draw(ways.map((way) => ({ value: way.mode, label: way.name })), changes.mode);
     },
   };
+}
+
+/** @param {WorkTree} tree */
+function treeNamed({ branch, repository, isOwn }) {
+  return `${branch ?? 'no branch'} · ${repository}${isOwn ? ', where the session runs' : ''}`;
 }
 
 /** What the changes are counted from, after the branch's name: "since main". @param {BranchChangesFound} changes */
@@ -133,6 +155,10 @@ function selectField(label, choose) {
     draw(all, chosen) {
       field.replaceChildren(...all.map(({ value, label }) => h('option', { text: label, attrs: { value } })));
       if (chosen !== undefined) field.value = chosen;
+    },
+    /** @param {string} title — what the choice stands for, in the field's tip */
+    tell(title) {
+      field.title = title;
     },
   };
 }

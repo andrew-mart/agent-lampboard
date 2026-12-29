@@ -25,8 +25,9 @@ import { createResizer, restoreWidth } from './resizer.js';
  * @property {(target: FileTarget) => void} open — a file opened fresh from outside the panel
  * @property {(target: FileTarget) => void} follow — a link followed from what is written in on the panel, a note or a file,
  *   keeping the way back to it
- * @property {(source: import('./changes-view.js').ChangesSource) => void} showChanges — the branch's changes in place of a file,
- *   as they were left if they were shown last; where there is room, with what was changed in one of the files beside them
+ * @property {(source: import('./changes-view.js').ChangesSource, tree?: import('../model/work-trees.js').WorkTree) => void} showChanges —
+ *   the branch's changes in place of a file, as they were left if they were shown last; where there is room, with what was changed in
+ *   one of the files beside them. tree: the work tree whose changes they are to be, of those that the session works in
  * @property {(history: ShownList) => void} showHistory — the conversations of herdr's tabs (history-view.js)
  * @property {(note: NoteShown) => void} showNote — a note opened from its name among the notes
  * @property {(history: ShownList) => void} showNotesHistory — the changes of the session's notes (notes-history-view.js)
@@ -102,7 +103,9 @@ import { createResizer, restoreWidth } from './resizer.js';
  * @typedef {import('./file-links.js').FileTarget} FileTarget
  * @typedef {import('../model/name-lookup.js').NameIntent} NameIntent
  * @typedef {import('../model/name-lookup.js').NamePlace} NamePlace
- * @typedef {Omit<import('./project-view.js').ProjectSource, 'openFile' | 'iconOf' | 'order'>} ProjectSource
+ * @typedef {Omit<import('./project-view.js').ProjectSource, 'openFile' | 'iconOf' | 'order' | 'ofBranch'> & { ofBranch?: FolderBranch }} ProjectSource
+ * @typedef {Pick<import('./project-view.js').BranchThere, 'name'> & { changes: import('./changes-view.js').ChangesSource }} FolderBranch —
+ *   changes: what the branch checked out in the folder changed
  * @typedef {ProjectSource & { links: (path: string) => Promise<import('../model/project.js').FileLinks | undefined> }} Project
  *   — a file's project: its folders, its search, a file's links in it
  * @typedef {import('./file-elsewhere.js').FileManager} FileManager
@@ -468,7 +471,10 @@ export function createFilePanel(parts, overlays) {
   const projectFiles = (source) => {
     const key = keyOf(source);
     if (projectShown?.key === key) return projectShown;
-    const view = createProjectView({ ...source, openFile: openFromList, iconOf, order: folderOrder }, () => {
+    const { ofBranch } = source;
+    // Back leads from there to the files
+    const branch = ofBranch && { name: ofBranch.name, open: () => goToChanges((step) => go(trail.jump, step), ofBranch.changes) };
+    const view = createProjectView({ ...source, ofBranch: branch, openFile: openFromList, iconOf, order: folderOrder }, () => {
       // the pin over the tree pins what is chosen in it
       for (const leaf of leaves) leaf.listChosen(view);
     }, overlays);
@@ -553,9 +559,33 @@ export function createFilePanel(parts, overlays) {
   const changesOf = (source) => {
     if (changesShown?.key === source.key) return changesShown;
     /** @type {import('./changes-view.js').ChangesView} */
-    const view = createChangesView({ source, openChange: ({ path }) => trail.pick({ kind: 'change', change: { of: view, path, line: undefined } }), iconOf });
+    const view = createChangesView({
+      source,
+      openChange: ({ path }) => trail.pick({ kind: 'change', change: { of: view, path, line: undefined } }),
+      openTree: (tree) => goToChanges(open, source, tree),
+      iconOf,
+    });
     return view;
   };
+  /**
+   * @param {(step: Step) => Promise<void>} way — to the list, once it is read
+   * @param {import('./changes-view.js').ChangesSource} source
+   * @param {import('../model/work-trees.js').WorkTree} [tree]
+   */
+  function goToChanges(way, source, tree) {
+    const changes = changesOf(source);
+    if (tree !== undefined) changes.review.choose(tree);
+    changesShown = changes;
+    const step = listStep(changes, { name: 'Branch changes', short: 'Changes', icon: 'branch', back: "Back to the branch's changes" });
+    const read = way({ ...step, list: { ...step.list, beside: true, changes } });
+    const { shown } = trail.now();
+    // where there is room beside them, with one of the files to begin with, unless the reader went on meanwhile
+    void read.then(() => {
+      const path = changes.begin();
+      const isThere = trail.now().shown?.visit === shown?.visit && panel.getBoundingClientRect().width >= widthForChange;
+      if (isThere && path !== undefined) trail.pick({ kind: 'change', change: { of: changes, path, line: undefined } });
+    });
+  }
   /** @type {FilePanel} */
   const api = {
     open: (target) => void open(stepTo(target)),
@@ -563,19 +593,7 @@ export function createFilePanel(parts, overlays) {
       const writtenIn = leaves.find((leaf) => leaf.element.contains(document.activeElement)) ?? leaves[0];
       if (writtenIn !== undefined) followFrom(writtenIn, target);
     },
-    showChanges(source) {
-      const changes = changesOf(source);
-      changesShown = changes;
-      const step = listStep(changes, { name: 'Branch changes', short: 'Changes', icon: 'branch', back: "Back to the branch's changes" });
-      const read = open({ ...step, list: { ...step.list, beside: true, changes } });
-      const { shown } = trail.now();
-      // where there is room beside them, with one of the files to begin with, unless the reader went on meanwhile
-      void read.then(() => {
-        const path = changes.begin();
-        const isThere = trail.now().shown?.visit === shown?.visit && panel.getBoundingClientRect().width >= widthForChange;
-        if (isThere && path !== undefined) trail.pick({ kind: 'change', change: { of: changes, path, line: undefined } });
-      });
-    },
+    showChanges: (source, tree) => goToChanges(open, source, tree),
     showHistory: (history) => void open(listStep(history, { name: 'History', icon: 'history', back: 'Back to the history' })),
     showNotesHistory: (history) => void open(listStep(history, { name: 'Notes history', icon: 'history', back: 'Back to the notes history' })),
     showNote(note) {

@@ -8,8 +8,10 @@ import { lookUpName } from '../model/name-lookup.js';
 import { isRecord, text } from '../model/narrow.js';
 import { pathOffers, pathTyped } from '../model/pins.js';
 import { parseFileLinks, parseFolderListing, parseSearchFound, parseUploadOutcome } from '../model/project.js';
+import { parseWorkTrees } from '../model/work-trees.js';
 import { askViewer, refusalIn, tellViewer } from './ask-viewer.js';
 import { isHomeScreenApp } from './page-address.js';
+import { revalidatedPoll } from './revalidated-polls.js';
 
 /**
  * @typedef {import('./file-panel.js').Project} Project
@@ -36,6 +38,10 @@ export function projectAt(root) {
     search: (query) => searchIn(root, query),
     lookUp: (asked) => lookUpName({ askServer: askLanguageServer, search: (query) => searchIn(root, query, asked.place.path) }, asked),
     links: async (path) => parseFileLinks(await askViewer('/api/links', { path, root })),
+    ofBranch: {
+      name: async () => branchIn(await askViewer('/api/branch', { folder: root })),
+      changes: changesOf({ kind: 'folder', id: root }),
+    },
     transfer: {
       address: (path, kind) => downloadAddress(path, kind, { opens: isHomeScreenApp() ? 'safari' : 'this-browser', origin: location.origin }),
       upload,
@@ -60,23 +66,40 @@ export function browsedProjectAt(root) {
  * @returns {Promise<string | undefined>} — none outside a repository, or when the viewer does not say
  */
 export async function branchOf(opened, patience) {
-  const answer = await askViewer('/api/branch', folderAsked(opened), patience);
+  return branchIn(await askViewer('/api/branch', folderAsked(opened), patience));
+}
+
+/**
+ * The work trees that a session works in, asked for again and again: the very same while they are.
+ * @param {string} session
+ */
+export function workTreesOf(session) {
+  return revalidatedPoll(`/api/work-trees?session=${session}`, parseWorkTrees);
+}
+
+/** @param {unknown} answer */
+function branchIn(answer) {
   return isRecord(answer) ? text(answer.branch) : undefined;
 }
 
 /**
- * What that branch changed, and what the viewer keeps of it.
- * @param {import('../model/herdr.js').Opened} opened
+ * What that branch changed, and what the viewer keeps of it; what the branch of another work tree did, that is worked in there; or of
+ * any folder.
+ * @param {import('../model/herdr.js').Opened | { kind: 'folder', id: string }} place — id: of a folder its whole path
  * @returns {import('./branch-review.js').ChangesSource}
  */
-export function changesOf(opened) {
-  const folder = folderAsked(opened);
+export function changesOf(place) {
+  /** @param {string | undefined} folder */
+  const inside = (folder) => (folder !== undefined ? { folder } : place.kind === 'folder' ? { folder: place.id } : folderAsked(place));
   return {
-    key: `${opened.kind}:${opened.id}`,
-    load: async (asked) => parseBranchChanges(await askViewer('/api/changes', { ...folder, ...asked })),
-    loadVersions: async ({ mode, branch }, { commit, path, from, to }) => parseFileVersions(await askViewer('/api/changes/versions', { ...folder, mode, branch, commit, path, from, to })),
-    mark: async (marks, viewed) => refusalIn(await tellViewer('/api/changes/viewed', { marks, viewed })) === undefined,
-    chooseParent: async (branch, parent) => refusalIn(await tellViewer('/api/changes/parent', { ...folder, branch, parent })) === undefined,
+    key: `${place.kind}:${place.id}`,
+    trees: async () => (place.kind === 'session' ? parseWorkTrees(await askViewer('/api/work-trees', { session: place.id })) : []),
+    load: async ({ folder, ...asked }) => parseBranchChanges(await askViewer('/api/changes', { ...inside(folder), ...asked })),
+    loadVersions: async ({ mode, folder, branch }, { commit, path, from, to }) => parseFileVersions(await askViewer('/api/changes/versions', { ...inside(folder), mode, branch, commit, path, from, to })),
+    // they are kept where the folder is, which may be another computer
+    mark: async ({ folder = place.kind === 'folder' ? place.id : undefined }, marks, viewed) =>
+      refusalIn(await tellViewer('/api/changes/viewed', { ...(folder === undefined ? {} : { folder }), marks, viewed })) === undefined,
+    chooseParent: async ({ folder }, branch, parent) => refusalIn(await tellViewer('/api/changes/parent', { ...inside(folder), branch, parent })) === undefined,
   };
 }
 

@@ -161,29 +161,36 @@ const shop = {
 };
 /**
  * A branch of the shop that changed these files: two lines were put in at the top of each, and are not committed yet.
- * @param {readonly string[]} paths
+ * @param {readonly string[]} own
+ * @param {Readonly<Record<string, readonly string[]>>} [others] - what the branches of other work trees changed, by their names: the
+ *   session works in these
  * @returns {import('../public/view/branch-review.js').ChangesSource}
  */
-const changesIn = (paths) => ({
-  key: `session:${paths.join()}`,
-  load: async () => ({
-    ok: true,
-    root: 'D:/dev/shop',
-    branch: 'feat',
-    isCheckedOut: true,
-    mode: 'own',
-    starts: [{ branch: 'feat', parent: 'main', sha: 'a'.repeat(40), how: 'made-from' }],
-    since: 'feat',
-    after: undefined,
-    base: { name: 'main', sha: 'a'.repeat(40), how: 'made-from' },
-    commits: [],
-    files: paths.map((path) => ({ path, oldPath: undefined, status: 'modified', added: 2, removed: 0, mark: path, edits: [{ commit: undefined, path, oldPath: path, from: 'b'.repeat(40), to: 'c'.repeat(40), isSubmodule: false }] })),
-    branches: ['main', 'feat'],
-    viewed: [],
-  }),
+const changesIn = (own, others = {}) => ({
+  key: `session:${own.join()}`,
+  trees: async () => [...Object.keys(others).map((branch) => treeOf(branch)), { ...treeOf('feat'), isOwn: true }],
+  load: async ({ folder }) => changedIn(folder === undefined ? 'feat' : (folder.split('/').at(-1) ?? ''), folder === undefined ? own : (others[folder.split('/').at(-1) ?? ''] ?? [])),
   loadVersions: async (_asked, { path }) => ({ ok: true, before: `the end of ${path}\n`, after: `one\ntwo\nthe end of ${path}\n`, isNow: true }),
   mark: async () => true,
   chooseParent: async () => true,
+});
+/** The work tree of a branch. @param {string} branch */
+const treeOf = (branch) => ({ folder: `D:/dev/${branch}`, branch, repository: 'shop', isOwn: false, at: undefined });
+/** @param {string} branch @param {readonly string[]} paths @returns {Extract<import('../public/model/branch-changes.js').BranchChanges, { ok: true }>} */
+const changedIn = (branch, paths) => ({
+  ok: true,
+  root: branch === 'feat' ? 'D:/dev/shop' : `D:/dev/${branch}`,
+  branch,
+  isCheckedOut: true,
+  mode: 'own',
+  starts: [{ branch, parent: 'main', sha: 'a'.repeat(40), how: 'made-from' }],
+  since: branch,
+  after: undefined,
+  base: { name: 'main', sha: 'a'.repeat(40), how: 'made-from' },
+  commits: [],
+  files: paths.map((path) => ({ path, oldPath: undefined, status: 'modified', added: 2, removed: 0, mark: path, edits: [{ commit: undefined, path, oldPath: path, from: 'b'.repeat(40), to: 'c'.repeat(40), isSubmodule: false }] })),
+  branches: ['main', branch],
+  viewed: [],
 });
 /** A branch that changed the shop's README. */
 const shopChanges = changesIn(['README.md']);
@@ -1486,6 +1493,42 @@ test("The branch's changes are a list in the panel; a file pressed there shows w
       back: limits,
     },
   );
+});
+
+test('Another work tree of the session, chosen over the files or beside the session, has what its branch changed shown, a file of it to begin with', async (t) => {
+  const { panel, files } = filePanel();
+  t.mock.method(panel, 'getBoundingClientRect', () => new window.DOMRect(0, 0, 1400, 900));
+  const source = changesIn(['src/limits.ts'], { fix: ['src/clock.ts', 'src/rate.ts'], old: ['src/old.ts'] });
+  files.showChanges(source);
+  await settled();
+  const field = panel.querySelector('select[aria-label="Work tree"]');
+  assert.ok(field instanceof window.HTMLSelectElement);
+  const seen = [[reviewed(panel).title[0], field.value]];
+  field.value = 'D:/dev/old';
+  field.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settled();
+  seen.push([reviewed(panel).title[0], field.value]);
+  files.showChanges(source, { ...treeOf('feat'), isOwn: true });
+  await settled();
+  seen.push([reviewed(panel).title[0], field.value]);
+  window.localStorage.clear();
+
+  assert.deepEqual(seen, [['clock.ts', 'D:/dev/fix'], ['old.ts', 'D:/dev/old'], ['limits.ts', 'D:/dev/feat']]);
+});
+
+test("Over a folder's files a button leads to what the branch checked out there changed, and Back to them; with no branch there is none", async () => {
+  const { panel, files } = filePanel();
+  files.showProject({ ...shop, ofBranch: { name: async () => 'feat', changes: changesIn(['src/limits.ts']) } });
+  await settled();
+  await press(panel, '.project-changes');
+  const changes = reviewed(panel);
+  await press(panel, '.panel-back');
+  const back = panel.querySelector('.project-tree') !== null;
+  files.showProject({ ...shop, root: 'D:/plain', ofBranch: { name: async () => undefined, changes: changesIn([]) } });
+  await settled();
+  const button = panel.querySelector('.project-changes');
+
+  assert.deepEqual({ changes: [changes.title[0], changes.back], back, plain: button instanceof window.HTMLElement && button.hidden }, { changes: ['Branch changes', '← Files'], back: true, plain: true });
 });
 
 test('A name in a change leads to the change of the file it is defined in, or to the file itself if the branch did not change that', async () => {

@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { readdirSync, readlinkSync } from 'node:fs';
-import { appendFile, mkdir, readdir, readFile, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, realpath, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -3357,6 +3357,55 @@ test('A changed file comes in both versions, by the change told of it', async (t
   assert.deepEqual({ versions, refused }, { versions: { ok: true, before: 'one\n', after: 'one\ntwo\n', isNow: true }, refused: [400, 400, 400] });
 });
 
+test('A session is offered the work trees that it works in and those pinned beside it, and the changes of one are told, marked and counted by its folder', async (t) => {
+  const { file, base, port } = await withServer(t);
+  const repo = await gitRepo();
+  await repo.commit({ 'cart.js': 'one\n' }, 'Add the cart');
+  // where it really is: a temporary folder may be a link
+  const dir = await realpath(repo.dir);
+  const [feat, spare] = ['feat', 'spare'].map((branch) => `${dir}-${branch}`);
+  for (const [branch, folder] of /** @type {const} */ ([['feat', feat], ['spare', spare]])) await repo.git('worktree', 'add', '-q', '-b', branch, folder ?? '');
+  await writeFile(join(feat ?? '', 'cart.js'), 'one\ntwo\n');
+  const calls = { role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'Bash', input: { command: `cd "${feat}" && npm test` } }] };
+  await appendFile(file, `${JSON.stringify({ type: 'assistant', uuid: 'a1', timestamp: at, cwd: dir, message: calls })}\n`);
+  const part = join(spare ?? '', 'docs');
+  await mkdir(part);
+  for (const path of [spare, part]) await post(port, '/api/pins', pageHeaders(port), JSON.stringify({ session: sessionId, scope: 'session', change: { action: 'add', pin: { path, at } } }));
+  /** @param {string} address @param {Record<string, string>} query */
+  const ask = async (address, query) => (await fetch(`${base}${address}?${new URLSearchParams(query)}`)).json();
+
+  const { trees } = await ask('/api/work-trees', { session: sessionId });
+  const folder = trees[0].folder;
+  const { branch, files, viewed: before } = await ask('/api/changes', { folder, mode: 'own' });
+  const { path, from, to } = files[0].edits[0];
+  const versions = await ask('/api/changes/versions', { folder, mode: 'own', path, from, to });
+  const told = [
+    await post(port, '/api/changes/viewed', pageHeaders(port), JSON.stringify({ folder, marks: [files[0].mark], viewed: true })),
+    await post(port, '/api/changes/parent', pageHeaders(port), JSON.stringify({ folder, branch: 'feat', parent: 'spare' })),
+  ];
+  const after = await ask('/api/changes', { folder, mode: 'own' });
+  const refused = await Promise.all(['', '?pane=w1:p1', '?session=../x'].map(async (query) => (await fetch(`${base}/api/work-trees${query}`)).status));
+
+  assert.deepEqual(
+    {
+      trees: trees.map((/** @type {{ folder: string, branch: string, repository: string, isOwn: boolean, at?: number }} */ tree) => [tree.folder, tree.branch, tree.repository, tree.isOwn, tree.at]),
+      changes: [branch, path, versions.after, before],
+      told: told.map(({ status }) => status),
+      after: [after.viewed.length, after.starts[0].parent, after.starts[0].how],
+      none: [await ask('/api/changes', { folder: join(repo.dir, 'gone'), mode: 'own' }), await ask('/api/branch', { folder })],
+      refused,
+    },
+    {
+      trees: [[feat, 'feat', basename(dir), false, Date.parse(at)], [dir, 'main', basename(dir), true, Date.parse(at)], [spare, 'spare', basename(dir), false, undefined]],
+      changes: ['feat', 'cart.js', 'one\ntwo\n', []],
+      told: [200, 200],
+      after: [1, 'spare', 'chosen'],
+      none: [{ ok: false, error: 'not-a-repository' }, { branch: 'feat' }],
+      refused: [400, 400, 400],
+    },
+  );
+});
+
 test('A change marked as viewed is told as viewed until the mark is taken off', async (t) => {
   const { ask, tell } = await paneOnBranch(t);
   const viewed = async () => {
@@ -5218,7 +5267,7 @@ async function listening(server) {
 }
 
 // What the page can do with a file here it can do with one there, by the same requests: its text, a picture, a page and
-// what lies beside it, its history, a folder, a search of the project it is in, a download
+// what lies beside it, its history, a folder, a search of the project it is in, what its branch changed, a download
 test('What the page reads of a file on another computer is answered by the viewer there', async (t) => {
   const pc = await viewerOnPc(t);
   const { base } = await withServer(t, { computers: [pc.computer] });
@@ -5238,6 +5287,9 @@ test('What the page reads of a file on another computer is answered by the viewe
     `/api/search?root=${folder}&q=limit&mode=text&case=0&word=0`,
     `/api/search?root=${folder}&q=limit&mode=text&case=1&word=1&file=${path}`,
     `/api/links?path=${path}&root=${folder}`,
+    `/api/branch?folder=${folder}`,
+    `/api/changes?folder=${folder}&mode=own`,
+    `/api/changes/versions?folder=${folder}&mode=own&path=src%2Fapp.ts&from=${'a'.repeat(40)}&to=${'b'.repeat(40)}`,
   ];
 
   const answers = await Promise.all(requests.map(async (address) => (await fetch(`${base}${address}`)).text()));
@@ -5344,6 +5396,8 @@ test('What the page writes and asks about a file on another computer goes to the
     ['/api/file/create', { path: 'Q:/dev/shop/Plan.md', content: '# Plan\n', replace: false }],
     ['/api/names', { name: 'save', path: 'Q:/dev/shop/app.ts', line: 7, column: 9, intent: 'definition' }],
     ['/api/paths/in-document', { document: 'Q:/dev/shop/docs/plan.md', paths: ['src/app.ts'], folders: ['Q:/dev/shop'] }],
+    ['/api/changes/viewed', { folder: 'Q:/dev/shop', marks: ['x'.repeat(22)], viewed: true }],
+    ['/api/changes/parent', { folder: 'Q:/dev/shop', branch: 'feat', parent: 'main' }],
   ];
   const upload = '/api/file/upload?folder=Q%3A%2Fdev%2Fshop&name=notes.txt';
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
-import { readBranch } from '../server/git.js';
+import { readBranch, workTreeOf } from '../server/git.js';
 
 /**
  * A folder with git's HEAD file in it.
@@ -38,4 +38,13 @@ test('readBranch_Should_ShowDetachedHeadAsShortCommit', async () => {
   const root = await repository('1689bb5e0c4a7d2f9b8e6a5c3d1f0e9b8a7c6d5e\n');
 
   assert.equal(await readBranch(root), '1689bb5');
+});
+
+test('A folder that is not told by its whole path, as one of another system is not, is in no repository, though the viewer itself runs in one', async (t) => {
+  const repo = await repository('ref: refs/heads/main\n');
+  const before = process.cwd();
+  t.after(() => process.chdir(before));
+  process.chdir(repo);
+
+  assert.deepEqual({ whole: [await readBranch(repo), await workTreeOf(repo)], notWhole: [await readBranch('shop'), await workTreeOf('shop')] }, { whole: ['main', repo], notWhole: [undefined, undefined] });
 });

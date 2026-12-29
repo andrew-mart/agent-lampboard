@@ -36,7 +36,9 @@ import { icon } from './icons.js';
  *   download; saved: the name it is saved under
  * @typedef {{ kind: 'upload', name: string, existing: 'keep' | 'replace' } | { kind: 'skip' }} UploadAnswer — what to do
  *   with a file whose name is there already
- * @typedef {{ root: string, key?: string, listFolder: (path: string, order: FolderOrder) => Promise<FolderListing | undefined>, search: (query: SearchQuery) => Promise<SearchFound | undefined>, lookUp: (asked: NameAsked) => Promise<NameFound | undefined>, openFile: (target: FileTarget) => void, iconOf: import('./file-icons.js').IconOf, transfer: Transfer, order: { value: () => FolderOrder, choose: (order: FolderOrder) => void } }} ProjectSource
+ * @typedef {{ name: () => Promise<string | undefined>, open: () => void }} BranchThere — name: of the branch checked out in the folder now,
+ *   none outside a repository; open: what it changed into the panel
+ * @typedef {{ root: string, key?: string, ofBranch?: BranchThere | undefined, listFolder: (path: string, order: FolderOrder) => Promise<FolderListing | undefined>, search: (query: SearchQuery) => Promise<SearchFound | undefined>, lookUp: (asked: NameAsked) => Promise<NameFound | undefined>, openFile: (target: FileTarget) => void, iconOf: import('./file-icons.js').IconOf, transfer: Transfer, order: { value: () => FolderOrder, choose: (order: FolderOrder) => void } }} ProjectSource
  *   — root: the project's folder, the session's; key: how its files are listed, when otherwise than any folder's are —
  *   those of a folder opened by its path (browse.js); lookUp: a name in a file's code, in its project; openFile: a file into the panel, at a line or not; iconOf: a file's or
  *   folder's icon; transfer: its files downloaded and uploaded; order: how the tree is listed, as the page keeps it
@@ -79,12 +81,12 @@ const aheadFolders = 40;
  * @param {() => void} onChosen what is chosen in the tree changed: a folder clicked, a file shown
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, actions: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined, showName: (asked: NameAsked, found: NameFound) => () => void, select: (path: string) => void, chosen: () => { path: string, kind: 'folder' | 'file' } }}
- *   — actions: the download and the upload, to stand over the tree; reload: the tree read again, and the search done again; summary: the project's folder, for the panel's header;
+ *   — actions: what its branch changed, the download and the upload, to stand over the tree; reload: the tree read again, and the search done again; summary: the project's folder, for the panel's header;
  *   showName: a name looked up in a file's code, in place of a search's matches — where it is defined and used; what it
  *   returns puts back the search it took the place of; select: the file shown beside the tree, marked in it; chosen: what is chosen in the project — a folder
  *   clicked, the file shown — else the project's folder
  */
-export function createProjectView({ root, listFolder, search, lookUp, openFile, iconOf, transfer, order }, onChosen, overlays) {
+export function createProjectView({ root, ofBranch, listFolder, search, lookUp, openFile, iconOf, transfer, order }, onChosen, overlays) {
   const separator = root.includes('\\') ? '\\' : '/';
   const field = h('input', { className: 'project-query', attrs: { type: 'search', placeholder: 'Search the project', 'aria-label': 'Search the project', enterkeyhint: 'search', autocomplete: 'off', spellcheck: 'false' } });
   const caseToggle = toggle('Aa', 'Match case');
@@ -110,7 +112,14 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
   };
   showOrder();
   // over the tree, apart from it: the panel puts them in its head
-  const actions = h('span', { className: 'project-over' }, [sorting, chosenDownload, chosenUpload]);
+  const changes = h('button', { className: 'icon-button project-changes', title: 'What its branch changed', attrs: { type: 'button', 'aria-label': 'What its branch changed', hidden: '' } }, [icon('branch')]);
+  changes.addEventListener('click', () => ofBranch?.open());
+  const showBranch = async () => {
+    const branch = await ofBranch?.name();
+    changes.hidden = branch === undefined;
+    if (branch !== undefined) changes.title = `What its branch changed: ${branch}`;
+  };
+  const actions = h('span', { className: 'project-over' }, [changes, sorting, chosenDownload, chosenUpload]);
   /** The folders open in the tree, by their paths. */
   /** @type {Set<string>} */
   const open = new Set();
@@ -526,6 +535,7 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
     element,
     actions,
     reload: async () => {
+      void showBranch();
       // a search asked while the tree is read is not done twice
       const searching = field.value !== '';
       if (listings.has(root)) drawTree();

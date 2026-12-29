@@ -7455,6 +7455,65 @@ table.diff tr.gap td {
   height: 12px;
 }
 
+/* The branches worked on beside the session (work-trees-view.js): a row a branch, and when it was worked on last. */
+.work-trees-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.work-tree {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.work-tree:hover,
+.work-tree:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.work-tree .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+}
+
+.work-tree-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.work-tree-branch,
+.work-tree-repository {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-tree-repository {
+  color: var(--text-4);
+  font-size: 11px;
+}
+
+.work-tree-when {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-4);
+  font-size: 11px;
+}
+
 /* The files pinned beside the session, under its notes (pins-view.js): a row a file — its icon, its name, where it is
    pinned — × at its end on hover, always there on a touch screen. */
 .pins-list {
@@ -10317,8 +10376,8 @@ div.blame-run {
 
 /* ---------- The branch's changes in the side panel (changes-view.js), and what was changed in a file (shown-change.js) ---------- */
 
-/* the button over a session: only while its folder has a branch */
-.session-head:not(:has(.fact-branch)) .head-changes {
+/* the button over a session: only while its folder has a branch, or it works on one elsewhere */
+.session-head:not(.works-elsewhere, :has(.fact-branch)) .head-changes {
   display: none;
 }
 
@@ -10384,6 +10443,16 @@ div.blame-run {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-elev);
+}
+
+/* the work tree looked at: what the field is for tells what is chosen in it */
+.changes-tree-field .changes-field-name {
+  display: none;
+}
+
+.changes-tree-field .changes-choice {
+  margin-bottom: 4px;
+  font-weight: 600;
 }
 
 .changes-scope-toggle {
@@ -10523,11 +10592,6 @@ div.blame-run {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.changes-find[hidden],
-.changes-footer[hidden] {
-  display: none;
 }
 
 .changes-query {

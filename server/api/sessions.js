@@ -10,7 +10,8 @@ import { askedFolders } from './asked-folder.js';
  * @typedef {import('../http.js').Asked} Asked
  * @typedef {import('../agents.js').Agent} Agent
  *
- * @typedef {object} SessionsDeps
+ * @typedef {import('./where-it-is.js').ElsewhereDeps & OwnDeps} SessionsDeps
+ * @typedef {object} OwnDeps
  * @property {Pick<import('../sessions.js').SessionIndex, 'list' | 'changes' | 'info'>} sessions
  * @property {Readonly<Record<import('../../public/model/composer.js').Agent, Pick<Agent, 'holds' | 'commands' | 'usage' | 'models'>>>} agents
  * @property {Pick<import('../herdr-view.js').HerdrView, 'layout'>} herdrView
@@ -20,8 +21,8 @@ import { askedFolders } from './asked-folder.js';
  * @param {SessionsDeps} deps
  * @returns {import('../http.js').Addresses}
  */
-export function sessionAddresses({ sessions, agents, herdrView }) {
-  const { inFolder } = askedFolders({ sessions, herdrView });
+export function sessionAddresses({ sessions, agents, herdrView, computersOf }) {
+  const { inFolder } = askedFolders({ sessions, herdrView, computersOf });
   return {
     get: {
       '/api/sessions': sendSessions,

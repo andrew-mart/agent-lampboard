@@ -42,9 +42,10 @@ const countedShort = { own: undefined, net: 'all that differs', common: "without
  * @param {object} parts
  * @param {ChangesSource} parts.source
  * @param {(file: ChangedFile) => void} parts.openChange — a file's change into the panel
+ * @param {(tree: import('../model/work-trees.js').WorkTree) => void} parts.openTree — what the branch of another work tree changed
  * @param {import('./file-icons.js').IconOf} parts.iconOf
  */
-export function createChangesView({ source, openChange, iconOf }) {
+export function createChangesView({ source, openChange, openTree, iconOf }) {
   const review = createBranchReview(source);
   const said = h('div', { className: 'panel-message changes-said', attrs: { role: 'status', hidden: '' } });
   /** @param {string | undefined} message */
@@ -58,7 +59,7 @@ export function createChangesView({ source, openChange, iconOf }) {
     say(isKept ? undefined : 'The viewer did not keep the mark.');
   };
 
-  const scope = createChangesScope(review, say);
+  const scope = createChangesScope(review, { say, openTree });
   const facts = h('div', { className: 'changes-facts' });
   const query = h('input', { className: 'changes-query', attrs: { type: 'search', placeholder: 'Filter by path', 'aria-label': 'Filter by path', autocomplete: 'off', spellcheck: 'false' } });
   const left = h('button', { className: 'changes-left', title: 'Show only what is left to view', attrs: { type: 'button', 'aria-pressed': 'false' } });
@@ -104,7 +105,8 @@ export function createChangesView({ source, openChange, iconOf }) {
     const trouble = review.trouble();
     // with none shown it is said in their place
     say(changes === undefined || trouble === undefined ? undefined : wordsOf(trouble));
-    for (const part of [scope.element, facts, top.querySelector('.changes-find'), footer]) if (part instanceof window.HTMLElement) part.hidden = changes === undefined;
+    top.hidden = changes === undefined;
+    footer.hidden = changes === undefined;
     if (changes !== undefined) {
       const viewed = changes.files.filter(review.isViewed).length;
       scope.draw(changes);

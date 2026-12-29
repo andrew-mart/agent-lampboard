@@ -12,6 +12,7 @@ const { createChangesView } = await import('../public/view/changes-view.js');
  * @typedef {import('../public/model/branch-changes.js').BranchChanges} BranchChanges
  * @typedef {Extract<BranchChanges, { ok: true }>} Changes
  * @typedef {import('../public/model/branch-changes.js').ChangedFile} ChangedFile
+ * @typedef {import('../public/model/work-trees.js').WorkTree} WorkTree
  * @typedef {import('../public/view/changes-view.js').ChangesAsked} ChangesAsked
  */
 
@@ -54,9 +55,10 @@ const changes = {
 /**
  * The list over a viewer that answers with these changes. What the viewer was asked and told is recorded.
  * @param {(asked: ChangesAsked) => BranchChanges | undefined | Promise<BranchChanges | undefined>} answer
- * @param {{ keeps?: boolean }} [viewer] - keeps: whether it keeps the marks it is told
+ * @param {{ keeps?: boolean, trees?: () => readonly WorkTree[] | undefined }} [viewer] - keeps: whether it keeps the marks it is told;
+ *   trees: those that the session works in, none while it does not say
  */
-function viewOf(answer, { keeps = true } = {}) {
+function viewOf(answer, { keeps = true, trees = () => [] } = {}) {
   /** @type {ChangesAsked[]} */
   const asked = [];
   /** @type {unknown[][]} */
@@ -66,15 +68,20 @@ function viewOf(answer, { keeps = true } = {}) {
   const view = createChangesView({
     source: {
       key: 'session:s1',
+      trees: async () => trees(),
       load: async (how) => {
         asked.push(how);
         return answer(how);
       },
       loadVersions: async () => undefined,
-      mark: async (marks, viewed) => (told.push(['mark', marks, viewed]), keeps),
-      chooseParent: async (branch, parent) => (told.push(['parent', branch, parent]), true),
+      mark: async (_asked, marks, viewed) => (told.push(['mark', marks, viewed]), keeps),
+      chooseParent: async (_asked, branch, parent) => (told.push(['parent', branch, parent]), true),
     },
     openChange: ({ path }) => opened.push(path),
+    openTree(tree) {
+      view.review.choose(tree);
+      void view.reload();
+    },
     iconOf: () => window.document.createElement('i'),
   });
   window.document.body.replaceChildren(view.element);
@@ -195,7 +202,7 @@ test('The changes are counted anew as chosen: another way, another start, after 
   await later.view.reload();
 
   // of another branch neither the start nor the commit holds; the way of counting is remembered
-  const plain = { mode: 'net', branch: undefined, since: undefined, after: undefined };
+  const plain = { mode: 'net', folder: undefined, branch: undefined, since: undefined, after: undefined };
   assert.deepEqual([...asked, ...later.asked], [{ ...plain, mode: 'own' }, plain, { ...plain, since: 'epic' }, { ...plain, since: 'epic', after: first }, { ...plain, branch: 'main' }, plain]);
   window.localStorage.clear();
 });
@@ -213,6 +220,7 @@ test('Of two choices made one after the other, before the viewer has answered, t
     const answers = [];
     const { view, element, asked } = viewOf(({ mode, after }) => new Promise((answer) => answers.push(() => answer(after === undefined ? { ...changes, mode } : { ok: false, error: 'no-commit' }))));
     const read = view.reload();
+    await settled();
     answers.at(-1)?.();
     await read;
     await fill(element, 'Changes to show', 'net');
@@ -226,7 +234,7 @@ test('Of two choices made one after the other, before the viewer has answered, t
     return { asked: asked.at(-1), facts: element.querySelector('.changes-facts')?.textContent, said: saidOver(element) };
   };
 
-  const net = { mode: 'net', branch: undefined, since: undefined, after: undefined };
+  const net = { mode: 'net', folder: undefined, branch: undefined, since: undefined, after: undefined };
   const facts = 'all that differs · 2 commits · 4 files · +19 −7';
   assert.deepEqual([await chosenAfterNet('Count from the start of', 'epic'), await chosenAfterNet('After commit', 'abcd')], [
     { asked: { ...net, since: 'epic' }, facts, said: undefined },
@@ -256,7 +264,7 @@ test('What cannot be counted as asked is said in words, and the changes stay as 
         ["git could not count the changes: the viewer's git may be too old for this way of counting.", true, 'own'],
         ["Could not get the branch's changes from the viewer.", true, 'own'],
       ],
-      again: [{ mode: 'own', branch: undefined, since: undefined, after: undefined }, undefined],
+      again: [{ mode: 'own', folder: undefined, branch: undefined, since: undefined, after: undefined }, undefined],
       later: ['own'],
     },
   );
@@ -284,6 +292,121 @@ test('A branch gone since it was chosen, or a way of counting that git does not 
   );
 });
 
+/** @param {string} branch @param {Partial<WorkTree>} [how] @returns {WorkTree} */
+const tree = (branch, how = {}) => ({ folder: `/trees/${branch}`, branch, repository: 'shop', isOwn: false, at: 5, ...how });
+
+test('The changes are those of the work tree that the session works in, to be chosen among all of them, and the one chosen is come back to', async () => {
+  const docs = tree('main', { folder: '/docs', isOwn: true });
+  let trees = [tree('feat'), tree('old'), docs];
+  /** @param {ChangesAsked} asked @returns {BranchChanges} */
+  const answer = ({ folder }) => {
+    const looked = trees.find((one) => (folder === undefined ? one.isOwn : one.folder === folder));
+    return looked === undefined ? { ok: false, error: 'not-a-repository' } : { ...changes, branch: looked.branch };
+  };
+  const { element, view, asked } = await read(answer, { trees: () => trees });
+  const field = element.querySelector('select[aria-label="Work tree"]');
+  assert.ok(field instanceof window.HTMLSelectElement);
+  const offered = [...field.options].map((option) => option.textContent);
+  const begun = [field.selectedOptions[0]?.textContent, view.summary()];
+  await fill(element, 'After commit', first ?? '');
+  await fill(element, 'Work tree', '/docs');
+  const later = await read(answer, { trees: () => trees });
+  await fill(later.element, 'Work tree', '/trees/old');
+  // removed since
+  trees = [tree('feat'), docs];
+  await later.view.reload();
+  window.localStorage.clear();
+
+  assert.deepEqual(
+    { offered, begun, asked: asked.map(({ folder, after }) => [folder, after]), later: later.asked.map(({ folder }) => folder), last: later.view.summary() },
+    {
+      offered: ['feat · shop', 'old · shop', 'main · shop, where the session runs'],
+      begun: ['feat · shop', 'feat since epic'],
+      asked: [['/trees/feat', undefined], ['/trees/feat', first], [undefined, undefined]],
+      later: [undefined, '/trees/old', '/trees/old', '/trees/feat'],
+      last: 'feat since epic',
+    },
+  );
+});
+
+test('The work tree looked at is the one chosen over the files, though the viewer writes its path otherwise since, or does not tell it', async () => {
+  const [old, feat] = [tree('old', { folder: 'D:/trees/old' }), tree('feat')];
+  let trees = [old, feat];
+  const { element, view, asked } = await read(() => changes, { trees: () => trees });
+  const field = element.querySelector('select[aria-label="Work tree"]');
+  assert.ok(field instanceof window.HTMLSelectElement);
+  const seen = [];
+  for (trees of [[feat, { ...old, folder: 'd:\\trees\\old' }], [feat]]) {
+    await view.reload();
+    seen.push([field.selectedOptions[0]?.textContent, field.options.length]);
+  }
+  // pressed beside the session, where it was listed before
+  view.review.choose(tree('spare'));
+  await view.reload();
+  seen.push([field.selectedOptions[0]?.textContent, field.options.length]);
+  window.localStorage.clear();
+
+  assert.deepEqual({ seen, asked: asked.map(({ folder }) => folder) }, { seen: [['old · shop', 2], ['old · shop', 2], ['spare · shop', 2]], asked: ['D:/trees/old', 'D:/trees/old', 'D:/trees/old', '/trees/spare'] });
+});
+
+test('Of another work tree chosen nothing is shown until it is read, and the same one chosen again keeps its files meanwhile', async () => {
+  const [feat, old] = [tree('feat'), tree('old')];
+  const { element, view } = await read(() => changes, { trees: () => [feat, old] });
+  const shown = () => ({ rows: rows(element).length, isToFilter: element.querySelector('.changes-query')?.closest('[hidden]') === null, told: element.querySelector('.changes-none:not([hidden])')?.textContent });
+  view.review.choose(feat);
+  const again = shown();
+  view.review.choose(old);
+  const another = shown();
+  window.localStorage.clear();
+
+  assert.deepEqual({ again, another }, { again: { rows: 6, isToFilter: true, told: undefined }, another: { rows: 0, isToFilter: false, told: 'Reading the branch…' } });
+});
+
+test('The branch is told once over the files: by the work tree to choose there, or else beside what it is compared with', async () => {
+  /** @param {readonly WorkTree[]} trees */
+  const over = async (trees) => {
+    const { element } = await read(({ branch }) => ({ ...changes, branch: branch ?? 'feat' }), { trees: () => trees });
+    const line = () => all(element, '.changes-scope-toggle span').filter((part) => !part.hidden && part.textContent !== '').map((part) => part.textContent);
+    const before = line();
+    await fill(element, 'Branch', 'epic');
+    return [before, line()];
+  };
+
+  assert.deepEqual({ several: await over([tree('feat'), tree('old')]), alone: await over([tree('feat')]) }, { several: [['since epic'], ['epic', 'since epic']], alone: [['feat', 'since epic'], ['epic', 'since epic']] });
+});
+
+test('With one work tree there is nothing to choose among', async () => {
+  const { element } = await read(() => changes, { trees: () => [tree('feat', { isOwn: true })] });
+  const field = element.querySelector('.changes-tree-field');
+
+  assert.ok(field instanceof window.HTMLElement);
+  assert.equal(field.hidden, true);
+});
+
+test('While the viewer is out of reach there is still what to choose among, and once it is back the tree worked in is begun with', async () => {
+  let isThere = false;
+  const trees = [tree('feat'), tree('main', { folder: '/docs', isOwn: true })];
+  const { element, view, asked } = await read(() => (isThere ? changes : undefined), { trees: () => (isThere ? trees : undefined) });
+  isThere = true;
+  await view.reload();
+  isThere = false;
+  await view.reload();
+  const field = element.querySelector('.changes-tree-field');
+
+  assert.ok(field instanceof window.HTMLElement);
+  assert.deepEqual({ asked: asked.map(({ folder }) => folder), isOffered: !field.hidden, offered: field.querySelectorAll('option').length }, { asked: [undefined, '/trees/feat', '/trees/feat'], isOffered: true, offered: 2 });
+});
+
+test('What the reader chose to count by holds, though the work trees are told only after it', async () => {
+  let areTold = false;
+  const { element, view, asked } = await read(() => changes, { trees: () => (areTold ? [tree('feat')] : undefined) });
+  await fill(element, 'After commit', first ?? '');
+  areTold = true;
+  await view.reload();
+
+  assert.deepEqual(asked.map(({ folder, after }) => [folder, after]), [[undefined, undefined], [undefined, first], [undefined, first]]);
+});
+
 test('Counted after a commit, the changes are told to be of the commits past it alone', async () => {
   const { element, view } = await read(() => ({ ...changes, after: first }));
 
@@ -305,11 +428,15 @@ test('Of two answers the one asked for last is shown, whichever comes first', as
   /** @type {((changes: Changes) => void)[]} */
   const answers = [];
   const { view, element } = viewOf(() => new Promise((answer) => answers.push(answer)));
+  const begun = view.reload();
+  await settled();
+  answers[0]?.(changes);
+  await begun;
   const slow = view.reload();
   const quick = view.reload();
-  answers[1]?.({ ...changes, files: changes.files.slice(3) });
+  answers[2]?.({ ...changes, files: changes.files.slice(3) });
   await quick;
-  answers[0]?.(changes);
+  answers[1]?.(changes);
   await slow;
 
   assert.deepEqual(rows(element), ['M logo.png']);

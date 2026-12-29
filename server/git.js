@@ -1,20 +1,42 @@
 // @ts-check
-// The branch checked out in a folder, read from git's own files. The transcript records a branch too, but Claude Code
-// does not update it after /cd or a checkout outside the session.
+// The branch checked out in a folder, and whose the work tree is, read from git's own files. The transcript records a branch too, but
+// Claude Code does not update it after /cd or a checkout outside the session.
 import { readFile, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 /**
  * @param {string} dir — a folder in the repository, at any depth
  * @returns {Promise<string | undefined>} — a detached head as its short commit; undefined outside a repository
  */
 export async function readBranch(dir) {
-  const gitDir = await findGitDir(resolve(dir));
+  const gitDir = await findGitDir(dir);
   if (gitDir === undefined) return undefined;
+  const { branch, commit } = await headOf(gitDir);
+  return branch ?? commit?.slice(0, 7);
+}
+
+/** What is checked out by a git folder's HEAD: a branch, or a commit by itself. @param {string} gitDir */
+async function headOf(gitDir) {
   const head = (await readFile(join(gitDir, 'HEAD'), 'utf8').catch(() => '')).trim();
-  const branch = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1];
-  if (branch !== undefined) return branch;
-  return /^[0-9a-f]{40,64}$/.test(head) ? head.slice(0, 7) : undefined;
+  return { branch: /^ref: refs\/heads\/(.+)$/.exec(head)?.[1], commit: /^[0-9a-f]{40,64}$/.exec(head)?.[0] };
+}
+
+/** @typedef {{ branch: string | undefined, isMain: boolean, repository: string }} WorkTreeFacts — repository: its name, one for all its work trees */
+
+/**
+ * What is checked out in a work tree, and of which repository it is.
+ * @param {string} top — its top folder
+ * @returns {Promise<WorkTreeFacts | undefined>} — none: it is not there
+ */
+export async function aboutWorkTree(top) {
+  const gitDir = await findGitDir(top);
+  if (gitDir === undefined) return undefined;
+  // a work tree's own git folder is in the repository's: it says where that is
+  const common = resolve(gitDir, (await readFile(join(gitDir, 'commondir'), 'utf8').catch(() => '.')).trim());
+  const [{ branch }, remoteHead] = await Promise.all([headOf(gitDir), readFile(join(common, 'refs', 'remotes', 'origin', 'HEAD'), 'utf8').catch(() => '')]);
+  const main = /^ref: refs\/remotes\/origin\/(.+)$/.exec(remoteHead.trim())?.[1];
+  const isMain = main === undefined ? branch === 'main' || branch === 'master' : branch === main;
+  return { branch, isMain, repository: basename(basename(common) === '.git' ? dirname(common) : common).replace(/\.git$/, '') };
 }
 
 /**
@@ -33,10 +55,27 @@ export function isCommit(text) {
  * @returns {Promise<string | undefined>} — undefined outside a repository
  */
 export async function workTreeOf(dir) {
-  for (let current = resolve(dir); ; current = dirname(current)) {
-    if (await stat(join(current, '.git')).then(() => true, () => false)) return current;
-    if (dirname(current) === current) return undefined;
-  }
+  // a path that is not whole here, D:\shop on Linux say, would lead from the folder that the viewer runs in
+  return isAbsolute(dir) ? createWorkTreeFinder()(resolve(dir)) : undefined;
+}
+
+/**
+ * Finds the work trees that many folders are in, each folder above them looked at once.
+ * @returns {(folder: string) => Promise<string | undefined>} — of a whole path, there or not
+ */
+export function createWorkTreeFinder() {
+  /** @type {Map<string, Promise<string | undefined>>} */
+  const found = new Map();
+  /** @param {string} folder @returns {Promise<string | undefined>} */
+  const find = (folder) => {
+    const known = found.get(folder);
+    if (known !== undefined) return known;
+    const above = dirname(folder);
+    const top = stat(join(folder, '.git')).then(() => folder, () => (above === folder ? undefined : find(above)));
+    found.set(folder, top);
+    return top;
+  };
+  return find;
 }
 
 /**

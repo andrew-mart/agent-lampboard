@@ -35,6 +35,7 @@ import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../m
  * @property {Opened | undefined} opened — what the address of the page names, none for the list
  * @property {import('../model/after-look.js').Shown | undefined} shown — what stands on the page: on a phone it stays so
  *   behind the list
+ * @property {readonly import('../model/work-trees.js').WorkTree[]} workTrees — those that the session open works in; none over a terminal
  * @property {readonly Opened[]} recentTabs — what was opened, the latest first
  * @property {boolean} isInSight — the page is not behind another tab, nor put away
  * @property {string} search — the words in the search box
@@ -90,6 +91,7 @@ const nothingTold = {
   saved: new Map(),
   opened: undefined,
   shown: undefined,
+  workTrees: [],
   recentTabs: [],
   isInSight: true,
   search: '',

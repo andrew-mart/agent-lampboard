@@ -72,12 +72,14 @@ async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: tr
   const list = createChangesView({
     source: {
       key: 'session:s1',
+      trees: async () => [],
       load: async () => answer(),
       loadVersions: async (_asked, { from, to }) => versions(from, to),
       mark: async () => true,
       chooseParent: async () => true,
     },
     openChange: () => undefined,
+    openTree: () => undefined,
     iconOf: () => window.document.createElement('i'),
   });
   await list.reload();

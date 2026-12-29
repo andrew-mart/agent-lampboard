@@ -66,8 +66,9 @@ import { createTabSwitcher } from './view/tab-switcher.js';
 import { createTasksView } from './view/tasks-view.js';
 import { createTerminals } from './view/terminal-view.js';
 import { createUsageRows } from './view/usage-rows.js';
-import { browsedProjectAt, lookAt, projectAt } from './view/viewer-files.js';
+import { browsedProjectAt, changesOf, lookAt, projectAt, workTreesOf } from './view/viewer-files.js';
 import { createVoiceDock } from './view/voice.js';
+import { createWorkTreesView } from './view/work-trees-view.js';
 import { lockPageZoom } from './view/zoom-lock.js';
 
 /**
@@ -387,9 +388,10 @@ function openSession(id) {
   const { view, agent } = feed;
   const box = boxes.of(id);
   const folder = () => folderOf({ kind: 'session', id }, state.now());
-  // the notes and the files pinned stand over the flags and the prompts
+  // the notes, the files pinned and the branches worked on stand over the flags and the prompts
   const desk = desks.beside(id, folder);
-  const outline = outlines.beside(feed, desk.elements);
+  const branches = createWorkTreesView((tree) => filePanel.showChanges(changesOf({ kind: 'session', id }), tree));
+  const outline = outlines.beside(feed, [...desk.elements, branches.element]);
   const composer = createComposer(box, {
     agent,
     voices,
@@ -427,6 +429,13 @@ function openSession(id) {
   const stopHearing = feedHub.onChanged((topics) => {
     if (topics === 'all' || topics.includes('herdr')) box.poke();
   });
+  // where it works it tells by what it does: asked for as its turns begin and end too, and now and then
+  const workTrees = pollWhileShown(window, {
+    ask: workTreesOf(id),
+    told: (now) => now && state.change({ workTrees: now }),
+    everyMs: toldEveryMs,
+    first: 'now',
+  });
   /** @type {import('./view/session-view.js').SessionStatus | undefined} */
   let statusBefore;
   // what the feed told while it was out of sight, or before, comes first
@@ -437,6 +446,7 @@ function openSession(id) {
       if (statusBefore !== undefined && status !== statusBefore) {
         box.poke();
         tasks.poke();
+        workTrees.poke();
       }
       statusBefore = status;
       outline.onStatus(status);
@@ -447,6 +457,7 @@ function openSession(id) {
   });
   // the conversation its tab went on from, over the feed, once the list has it
   const letGo = state.watch(['history', 'sessions', 'minute'], (now) => view.setLead(linkToEarlier(id, now)));
+  const letGoOfBranches = state.watch(['workTrees', 'minute'], (now) => branches.show(now.workTrees, Date.now()));
   session = {
     id,
     folder,
@@ -457,6 +468,9 @@ function openSession(id) {
     isBegun: composer.isBegun,
     close() {
       letGo();
+      letGoOfBranches();
+      workTrees.stop();
+      state.change({ workTrees: [] });
       stopHearing();
       feed.relay.detach();
       head.dispose();

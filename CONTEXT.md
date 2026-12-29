@@ -53,7 +53,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **pin**: a file or a folder listed beside a session: on its desk, which the code calls the scope `folder`, or for that session alone.
 - **bookmark**: a flag on a message of the feed.
 - **check**: a green mark on a message that is dealt with. The viewer keeps checks, but `public/app.js` gives them to no feed, so the page shows none.
-- **outline**: the column to the right of the feed: notes, pins, bookmarks and prompts.
+- **outline**: the column to the right of the feed: notes, pins, the branches worked on, bookmarks and prompts.
 - **side panel**: the panel at the right edge that shows a file, a note or a list, such as the changes of a branch. Its module is `public/view/file-panel.js`.
 - **leaf**: of the side panel: a file, a file's change, a note or a list, and the head over it. What a link in a document opened is on a leaf of its own, over the document's or beside it.
 - **document put away**: a file or a note that the side panel has shown, kept as a card under the feed until it is closed.
@@ -61,6 +61,8 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 
 ### What a branch changed
 
+- **work tree**: git's: a folder where a branch is checked out; a repository may have several. A session **runs in** one folder, and **works in** every work tree
+  that its agent's tools name, those where it sends other agents to work among them.
 - **parent**: of a branch: the one it was made from, as git has recorded it, as the viewer finds it by the commits, or as its user chose it.
 - **start**: of a branch: the commit at which it left its parent. The parent has a start too, and so on, down to the main branch.
 - **edit**: what one commit changed in a file, or what is not committed there yet. All the edits of a branch in a file, one after another, are the file's **change**.
@@ -88,9 +90,10 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **What is kept**: `server/state-file.js` (`createStateFile`) keeps a value in a JSON file: `read`, `change`. `server/viewer-state.js` (`openViewerState`) lists all that is kept.
   `server/desks.js` knows which desk a session is at, `server/desk-files.js` the desks' files. `server/told-once.js` (`once`) does once what a page may tell many times.
 - **Files**: `server/files.js` reads and saves a text, `server/project.js` lists and searches a folder, `server/transfer.js` has downloads and uploads, `server/language-servers.js` looks up names.
-  Files of another computer go through `server/computers.js` and `server/other-viewer.js`.
+  Files of another computer go through `server/computers.js` and `server/other-viewer.js`; `server/api/where-it-is.js` passes on a request that names a path there.
 - **What a branch changed**: `server/branch-changes.js` (`branchChanges`) has its files with their edits, `server/branch-starts.js` (`startsOf`) finds the parent and the start,
   `server/file-versions.js` (`fileVersions`) reads a file before and after. `server/changes-kept.js` keeps the marks of what was viewed, and the parents chosen by hand.
+  In which work trees a session works `server/work-trees.js` tells (`createWorkTrees`, `workTreesOffered`), by the paths in its transcript (`server/named-paths.js`).
 - **Voice calls and meetings with Codex**: `server/codex-voice.js`, `server/meeting-*.js`, and on the page `public/view/voice.js`, `public/view/meeting-*.js`.
 
 A prompt goes into a terminal through these, one after another:
@@ -119,7 +122,7 @@ The rest is in `public/view/`:
   `viewer-store.js` (`createViewerStore`) for a list that the viewer keeps, `herdr-catch-up.js` (`carryOut`) for herdr, `list-catch-up.js` for the sessions.
 - **The prompt box**: `prompt-box.js` (`createPromptBoxes`) holds it, `composer-view.js` draws it, `box-prompts.js` and `outbox.js` have the line of prompts, `send-prompt.js` tells the viewer of one.
 - **The feed**: `feed-column.js` shows one, `session-view.js` (`mountSession`) draws it, `tool-view.js` a tool call in it, `markdown.js` (`renderMarkdown`) a text.
-- **Around the feed**: `heads.js` chooses the buttons over it, `session-header.js` draws them. `outline-view.js` is the outline, `session-desk.js` the desk in it (`notes-store.js`, `pins-store.js`).
+- **Around the feed**: `heads.js` chooses the buttons over it, `session-header.js` draws them. `outline-view.js` is the outline, `session-desk.js` the desk in it (`notes-store.js`, `pins-store.js`), `work-trees-view.js` the branches.
 - **The sidebar and the tabs**: `sidebar.js` shows one of two lists, `herdr-sidebar.js` or `session-list.js`. `tab-bar.js` has the tabs over the feed, `tab-switcher.js` is for Ctrl+Tab.
 - **The side panel**: `file-panel.js`, with `panel-trail.js` for what it shows, over what, and where Back leads. `panel-leaf.js` is what each step is shown on. `shown-file.js`, `project-view.js`, `changes-view.js`, `shown-change.js` and `note-panel.js` draw what is in it.
   A file's change is compared by `diff-editor.js` (`createDiffEditor`), loaded with the first one: `diff-changes.js` finds the differences, `diff-columns.js` sets the versions side by side.

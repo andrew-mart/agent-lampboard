@@ -132,6 +132,8 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
         // the history tells which launcher it runs in, for the restart in the other
         state.watch(['layout', 'history'], ({ layout, history: ran }) => restart.show(layout, { isThroughGpt: ran[id]?.claudeGpt === true })),
         state.watch(['layout'], ({ layout }) => header.showRunning(layout)),
+        // run in a folder of no repository, it may work in others all the same
+        state.watch(['workTrees'], ({ workTrees }) => header.element.classList.toggle('works-elsewhere', workTrees.some(({ isOwn }) => !isOwn))),
       ];
       return {
         element: header.element,

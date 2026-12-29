@@ -24,14 +24,14 @@ import { fileLinks } from '../links.js';
 import { pageScript } from '../page-script.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from '../project.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from '../transfer.js';
+import { answeredWhereItIs } from './where-it-is.js';
 
 /**
  * @typedef {import('../http.js').Asked} Asked
  * @typedef {import('../http.js').Told} Told
  *
- * @typedef {object} FilesDeps
- * @property {(request: import('../http.js').IncomingMessage) => import('../computers.js').Computers} computersOf The other
- *   computers whose files open here, as a request has them.
+ * @typedef {import('./where-it-is.js').ElsewhereDeps & OwnDeps} FilesDeps
+ * @typedef {object} OwnDeps
  * @property {readonly string[]} browse The folders whose files open by a path typed into the page (browse.js), whole paths.
  * @property {Pick<import('../language-servers.js').LanguageServers, 'lookUp'>} languageServers They look names in files up, as
  *   an editor does.
@@ -96,19 +96,7 @@ export function fileAddresses({ computersOf, browse, languageServers }) {
   // a folder's date — the latest file in it — found for a repository at once, kept while the tree reads its folders
   const dates = createFolderDates({ now: () => Date.now(), keptMs: folderDatesKeptMs, forgetMs: folderDatesForgetMs, maxFiles: maxDatedFiles });
   const browsed = createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates });
-
-  /**
-   * A request answered by the viewer on another computer, if all the paths it names are there; else by this one.
-   * @param {Asked} asked
-   * @param {readonly string[]} paths
-   * @param {() => Promise<void> | void} answer
-   * @param {unknown} [body] - the request's JSON, once it is read
-   */
-  async function whereItIs(asked, paths, answer, body) {
-    const there = computersOf(asked.request).holding(paths);
-    if (there === undefined) return answer();
-    if ((await there.pass(asked.request, asked.response, body)) === 'away') return sendJson(asked.response, { ok: false, error: 'computer-away' }, 502);
-  }
+  const whereItIs = answeredWhereItIs({ computersOf });
 
   /**
    * A question about files, by the parameters that name their paths.
