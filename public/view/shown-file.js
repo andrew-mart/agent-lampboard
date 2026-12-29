@@ -3,6 +3,7 @@
 // with the buttons for how it shows — its source or the document, a page's scripts, a document's own colours, long lines
 // wrapped, who last changed each line — and the one that copies its text. One file at a time: what comes late — file-views
 // itself, a text, a blame — is for the file asked for last, or for none.
+import { videoTypeOfPath } from '../model/file-ref.js';
 import { folderAddress } from '../model/folder-address.js';
 import { pressedAddressTold } from '../model/page-link.js';
 import { whyPartIsMissing } from './ask-viewer.js';
@@ -19,9 +20,10 @@ import { callsListeners, onFileLinkPressed } from './page-presses.js';
 import { panelButton } from './panel-button.js';
 import { readFile } from './read-file.js';
 import { recall, remember } from './remembered.js';
+import { createVideoPlayer } from './video-player.js';
 
 /**
- * @typedef {import('file-views').FileKind} FileKind
+ * @typedef {import('file-views').FileKind | 'video'} FileKind — a video the panel plays by itself (video-player.js)
  * @typedef {import('./file-links.js').FileTarget} FileTarget
  * @typedef {import('./panel-trail.js').FileStep} FileStep
  * @typedef {import('./panel-trail.js').ReadingPlace} ReadingPlace
@@ -47,7 +49,7 @@ import { recall, remember } from './remembered.js';
 /**
  * What the body holds, until something else is asked of it.
  * @typedef {object} Drawing
- * @property {import('file-views').FileView | undefined} fileView
+ * @property {{ dispose: () => void } | undefined} view — what draws it, or plays it
  * @property {(() => ReadingPlace) | undefined} place — where the reader is in the file, once it is drawn
  * @property {(() => void) | undefined} unwrap
  * @property {(() => void) | undefined} letGoOfPlace — the reader's place in a document is kept, however wide it is made, until then
@@ -84,7 +86,7 @@ const coloursKeys = { pdf: 'viewer.pdfColours', docx: 'viewer.docxColours' };
  * @param {(target: FileTarget) => void} parts.onLink — a link to a file pressed in an HTML page
  * @param {import('./file-editor.js').OnName} parts.onName — a name in the code, or in the text edited, gone from
  * @param {(as: { isText: boolean, isEdited: boolean }) => void} parts.onDress — known what the file is, and as what it
- *   shows: isText: not a picture, a PDF, a Word document
+ *   shows: isText: not a picture, a video, a PDF, a Word document
  * @param {import('./file-editor.js').MakeEditor} parts.markdownEditor
  * @param {import('./file-editor.js').NotesEngine} parts.notesEngine
  * @param {import('./file-editor.js').EditedFiles} parts.edited — the files being edited, here or on the panel's other leaf
@@ -125,8 +127,8 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
   let runsScripts = false;
   /** @type {Drawing} */
   let drawing = nothingDrawn();
-  /** The count of drawings: in a picture's address, it makes ↻ fetch it again — a page reuses a picture it has loaded from
-   * the same address. */
+  /** The count of drawings: in a picture's address, and a video's, it makes ↻ fetch it again — a page reuses what it has loaded
+   * from the same address. */
   let drawings = 0;
 
   let isWrapped = recall(wrapKey) === 'on';
@@ -232,6 +234,8 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
     return loaded;
   };
 
+  /** @param {string} path */
+  const videoUrl = (path) => `/api/file/video?path=${encodeURIComponent(path)}&load=${drawings}`;
   /** @type {Omit<import('file-views').Host, 'documentUrl'>} */
   const host = {
     text: async (path) => {
@@ -290,7 +294,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
   const release = () => {
     drawing.unwrap?.();
     drawing.letGoOfPlace?.();
-    drawing.fileView?.dispose();
+    drawing.view?.dispose();
     drawing = nothingDrawn();
     blameBeside.leave();
     names.leave();
@@ -311,7 +315,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
    * @param {boolean} hasSource — besides its drawing
    */
   const dress = (kind, hasSource) => {
-    const isText = kind !== 'image' && kind !== 'pdf' && kind !== 'docx';
+    const isText = kind !== 'image' && kind !== 'video' && kind !== 'pdf' && kind !== 'docx';
     copy.hidden = !isText;
     edit.hidden = !isText;
     edit.classList.toggle('on', isEdited);
@@ -332,7 +336,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
   /**
    * The file read and drawn.
    * @param {FileTarget} target
-   * @param {number} [scrollTop] where it is scrolled to once it is drawn
+   * @param {number} [scrollTop] where it is scrolled to once it is drawn, a video — the second it goes on from
    */
   const draw = (target, scrollTop) => {
     drawings++;
@@ -342,9 +346,9 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
     void fileViews().then(
       ({ hasSource, kindOfPath, renderFile }) => {
         if (drawing !== mine) return;
-        const kind = kindOfPath(target.path);
+        const kind = videoTypeOfPath(target.path) === undefined ? kindOfPath(target.path) : 'video';
         const view = (mode ??= firstMode(kind, target));
-        dress(kind, hasSource(kind));
+        dress(kind, kind !== 'video' && hasSource(kind));
         // on a touch screen a page's frame grows as tall as the page and the panel scrolls it: an iPhone scrolls no
         // frame in the sheet, the swipe going to the session behind it
         const frames = isByTouch() ? 'grow' : 'scroll';
@@ -364,9 +368,17 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
           else body.scrollTop = scrollTop;
         };
         body.scrollTop = 0;
-        mine.fileView = renderFile(body, target, { view, scripts: runsScripts ? 'on' : 'off', frames }, hostFor(target, ready));
+        if (kind === 'video') {
+          const player = createVideoPlayer(videoUrl(target.path), scrollTop ?? 0);
+          mine.view = player;
+          mine.place = () => ({ view, scrollTop: player.playedTo() });
+          body.replaceChildren(player.element);
+          return;
+        }
+        const drawn = renderFile(body, target, { view, scripts: runsScripts ? 'on' : 'off', frames }, hostFor(target, ready));
+        mine.view = drawn;
         if (kind === 'image') body.querySelector('img')?.addEventListener('load', () => ready(), { once: true });
-        void mine.fileView.document.then((page) => {
+        void drawn.document.then((page) => {
           if (page) ready(page.scroll);
           const inPage = page?.keys?.document.defaultView ?? undefined;
           if (inPage === undefined) return;
@@ -448,7 +460,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
 
 /** @returns {Drawing} */
 function nothingDrawn() {
-  return { fileView: undefined, place: undefined, unwrap: undefined, letGoOfPlace: undefined };
+  return { view: undefined, place: undefined, unwrap: undefined, letGoOfPlace: undefined };
 }
 
 /**

@@ -255,6 +255,69 @@ test('filePanel_Should_KeepFileOpenedLater_When_EarlierPictureFails', async () =
   assert.equal(shownPicture(), 'D:/dev/x/docs/screenshot.png');
 });
 
+/** The video that the panel plays. @param {HTMLElement} panel */
+function playerIn(panel) {
+  const player = panel.querySelector('.panel-body video');
+  assert.ok(player instanceof window.HTMLVideoElement, 'no video in the panel');
+  return player;
+}
+
+// A video linked from the feed plays in the panel, not refused as a file that is not text; there is no text of it to copy or edit
+test('A video opened in the panel plays there, in the page on an iPhone too', async () => {
+  const panel = await openedAt('D:/dev/x/docs/demo.mp4');
+
+  const player = playerIn(panel);
+  const source = new URL(player.src);
+  assert.deepEqual({ address: source.pathname, path: source.searchParams.get('path') }, { address: '/api/file/video', path: 'D:/dev/x/docs/demo.mp4' });
+  assert.deepEqual([player.controls, player.hasAttribute('playsinline')], [true, true]);
+  assert.deepEqual(['.panel-copy', '.panel-edit', '.panel-links', '.panel-view-toggle'].filter((button) => panel.querySelector(button)?.closest('[hidden]') === null), []);
+});
+
+// The file is gone, or its picture is packed in a way this browser does not know
+test('A video that does not play leaves a word in its place', async () => {
+  const panel = await openedAt('D:/dev/x/docs/gone.mp4');
+
+  playerIn(panel).dispatchEvent(new window.Event('error'));
+
+  assert.deepEqual([...panel.querySelectorAll('.panel-body > *')].map((node) => node.className), ['panel-message']);
+});
+
+// A <video> taken off the page is heard on, and holds its connection to the viewer, until it is given nothing to load
+test('A video left is let go of, whether the panel is put away or shows another file', async (t) => {
+  /** The videos the browser was told to load anew, and what. @type {[player: Element, address: string | null][]} */
+  const loaded = [];
+  t.mock.method(window.HTMLMediaElement.prototype, 'load', /** @this {HTMLMediaElement} */ function load() {
+    loaded.push([this, this.getAttribute('src')]);
+  });
+  const { panel, files, open } = filePanel();
+  open('D:/dev/x/docs/demo.mp4');
+  await drawn();
+  const first = playerIn(panel);
+  open('D:/dev/x/docs/mobile.png');
+  await drawn();
+  open('D:/dev/x/docs/demo.mp4');
+  await drawn();
+  const second = playerIn(panel);
+  files.close();
+
+  assert.deepEqual(loaded, [[first, null], [second, null]]);
+});
+
+// As a document opens again where its reader was
+test('A video put away goes on from where it was, and ↻ plays it from its beginning', async () => {
+  const { panel, files } = filePanel();
+  files.open(at('D:/dev/x/docs/demo.mp4'));
+  await drawn();
+  playerIn(panel).currentTime = 754.5;
+  files.close();
+  files.reopen();
+  await drawn();
+  const reopened = playerIn(panel).currentTime;
+  await press(panel, '.panel-reload');
+
+  assert.deepEqual({ reopened, loadedAnew: playerIn(panel).currentTime }, { reopened: 754.5, loadedAnew: 0 });
+});
+
 // A file's text may come late, or the word that its path is a folder's
 test('What comes for a file only once something else was opened changes nothing', async () => {
   /** @param {object} reply — to the file opened first @param {(shown: ReturnType<typeof filePanel>) => void} openSince */

@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { readdirSync, readlinkSync } from 'node:fs';
-import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1351,6 +1351,44 @@ test('fileImage_Should_SendTiffScanAsPicture', async (t) => {
   }));
 
   assert.deepEqual(sent, scans.map(() => ({ status: 200, type: 'image/tiff', bytes: tiff })));
+});
+
+// The panel plays a linked video as a <video>. A browser goes to a place in it by asking for the bytes from there on, and Safari
+// plays none that does not come in parts
+test('A video comes as one, whole or the part a player asks for, however large it is', async (t) => {
+  const { port, root } = await withServer(t);
+  const path = join(root, 'demo.MP4');
+  await writeFile(path, '0123456789');
+  const long = join(root, 'long.mp4');
+  await writeFile(long, '');
+  await truncate(long, 300 * 1024 * 1024); // more than any file the panel draws may be
+  /** @param {string} video @param {string} [range] */
+  const asked = (video, range) => rawGet(port, `/api/file/video?${new URLSearchParams({ path: video })}`, range === undefined ? {} : { range });
+  /** @param {Awaited<ReturnType<typeof asked>>} reply */
+  const sent = ({ status, headers, body }) => [status, headers['content-type'], headers['accept-ranges'], headers['content-range'], body.toString()];
+
+  const whole = await asked(path);
+  const probe = await asked(path, 'bytes=0-1');
+  const further = await asked(path, 'bytes=6-');
+  const end = await asked(long, 'bytes=314572798-');
+
+  assert.deepEqual([whole, probe, further, end].map(sent), [
+    [200, 'video/mp4', 'bytes', undefined, '0123456789'],
+    [206, 'video/mp4', 'bytes', 'bytes 0-1/10', '01'],
+    [206, 'video/mp4', 'bytes', 'bytes 6-9/10', '6789'],
+    [206, 'video/mp4', 'bytes', 'bytes 314572798-314572799/314572800', '\0\0'],
+  ]);
+});
+
+test('What is no video, or is not there, is not sent as a video', async (t) => {
+  const { base, file, root } = await withServer(t);
+
+  const refusals = await Promise.all([file, join(root, 'gone.mp4'), root, 'demo.mp4'].map(async (path) => {
+    const reply = await fetch(`${base}/api/file/video?${new URLSearchParams({ path })}`);
+    return [reply.status, (await reply.json()).error];
+  }));
+
+  assert.deepEqual(refusals, [[415, 'not-video'], [404, 'not-found'], [400, 'not-a-file'], [400, 'not-absolute']]);
 });
 
 test('The viewer answers at this computer\'s names alone, and at no foreign host', async (t) => {
@@ -5125,6 +5163,7 @@ test('What the page reads of a file on another computer is answered by the viewe
   const requests = [
     `/api/file?path=${path}`,
     `/api/file/image?path=${path}&load=2`,
+    `/api/file/video?path=${path}&load=2`,
     `/api/file/download?path=${path}`,
     `/api/file/blame?path=${path}`,
     `/api/file/commit?path=${path}&commit=${'a'.repeat(40)}&file=src%2Fapp.ts`,

@@ -259,10 +259,28 @@ const imageTypes = new Map([
 ]);
 
 /**
+ * The videos the file panel plays, by extension.
+ * @type {ReadonlyMap<string, string>}
+ */
+const videoTypes = new Map([['mp4', 'video/mp4']]);
+
+/**
  * @param {string} path
  * @returns {string | undefined} — the media type of the picture at path; none when it is not one
  */
 export function imageTypeOfPath(path) {
-  const extension = /\.(\w+)$/.exec(path)?.[1]?.toLowerCase();
-  return extension === undefined ? undefined : imageTypes.get(extension);
+  return imageTypes.get(extensionOf(path));
+}
+
+/**
+ * @param {string} path
+ * @returns {string | undefined} — the media type of the video at path; none when it is not one
+ */
+export function videoTypeOfPath(path) {
+  return videoTypes.get(extensionOf(path));
+}
+
+/** In small letters, "" for a path without one. @param {string} path */
+function extensionOf(path) {
+  return /\.(\w+)$/.exec(path)?.[1]?.toLowerCase() ?? '';
 }

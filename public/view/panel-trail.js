@@ -10,7 +10,8 @@ import { count, isRecord, text } from '../model/narrow.js';
 /** @typedef {import('./file-links.js').FileTarget} FileTarget */
 
 /**
- * How far something was read. A file shows drawn as a document or as its source; a list and a note are always drawn.
+ * How far something was read. A file shows drawn as a document or as its source; a list and a note are always drawn. Of a video
+ * scrollTop is the second it was played to.
  * @typedef {{ view: 'document' | 'source', scrollTop: number }} ReadingPlace
  */
 

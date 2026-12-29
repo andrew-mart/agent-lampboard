@@ -9306,6 +9306,16 @@ a.file-link:hover {
   min-width: 10ch;
 }
 
+/* a video whole in the panel, as a picture lies in it: one filmed upright is as tall as the panel at most */
+.panel-video {
+  display: block;
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  margin: 16px auto;
+  border-radius: 6px;
+  background: #000;
+}
+
 /* a page's frame scrolls the page, the panel holds it — unless the frame grows as tall as the page, on a touch screen
    (file-panel.js): then the panel scrolls it */
 .panel-body:has(> .fv-document:not(.fv-grows) > .fv-frame) {

@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { folderFileAt, sandboxPolicy, scrollBridge } from 'file-views/server';
-import { maxDocumentPaths } from '../../public/model/file-ref.js';
+import { maxDocumentPaths, videoTypeOfPath } from '../../public/model/file-ref.js';
 import { text } from '../../public/model/narrow.js';
 import { folderOrderOf } from '../../public/model/project.js';
 import { fileBlame, fileCommit } from '../blame.js';
@@ -55,6 +55,7 @@ const statusOf = {
   binary: 415,
   'not-utf8': 415,
   'not-image': 415,
+  'not-video': 415,
   'no-git': 501,
   'computer-away': 502,
 };
@@ -135,6 +136,7 @@ export function fileAddresses({ computersOf, browse, languageServers }) {
     get: {
       '/api/file': at(['path'], sendFile),
       '/api/file/image': at(['path'], sendImage),
+      '/api/file/video': at(['path'], sendVideo),
       '/api/file/download': at(['path'], sendDownload),
       // who last changed each line of the file, and the commit behind one of them
       '/api/file/blame': at(['path'], sendBlame),
@@ -251,6 +253,19 @@ async function sendImage({ response }, path) {
   return outcome.ok ? sendPicture(response, outcome, { cacheControl: 'no-store' }) : sendOutcome(response, outcome);
 }
 
+/**
+ * A video for the right-hand panel's <video>, of any size: it is sent as it is read, and in parts, as the player asks for them.
+ * @param {Asked} asked
+ * @param {string} path
+ */
+async function sendVideo(asked, path) {
+  const found = await fileAt(path, homedir());
+  if (!found.ok) return sendOutcome(asked.response, found);
+  const mediaType = videoTypeOfPath(found.path);
+  if (mediaType === undefined) return sendOutcome(asked.response, { ok: false, error: 'not-video' });
+  return sendInParts(asked, found, { 'Content-Type': mediaType, 'X-Content-Type-Options': 'nosniff' });
+}
+
 /** Who last changed each line of a file. @param {Asked} asked @param {string} path */
 async function sendBlame({ response }, path) {
   return sendJson(response, await fileBlame(path, { home: homedir(), signal: goneSignal(response) }));
@@ -281,39 +296,42 @@ async function sendCommit({ url, response }, file) {
 
 /**
  * A file saved on the device that asked under its own name. A download cut midway — a tablet's connection gone — is taken up
- * by the browser from where it stopped (transfer.js: askedBytes): the file says it can be sent in parts, and what it is now,
- * by its ETag and its date.
+ * by the browser from where it stopped.
  * @param {Asked} asked
  * @param {string} path
  */
-async function sendDownload({ request, response }, path) {
+async function sendDownload(asked, path) {
   const found = await fileToDownload(path, homedir());
-  if (!found.ok) return refuse(response, statusOf[found.error], `Cannot download: ${found.error}`);
-  const etag = `"${found.size.toString(16)}-${Math.trunc(found.modifiedAt).toString(16)}"`;
-  const lastModified = new Date(found.modifiedAt).toUTCString();
-  const asked = askedBytes({ range: request.headers.range, ifRange: text(request.headers['if-range']) }, { size: found.size, etag, lastModified });
-  const headers = {
-    'Content-Type': 'application/octet-stream',
-    'Content-Disposition': attachment(found.name),
-    'Cache-Control': 'no-store',
-    'Accept-Ranges': 'bytes',
-    ETag: etag,
-    'Last-Modified': lastModified,
-  };
+  if (!found.ok) return refuse(asked.response, statusOf[found.error], `Cannot download: ${found.error}`);
+  return sendInParts(asked, found, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': attachment(found.name) });
+}
+
+/**
+ * A file as it is, whole or the part of it asked for (transfer.js: askedBytes): it says that it can be sent in parts, and what it
+ * is now, by its ETag and its date.
+ * @param {Asked} asked
+ * @param {{ path: string, size: number, modifiedAt: number }} file
+ * @param {Readonly<Record<string, string>>} as — the headers that tell what it is sent as
+ */
+async function sendInParts({ request, response }, { path, size, modifiedAt }, as) {
+  const etag = `"${size.toString(16)}-${Math.trunc(modifiedAt).toString(16)}"`;
+  const lastModified = new Date(modifiedAt).toUTCString();
+  const asked = askedBytes({ range: request.headers.range, ifRange: text(request.headers['if-range']) }, { size, etag, lastModified });
+  const headers = { ...as, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', ETag: etag, 'Last-Modified': lastModified };
   if (asked.kind === 'past-end') {
-    response.writeHead(416, { 'Content-Range': `bytes */${found.size}` }).end();
+    response.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
     return;
   }
   let bytes = {};
   if (asked.kind === 'part') {
     const { start, end } = asked;
     bytes = { start, end };
-    response.writeHead(206, { ...headers, 'Content-Length': String(end - start + 1), 'Content-Range': `bytes ${start}-${end}/${found.size}` });
+    response.writeHead(206, { ...headers, 'Content-Length': String(end - start + 1), 'Content-Range': `bytes ${start}-${end}/${size}` });
   } else {
-    response.writeHead(200, { ...headers, 'Content-Length': String(found.size) });
+    response.writeHead(200, { ...headers, 'Content-Length': String(size) });
   }
   // the device gone midway: nothing to tell it — it asks for the rest when it can
-  return sendBytes(response, createReadStream(found.path, bytes));
+  return sendBytes(response, createReadStream(path, bytes));
 }
 
 /**
