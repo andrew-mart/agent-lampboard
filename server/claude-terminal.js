@@ -5,12 +5,12 @@ import { driveBtw, hasBtwPanel, hasPanelUnderEdge, isBoxCovered, readBtw, withBo
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { claudeKeeper } from './claude-stash.js';
-import { holdsQueued, inputBox, isBoxAtTheEdge, isBoxForShell, isBoxInPart, plainScreen, shownInBox, tellsOfStash, textInBox } from './claude-screen.js';
+import { holdsQueued, inputBox, isBoxAtTheEdge, isBoxForShell, isBoxInPart, mayAskBehindDraft, plainScreen, shownInBox, tellsOfStash, textInBox } from './claude-screen.js';
 import { asTyped, backspacesFor, wordsOf } from './claude-typing.js';
-import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
+import { answerDialog, answerWhileShown, toldOf, typeAnswer } from './dialog-answer.js';
 import { byLetters, clearDraft, emptyBox, erase, erasedLooks, holdsAlone, isAtItsEnd, isEmpty, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy, openMenu } from './rewind.js';
-import { createStashes } from './stash.js';
+import { createStashes, questionBehindDraft, showQuestion } from './stash.js';
 import { driveStop } from './stop.js';
 
 /**
@@ -35,6 +35,8 @@ function claudeTerminal(pane, waitingSince) {
     return screen === undefined ? undefined : withoutBoxUnderPanel(screen);
   };
   const styled = withoutCoveredBox(pane.styled);
+  /** @param {import('./dialog-steps.js').TerminalDialog} asked */
+  const since = (asked) => ({ ...asked, since: waitingSince });
   return {
     ...pane,
     styled,
@@ -56,9 +58,11 @@ function claudeTerminal(pane, waitingSince) {
       /** @param {string} screen */
       dialogOf(screen) {
         const asked = choiceDialog(screen);
-        return asked === undefined ? undefined : { ...asked, since: waitingSince };
+        return asked === undefined ? undefined : since(asked);
       },
     },
+    /** What the page is told of a question that waits behind a draft. */
+    behindDraft: since(questionBehindDraft('Claude Code')),
   };
 }
 
@@ -94,8 +98,10 @@ export function claudeSessions({ stashKey }) {
       async look() {
         const screen = await terminal.read();
         if (screen !== undefined) stash.look(screen);
+        const isBehind = status === 'waiting' && mayAskBehindDraft(screen ?? '');
+        const dialog = terminal.box.dialogOf(screen ?? '') ?? (isBehind ? terminal.behindDraft : undefined);
         // its queue is in its transcript, and shows in the page's feed
-        return { status, dialog: screen === undefined ? undefined : terminal.box.dialogOf(screen), queued: [], draftKey: stash.keyBack(), waitsForTyping: stash.isWaiting() };
+        return { status, dialog, queued: [], draftKey: stash.keyBack(), waitsForTyping: stash.isWaiting() };
       },
       send: (prompt, how) => stash.around(() => {
         if (prompt === '/model') return openPicker(terminal);
@@ -299,15 +305,16 @@ async function takeBackQueue(terminal, { sent, queue }) {
 }
 
 /**
- * An answer to what Claude Code asks. The rewind's confirmation answered so — /rewind typed in the page's box — the
- * message Claude Code puts back into its box goes to the page's, taken out of the terminal's, as a rewind from the page
- * gives it.
+ * An answer to what Claude Code asks, or to that one of its waits behind a draft. The rewind's confirmation answered so — /rewind typed in
+ * the page's box — the message Claude Code puts back into its box goes to the page's, taken out of the terminal's, as a rewind from the
+ * page gives it.
  * @param {ClaudeTerminal} terminal
  * @param {import('../public/model/dialog.js').DialogAnswer} answer
  * @param {import('./composer.js').RewindMenu} menu
  * @returns {Promise<import('./composer.js').AnswerOutcome>}
  */
-function answerClaude(terminal, answer, menu) {
+async function answerClaude(terminal, answer, menu) {
+  if (answer.dialog === toldOf(terminal.behindDraft).id) return showQuestion(terminal, { isWaiting: mayAskBehindDraft });
   return answerWhileShown(terminal, answer, async (typing) => {
     const { screen, option } = typing;
     const putBackBy = messagePutBackBy(screen, option?.number);

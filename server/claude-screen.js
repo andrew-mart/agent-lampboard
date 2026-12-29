@@ -348,6 +348,24 @@ export function tellsOfStash(screen) {
   return shown === undefined || mayHaveList.test(shown) ? undefined : false;
 }
 
+/** What Claude Code says over its box, by a line or two, while a draft in that has the keys and what it asks waits till the draft is gone. */
+const waitsForDraft = /(?:^| )Send or clear your message to answer\b/;
+const linesBetween = 4;
+
+/**
+ * Whether what Claude Code asks may wait for the draft in its box to be gone. A tall draft on the terminal's own screen leaves nothing of what
+ * is over the box in view; and the conversation may show the same words. So it does only if Claude Code waits for an answer by its own account.
+ * @param {string} screen
+ */
+export function mayAskBehindDraft(screen) {
+  const shown = shownInBox(screen);
+  if (shown === undefined || (shown === '' && !isBoxCutAbove(screen))) return false;
+  const lines = screen.split('\n');
+  const rules = lastRules(lines);
+  const top = rules.length === 2 || isBoxAtTheEdge(screen) ? (rules[0] ?? 0) : 0;
+  return top === 0 || waitsForDraft.test(joined(lines.slice(Math.max(0, top - linesBetween), top)));
+}
+
 /** A line that stands in a list for the rows the terminal has no room for, over those in view or under them. */
 const outOfViewRows = /^\s*([↑↓]) (\d+) more\s*$/;
 

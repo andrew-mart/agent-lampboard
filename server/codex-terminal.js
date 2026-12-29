@@ -11,9 +11,9 @@ import { sendLastNow, takeBackLast } from './codex-queue.js';
 import { driveCodexRewind } from './codex-rewind.js';
 import { codexKeeper } from './codex-stash.js';
 import { asksForSubagent, codexColumns, codexDialog, codexDraft, codexQueued, codexSwitchKey, interruptedTurns, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
-import { answerDialog } from './dialog-answer.js';
+import { answerDialog, toldOf } from './dialog-answer.js';
 import { asPaste } from './herdr.js';
-import { createStashes } from './stash.js';
+import { createStashes, questionBehindDraft, showQuestion } from './stash.js';
 import { stopByEsc } from './stop.js';
 
 /**
@@ -94,7 +94,7 @@ export function codexSessions({ lengthOf, ctrlKeys = process.platform === 'win32
         if (column === 'side' || (await terminal.columns())?.side !== undefined) return { ok: false, error: 'side-open' };
         return inBox('screen-unreadable', () => driveCodexBtw(terminal, { question, beside: sideNow }), { sendsPrompt: true });
       },
-      answer: (answer) => inBox('no-dialog', () => answerDialog(terminal, answer)),
+      answer: (answer) => inBox('no-dialog', () => answerCodex(terminal, answer)),
       ...(column === 'side' ? { archiveSide: () => inBox('asking', () => archiveSide(terminal)) } : {}),
       interrupt: () => inBox('send-failed', () => stopTurn(terminal)),
       async rewind({ action, stepsUp, prompt }) {
@@ -231,6 +231,19 @@ async function focused(terminal, refusal, command) {
   return (await terminal.focus()) === undefined ? { ok: false, error: refusal } : command();
 }
 
+const behindDraft = questionBehindDraft('Codex');
+
+/**
+ * An answer to what Codex asks, or to that one of its waits in the queue behind a draft.
+ * @param {CodexTerminal} terminal
+ * @param {import('../public/model/dialog.js').DialogAnswer} answer
+ */
+function answerCodex(terminal, answer) {
+  if (answer.dialog !== toldOf(behindDraft).id) return answerDialog(terminal, answer);
+  const open = async () => showsQueuedQuestion((await terminal.read()) ?? '') && terminal.keys('shift+left');
+  return showQuestion(terminal, { isWaiting: showsQueuedQuestion, open });
+}
+
 /**
  * What the session's column shows. A question Codex asked while it works waits in its queue: the page gets it once
  * Shift+Left has opened it — where the keys go to this column, its box empty. They are not brought over for that: the page
@@ -244,6 +257,7 @@ function seenOn(terminal, screen, working) {
   if (screen === undefined) return { status: working ? 'busy' : 'idle', dialog: undefined, queued: [] };
   const seen = { status: statusOn(screen, terminal.column, working), dialog: terminal.box.dialogOf(screen), queued: codexQueued(screen) };
   if (!showsQueuedQuestion(screen)) return seen;
+  if (codexDraft(screen) !== '') return { ...seen, dialog: behindDraft };
   return {
     ...seen,
     async openQuestion() {

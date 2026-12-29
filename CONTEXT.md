@@ -145,6 +145,7 @@ The rest is in `public/view/`:
   A rewind of Claude Code's leaves such a draft in the terminal's history (↑), and other commands are refused.
   Whoever is typing is waited for, twelve seconds at most, and the page says so (`waitsForTyping`). What they type once a command has the box nobody tells from its own words: with a prompt to Claude Code it goes along, and a prompt to Codex that it comes beside is not sent.
   An agent may be slow, so a key that did nothing yet is not pressed again before some seconds: a second Enter would send the draft that Claude Code brings back as soon as it takes the first one (`hasDraft`).
+  A question may wait for the draft to be gone. The page tells of it, for its reader to have it shown in the place of the box (`showQuestion`).
 - **Ctrl+C goes to a thread of Codex's only in one write with a line break before it, once the box has shown another one** (`server/codex-stash.js`): with nothing in the box it ends Codex, or the turn, and the draft may be sent in the terminal right after a look.
   In a side conversation it asks whether to archive that one (`server/codex-archive.js`), from an empty box alone.
 - **In an agent's pane the viewer does one thing at a time** (`server/pane-turns.js`). Otherwise the keys of a prompt pick something in the menu that a rewind has open.

@@ -17,6 +17,11 @@ import { recall, remember } from './remembered.js';
 
 /** Said on a card that cannot be answered now. */
 const outOfReach = 'The terminal is out of reach: an answer can be given once it is back.';
+/** Said of an answer that the terminal did not take, by the reason. @type {ReadonlyMap<string, string>} */
+const refusedAnswers = new Map([
+  ['no-dialog', 'Your answer came too late: the question had changed in the terminal.'],
+  ['box-not-empty', 'A draft in the terminal’s box is in the way of your answer: send or clear it there first.'],
+]);
 
 /**
  * @param {object} card
@@ -87,7 +92,7 @@ export function createDialogCard({ session, asker, answer }) {
     if (reply.ok) return true;
     setButtons(!isAway());
     isRefusalNew = true;
-    status.textContent = reply.error === 'no-dialog' ? 'Your answer came too late: the question had changed in the terminal.' : 'The answer did not reach the terminal.';
+    status.textContent = refusedAnswers.get(reply.error) ?? 'The answer did not reach the terminal.';
     return false;
   };
 

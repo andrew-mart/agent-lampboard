@@ -66,6 +66,7 @@ export const refusals = /** @type {const} */ ({
   answer: [
     ...inNoPane, 'send-failed',
     'no-dialog', // the terminal shows that dialog no more: answered there, or gone, or changed
+    'box-not-empty', // the dialog waits for a draft in the terminal's box to be gone, and the agent does not keep that
   ],
   rewind: [
     ...inNoPane, 'subagent', 'screen-unreadable', 'box-not-cleared',

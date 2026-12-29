@@ -331,6 +331,7 @@ test('An answer lost as the terminal went out of reach can be given again once i
 /** @type {readonly [error: Extract<DialogReply, { ok: false }>['error'], says: string][]} */
 const refusals = [
   ['no-dialog', 'Your answer came too late: the question had changed in the terminal.'],
+  ['box-not-empty', 'A draft in the terminal’s box is in the way of your answer: send or clear it there first.'],
   ['send-failed', 'The answer did not reach the terminal.'],
 ];
 for (const [error, says] of refusals) {

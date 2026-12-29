@@ -508,8 +508,9 @@ function beginning(message) {
  * @param {number} [start.rowsOfBox] - a low terminal ends so many rows under the rule over its box, on the alternate screen: with 11 rows
  *   or 10 there are three, with 9 or 8 two, and one with 7 or 6
  * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript' | 'help'} [start.shows] - question: of its
- *   own, answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
- *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in; help: /help's
+ *   own, answered by the page: with a draft in the box it waits till that is gone; models: /model's picker; panel: a side question's;
+ *   confirmation: /rewind's of the message; transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in;
+ *   help: /help's
  * @param {boolean} [start.isHelpOpen] - its shortcuts, under the box, till an Esc closes them
  * @param {string} [start.stopped] - the prompt it puts back into its box, an empty one, when it is stopped
  * @param {string} [start.message] - the one waiting to be rewound to
@@ -646,6 +647,9 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     const toTheEdge = rule.length - 'draft stashed'.length - 2;
     return isOnOwnScreen ? [...lines.slice(0, -1), `${(lines.at(-1) ?? '').padEnd(toTheEdge)}${notice}`] : [`${' '.repeat(toTheEdge)}${notice}`, ...lines];
   };
+  /** When the box was empty again under its question, which takes keys a moment later: whoever typed there may have more to type. */
+  let emptiedAt = -Infinity;
+  const isQuestionWaiting = () => view === 'question' && (whole() !== '' || Date.now() - emptiedAt < 700);
   const boxShown = () => {
     if (whole() === '' && queue.length > 0) return withNotice([rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on']);
     const drawn = [
@@ -660,7 +664,11 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     box: () => ['● Working on it', ...boxShown()],
     help: () => ['● Working on it', '▔'.repeat(40), '  Help  General   Commands   Custom commands', '', '  Shortcuts', ...listed, '', '  ←/→ to switch · esc to close'],
     transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts'],
-    question: () => asking(own),
+    question: () => {
+      if (!isQuestionWaiting()) return asking(own);
+      const waiting = asking(own).slice(0, -1).map((line) => line.replace('❯', ' '));
+      return [...waiting, whole() === '' ? '  You can answer in a moment' : '  Send or clear your message to answer · ctrl+s to stash', '', ...boxShown()];
+    },
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
     // without an edge it stands over the box, which takes no key then
     panel: () => (isOnOwnScreen
@@ -707,7 +715,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
       else if (key === 'enter' && box !== '') queue.push(prompt());
       if (key === 'enter' || key === 'ctrl+s') box = '';
       if (key === 'ctrl+s') queue = [];
-      isOfCommand = view !== 'box';
+      isOfCommand = view !== 'box' && view !== 'question';
       if (isSent && !isOfCommand) unstash();
       if (key === 'up' && box === '') takeQueueBack();
       if (key === 'backspace') box = withoutLast(box);
@@ -770,8 +778,9 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   };
   /** @param {string} key */
   const pressIn = (key) => {
-    const over = view;
-    presses[view](key);
+    const over = isQuestionWaiting() ? 'box' : view;
+    presses[over](key);
+    if (over === 'box' && whole() === '') emptiedAt = Date.now();
     if (over === 'box' || view !== 'box' || !isOfCommand) return;
     // a message that the command put back takes the place of what was put by
     const putBackByIt = box;
@@ -782,7 +791,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   const putInto = (text, how) => {
     // the letters are keys of the panel's: f forks the conversation
     if (view === 'panel') return;
-    if (view === 'question') own.type(text);
+    if (view === 'question' && !isQuestionWaiting()) own.type(text);
     else if (view !== 'transcript') putInBox(text, how);
     else if (text.includes('q')) [box, view] = [text.slice(text.indexOf('q') + 1), 'box'];
   };
@@ -914,6 +923,7 @@ const codexAnswers = new Map([['y', '1'], ['n', '2'], ['\n', 'down']]);
  * @param {boolean} [start.isSideAtWork]
  * @param {boolean} [start.isHelpOpen] - its shortcuts, under the thread's box, till Esc closes them
  * @param {boolean} [start.asks] - it asks the thread something of its own, answered by the page
+ * @param {boolean} [start.asksLater] - it does while it works: the question waits in its queue till Shift+Left opens it from an empty box
  * @param {string} [start.behind] - the rest of the thread's draft, behind the cursor: nothing, unless told
  * @param {string} [start.hint] - what stands in the thread's empty box
  * @param {boolean} [start.isNarrow] - the terminal has no room for two columns: whichever has the keys takes it whole
@@ -922,7 +932,7 @@ const codexAnswers = new Map([['y', '1'], ['n', '2'], ['\n', 'down']]);
  * @param {string} [start.unknown] - a command that it does not know: Enter leaves it in the box, the cursor before it
  * @param {Trouble} [start.trouble]
  */
-export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sideBox = '', switchKey = 'ctrl+/', isAtWork = false, isSideAtWork = false, isHelpOpen = false, asks = false, behind = '', hint: ownHint = 'Ask Codex to do anything', isNarrow = false, isInNormalMode = false, keepsCleared = true, unknown, trouble } = {}) {
+export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sideBox = '', switchKey = 'ctrl+/', isAtWork = false, isSideAtWork = false, isHelpOpen = false, asks = false, asksLater = false, behind = '', hint: ownHint = 'Ask Codex to do anything', isNarrow = false, isInNormalMode = false, keepsCleared = true, unknown, trouble } = {}) {
   const prompt = 'Name the vegetable';
   const own = createQuestion(['Which bed?'], ['The sunny one', 'The other']);
   /** Before the cursor, and behind it. */
@@ -948,7 +958,8 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   let archiving = 'none';
   let isStopped = false;
   let helpOpen = isHelpOpen;
-  const isAsking = () => asks && own.isOpen() && focus === 'thread';
+  let isOpened = asks;
+  const isAsking = () => isOpened && own.isOpen() && focus === 'thread';
 
   const footers = { none: '  ? for shortcuts', primed: '  esc again to edit previous message', browsing: '  Browsing · ↑↓/jk ←→/hl · ↵ rewind · esc back', reverted: '  ? for shortcuts' };
   const footer = () => {
@@ -970,6 +981,11 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   };
   /** @param {Question} question */
   const asking = (question) => ['', ...question.lines, '', ...question.rows('›').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', '  enter to submit · esc to cancel'];
+  /** What waits in its queue: the messages, or its question before them. */
+  const queueShown = () => {
+    if (asksLater && !isOpened) return ['• Queued follow-up inputs', '  ? 1 question', '    shift+← to answer', ''];
+    return queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.flatMap(followUp), '    shift+← edit last queued message'];
+  };
   /** The first line in view of either box. */
   const tops = { thread: 0, side: 0 };
   /**
@@ -1003,7 +1019,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     backtrack === 'reverted' ? '• Conversation reverted to this point. File changes are unchanged.' : '• Tomatoes',
     '',
     ...turn(),
-    ...(queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.flatMap(followUp), '    shift+← edit last queued message']),
+    ...queueShown(),
     ...(question !== undefined ? asking(question) : isAsking() ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
   ];
   /** @param {Question | undefined} question */
@@ -1022,6 +1038,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     else if (key === 'esc' && isAtWork && !isStopped) isStopped = true;
     else if (backtrack !== 'none' && key === 'enter') [backtrack, boxes.thread] = ['reverted', prompt];
     else if (key === 'esc') backtrack = backtrack === 'none' ? 'primed' : backtrack === 'primed' ? 'browsing' : 'none';
+    else if (key === 'shift+left' && asksLater && !isOpened) isOpened = wholeOf('thread') === '';
     // in the place of whatever the box holds
     else if (key === 'shift+left' && queue.length > 0) [boxes.thread, rests.thread] = [queue.pop() ?? '', ''];
     else pressInBox(key, 'thread');

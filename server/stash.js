@@ -5,7 +5,7 @@
 // it does so in the terminal.
 //
 // Whoever is typing at the draft is waited for. Words that somebody types while a command has the box nobody tells from those of the command.
-import { stepMs } from './agent-terminal.js';
+import { settleOn, stepMs } from './agent-terminal.js';
 
 /**
  * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
@@ -51,6 +51,35 @@ const patienceMs = 12_000;
 
 /** @returns {Known} */
 const nothingKnown = () => ({ draft: undefined, hasUsersOwn: false, isCommanded: false, isWaiting: false, shown: undefined });
+
+/**
+ * What the page is told in the place of a question that waits for a draft to be out of the box: whoever reads it there may have it shown.
+ * @param {string} asker — the agent, by name
+ * @returns {import('./dialog-steps.js').TerminalDialog}
+ */
+export const questionBehindDraft = (asker) => ({
+  lines: [`${asker} has a question. It waits behind the draft in the terminal’s box.`],
+  options: [{ label: 'Show the question', detail: 'The draft goes back into the box once it is answered.', current: true, steps: [] }],
+  ways: [],
+});
+
+/**
+ * That question shown in the place of the box, the draft put by for it.
+ * @param {StashingTerminal} terminal
+ * @param {object} question
+ * @param {(screen: string) => boolean} question.isWaiting — whether it is, still
+ * @param {() => Promise<unknown>} [question.open] - by its keys, from the empty box: it opens by itself, unless told
+ * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
+ */
+export async function showQuestion(terminal, { isWaiting, open = async () => undefined }) {
+  const screen = (await terminal.read()) ?? '';
+  if (!isWaiting(screen)) return { ok: false, error: 'no-dialog' };
+  const isOpen = (/** @type {string} */ now) => terminal.box.textIn(now) === undefined;
+  // it may have the place of the box as soon as the draft is out
+  if (!(await terminal.stash.makeRoom({ seen: screen })) && !isOpen((await terminal.read()) ?? '')) return { ok: false, error: 'box-not-empty' };
+  await open();
+  return (await settleOn(terminal, isOpen)) === undefined ? { ok: false, error: 'no-dialog' } : { ok: true };
+}
 
 /** The drafts out of the boxes of an agent's sessions. */
 export function createStashes() {
