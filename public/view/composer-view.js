@@ -7,7 +7,7 @@
 // skills offered over the box (command-menu.js).
 import { boxOffers } from '../model/box-offers.js';
 import { completeCommand, parseCommands } from '../model/command-suggest.js';
-import { askerNames, isAtPrompt, withCommand, withPasted, withPoint } from '../model/composer.js';
+import { askerNames, isAtPrompt, keptDraftMessage, withCommand, withPasted, withPoint } from '../model/composer.js';
 import { askViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createCommandMenu } from './command-menu.js';
@@ -102,6 +102,7 @@ export function createComposer(box, { agent, mayTakeCursor, placeOf, phrases, vo
   const waiting = createWaitingList({ sendAgain: box.sendWaitingAgain, takeBack: box.takeWaiting });
   const resume = createResumeCard({ agent, reopen: box.reopen, resumeIn: box.resumeIn });
   const hint = h('div', { className: 'composer-hint' });
+  const keptDraft = h('div', { className: 'composer-kept-draft', attrs: { role: 'status' } });
   const status = h('div', { className: 'composer-status', attrs: { role: 'status' } });
   // a prompt the terminal took cut short goes again through a file: the agent reads it whole from there
   const throughFile = h('button', {
@@ -111,7 +112,7 @@ export function createComposer(box, { agent, mayTakeCursor, placeOf, phrases, vo
     attrs: { type: 'button', hidden: '' },
   });
   throughFile.addEventListener('click', () => box.send({ throughFile: true }));
-  const footer = h('div', { className: 'composer-footer' }, [hint, h('div', { className: 'composer-said' }, [status, throughFile])]);
+  const footer = h('div', { className: 'composer-footer' }, [hint, h('div', { className: 'composer-said' }, [status, throughFile]), keptDraft]);
   const over = [dialogCard.element, sideAnswer.element, ...(queued ? [queued.element] : []), later.element, waiting.element, resume.element];
   const element = h('div', { className: 'composer' }, [...over, form, footer, pictures.input]);
 
@@ -136,6 +137,7 @@ export function createComposer(box, { agent, mayTakeCursor, placeOf, phrases, vo
     // nobody tells what is asked now: the viewer does not answer, or herdr does not answer it
     if (live === undefined || live.state === 'no-herdr') dialogCard.shut();
     else dialogCard.show(dialog);
+    keptDraft.textContent = keptDraftMessage(live, agent);
     if (dialog !== undefined) onDialog();
     onAtPrompt(isAtPrompt(live));
   };

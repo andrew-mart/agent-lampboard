@@ -95,7 +95,8 @@ export function showsSubagent(screen) {
  */
 export function showsSideConversation(screen) {
   const { lines, top } = aroundBox(screen);
-  return top !== -1 && lines.slice(top).some((line) => /Side from main thread/.test(line));
+  // a narrow terminal has no room for those words, but the empty box has a hint of its own
+  return top !== -1 && (lines[top]?.trimEnd() === promptMark + sidePlaceholder || lines.slice(top).some((line) => /Side from main thread/.test(line)));
 }
 
 /**
@@ -427,6 +428,16 @@ export function isCodexBoxForShell(screen) {
 }
 
 /**
+ * Whether Codex's box works as vim does and is in its normal mode, where letters are keys: the footer under the rule of the box tells so.
+ * @param {string} screen
+ */
+export function isCodexBoxInNormalMode(screen) {
+  const lines = screen.split('\n');
+  const bottom = lines.findLastIndex((line) => ruleLine.test(line));
+  return bottom !== -1 && lines.slice(bottom).some((line) => /(?:^| {2}|· )NORMAL(?: ·|$)/.test(line.trimEnd()));
+}
+
+/**
  * The text typed into Codex's prompt box: empty while the box shows its hint; none while something takes its place.
  * @param {string} screen
  * @returns {string | undefined}
@@ -434,6 +445,21 @@ export function isCodexBoxForShell(screen) {
 export function codexDraft(screen) {
   const box = codexInputBox(screen);
   return isCodexPlaceholder(box) ? '' : box;
+}
+
+/** A character that takes two columns of a terminal. */
+const wideLetter = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|\p{Emoji_Presentation}/gu;
+
+/**
+ * Whether the draft goes on under the lines in view: an arrow tells so in the last column of the box, where the rules over it and under it
+ * end. The last line of a draft may well end in an arrow of its own.
+ * @param {string} screen
+ */
+export function hasMoreUnderBox(screen) {
+  const lines = screen.split('\n').map((line) => line.trimEnd());
+  const bottom = lines.findLastIndex((line) => ruleLine.test(line));
+  const last = (lines[bottom - 1] ?? '').replace(wideLetter, '  ');
+  return last.endsWith('↓') && [...last].length === lines[bottom]?.length;
 }
 
 /**

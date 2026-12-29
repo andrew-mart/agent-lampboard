@@ -13,9 +13,18 @@ import { noPane, readRefusal, refusals } from './refusals.js';
  */
 /**
  * Whether the session can be written to: live — it runs in a herdr pane; or why it is in none (refusals.js: noPane).
- * @typedef {{ state: import('./refusals.js').NoPaneAlone } | { state: import('./refusals.js').NoPaneWithStatus, status: string } | { state: 'live', status: string, pane: string, dialog: import('./dialog.js').Dialog | undefined, queued: readonly string[] }} LiveState
- *   dialog: the choice the agent waits for in its terminal; queued: what Codex queued to send next — Claude Code's queue
- *   shows in its feed
+ * @typedef {{ state: import('./refusals.js').NoPaneAlone } | { state: import('./refusals.js').NoPaneWithStatus, status: string } | LiveTerminal} LiveState
+ *
+ * @typedef {object} LiveTerminal
+ * @property {'live'} state
+ * @property {string} status
+ * @property {string} pane
+ * @property {import('./dialog.js').Dialog | undefined} dialog — the choice the agent waits for in its terminal
+ * @property {readonly string[]} queued — what Codex queued to send next: Claude Code's queue shows in its feed
+ * @property {string} [draftKey] - the key that brings a draft back into the terminal's box, which the agent keeps since a command of
+ *   the page's had the box: none, unless it does
+ * @property {true} [waitsForTyping] - a command of the page's waits for somebody to rest who is typing in the terminal's box
+ *
  * @typedef {'claude' | 'codex' | 'agy'} Agent — whose session: Claude Code's, Codex's or Antigravity CLI's
  * @typedef {{ id: string, agent: Agent }} ComposedSession — the session the box writes to
  * @typedef {{ ok: true, pane: string } | Refused<'send'>} SendOutcome — of what was typed into a terminal
@@ -106,6 +115,17 @@ export function composerState(live, session) {
 export function isAtPrompt(live) {
   if (live?.state === 'offline') return true;
   return live?.state === 'live' && (live.status === 'idle' || live.status === 'shell') && live.dialog === undefined;
+}
+
+/**
+ * What the reader is told of a draft that stood in the terminal's box as a command went there, and is not back yet.
+ * @param {LiveState | undefined} live
+ * @param {Agent} agent
+ * @returns {string} — nothing, where the agent keeps none
+ */
+export function keptDraftMessage(live, agent) {
+  if (live?.state !== 'live' || live.draftKey === undefined) return '';
+  return `A draft from the terminal’s box is not back there yet. ${askerNames[agent]} keeps it: ${live.draftKey} in the empty box there brings it back.`;
 }
 
 /** @param {unknown} json @returns {ClearInputOutcome | undefined} */
@@ -403,7 +423,10 @@ export function parseLiveState(json) {
   if (outOfReach !== undefined) return { state: outOfReach, status };
   const pane = text(json.pane);
   if (json.state !== 'live' || pane === undefined) return undefined;
-  return { state: 'live', status, pane, dialog: parseDialog(json.dialog), queued: queuedOf(json.queued) };
+  const draftKey = text(json.draftKey);
+  /** @type {LiveState} */
+  const live = { state: 'live', status, pane, dialog: parseDialog(json.dialog), queued: queuedOf(json.queued) };
+  return { ...live, ...(draftKey === undefined ? {} : { draftKey }), ...(json.waitsForTyping === true ? { waitsForTyping: true } : {}) };
 }
 
 /**

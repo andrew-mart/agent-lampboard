@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { codexBox } from '../server/codex-box.js';
 import { codexBrowsedPrompt } from '../server/codex-screen.js';
 import { driveCodexRewind } from '../server/codex-rewind.js';
+import { noStash } from '../test-support/agents.js';
 
 const placeholder = 'Ask Codex to do anything';
 const footers = {
@@ -54,6 +55,7 @@ function fakeCodex(prompts) {
   const terminal = {
     pane: 'w4:p1',
     box: codexBox,
+    stash: noStash,
     status: async () => 'idle',
     read: async () => screen(false),
     styled: async () => screen(true),

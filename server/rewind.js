@@ -5,7 +5,7 @@
 import { withoutPasteTags } from '../public/model/pasted.js';
 import { isSameDrawn, lettersDrawn, settleOn, startsDrawn, stepMs } from './agent-terminal.js';
 import { countedEntries, latestPrompt, writtenPrompt } from './branch.js';
-import { holdsPaste, inputBox, rowsInView, shownInBox } from './claude-screen.js';
+import { holdsPaste, inputBox, rowsInView, shownInBox, tellsOfStash } from './claude-screen.js';
 import { byArrows, byDigits, cancelling, goingBack, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { boxHolds, enterCommand } from './prompt-box.js';
 
@@ -314,7 +314,7 @@ function blocksOf(lines) {
 }
 
 /**
- * @param {import('./agent-terminal.js').AgentTerminal} terminal
+ * @param {import('./stash.js').StashingTerminal} terminal
  * @param {{ stepsUp: number, prompt: string, sentAt: number | undefined, now: number, action: RewindAction }} options
  *   stepsUp — how far above "(current)" the message should be: the messages sent after it, plus one; sentAt — when it
  *   was sent, ms, none when not known; now — ms
@@ -331,10 +331,13 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
   await closeMenu(terminal);
   const screen = await terminal.read();
   if (screen === undefined || shownInBox(screen) === undefined) return { ok: false, error: 'screen-unreadable' };
-  // /rewind is typed into the box, so it has to be empty; what was there stays in the terminal's history (Up).
-  if (inputBox(screen) !== '' && !(await clearBox(terminal))) return { ok: false, error: 'box-not-cleared' };
-  if (!(await enterCommand(terminal, '/rewind'))) return refuse('menu-not-shown');
-  if ((await settleOn(terminal, showsList)) === undefined) return refuse('menu-not-shown');
+  if (inputBox(screen) !== '' && !(await terminal.stash.makeRoom({ seen: screen }))) {
+    // what is asked by then would take the keys
+    if (shownInBox((await terminal.read()) ?? '') === undefined) return { ok: false, error: 'screen-unreadable' };
+    // The box has to be empty: a draft that Claude Code cannot keep stays in the terminal's history (Up).
+    if (!(await clearBox(terminal))) return { ok: false, error: 'box-not-cleared' };
+  }
+  if (!(await openMenu(terminal))) return refuse('menu-not-shown');
 
   const confirmation = await findMessage(terminal, { stepsUp, prompt, fits: (screen) => ageFits(screen, sentAt, now) });
   if (confirmation === undefined) return refuse('message-not-found');
@@ -350,6 +353,18 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
   // is emptied (the text stays in the terminal's history).
   if (!restoresPrompt.has(action)) return { ok: true, restoredPrompt: false };
   return { ok: true, restoredPrompt: (await isPutBack(terminal, prompt, action)) && (await clearBox(terminal)) };
+}
+
+/**
+ * The menu opened from the empty box: by its command or, with a draft in Claude Code's stash, whoever put it there, by Esc twice. It
+ * brings a draft back once a command is over, and the message that the rewind puts into the box after that would take its place.
+ * @param {import('./agent-terminal.js').AgentTerminal} terminal
+ * @returns {Promise<boolean>} — whether it shows
+ */
+export async function openMenu(terminal) {
+  const isStashed = tellsOfStash((await terminal.read()) ?? '') === true;
+  const isPressed = isStashed ? await terminal.keys('esc', 'esc') : await enterCommand(terminal, '/rewind');
+  return isPressed && (await settleOn(terminal, showsList)) !== undefined;
 }
 
 /**

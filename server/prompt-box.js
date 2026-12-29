@@ -47,8 +47,8 @@ const clearedAtLeast = 40;
 /** The looks it may stand still, before the lines that came into view are erased as well. */
 const scrolledStill = 4;
 
-/** The mark that Codex puts into its box for a long text of the page's: one is pasted there. */
-const pasteMark = /\[Pasted (?:text|Content) \d+ chars\]/;
+/** The mark that Codex puts into its box for a long text of the page's: one is pasted there. Behind a draft it may break at the edge. */
+export const pasteMark = /\[Pasted\s(?:text|Content)\s(\d+)\schars\]/;
 
 /**
  * Whether the box holds the text put into it: it shows the text's end — of one taller than the box what there is room for,
@@ -181,6 +181,20 @@ export function isInBox(box, screen, prompt, { wasLeft }) {
 }
 
 /**
+ * Whether the box holds a prompt and nothing besides: the same words, whoever typed them, or the page's own, left there when the agent
+ * asked something over it, its words broken where the box is narrow. Of one taller than the box the end is seen alone.
+ * @param {PromptBox} box
+ * @param {string} screen
+ * @param {string} prompt
+ * @param {{ wasLeft: boolean }} how
+ */
+export function holdsAlone(box, screen, prompt, { wasLeft }) {
+  const shown = box.textIn(screen) ?? '';
+  if (wouldRun(box, screen, prompt)) return false;
+  return isSameWords(shown, prompt) || (wasLeft && (isSameDrawn(shown, prompt) || showsEndAlone(box, screen, prompt)));
+}
+
+/**
  * Whether what is in the box ends with a prompt: as much of either as shows.
  * @param {PromptBox} box
  * @param {string} screen
@@ -232,10 +246,13 @@ export async function enterCommand(terminal, command) {
  * @param {AgentTerminal} terminal
  * @param {string} text
  * @param {string} key
+ * @param {Pick<import('./stash.js').Stash, 'hasDraft' | 'isBack'>} [stash] - of an agent that puts a draft back into the box as soon as the
+ *   text has gone: that is not the text still there, and the key, pressed once more while the agent is slow, would send it
  * @returns {Promise<Sent>}
  */
-export async function sendTyped(terminal, text, key) {
-  const sent = await pressUntilTaken(terminal, key, (screen) => !boxHolds(terminal.box, screen, text));
+export async function sendTyped(terminal, text, key, stash) {
+  const isTaken = (/** @type {string} */ screen) => stash?.isBack(screen) === true || !boxHolds(terminal.box, screen, text);
+  const sent = await pressUntilTaken(terminal, key, isTaken, stash?.hasDraft() === true ? typedLooks.still : briefLooks);
   return sent.ok ? sent : { ...sent, isTyped: true };
 }
 
@@ -245,12 +262,13 @@ export async function sendTyped(terminal, text, key) {
  * @param {Terminal} terminal
  * @param {string} key
  * @param {(screen: string) => boolean} taken
+ * @param {number} [looks] - at the screen, before the key is pressed again
  * @returns {Promise<Sent>}
  */
-export async function pressUntilTaken(terminal, key, taken) {
+export async function pressUntilTaken(terminal, key, taken, looks = briefLooks) {
   for (let tries = 0; tries < sendTries; tries++) {
     if (!(await terminal.keys(key))) return { ok: false, error: 'send-failed' };
-    if ((await settleOn(terminal, taken, briefLooks)) !== undefined) return { ok: true };
+    if ((await settleOn(terminal, taken, looks)) !== undefined) return { ok: true };
     // once more only if it is not taken now either
     const now = await terminal.read();
     if (now === undefined) break;
@@ -258,6 +276,9 @@ export async function pressUntilTaken(terminal, key, taken) {
   }
   return { ok: false, error: 'not-sent' };
 }
+
+/** The Backspaces that take so many letters out from before the cursor. @param {number} count */
+export const backspaces = (count) => Array.from({ length: count }, () => 'backspace');
 
 /**
  * Characters erased, in bounded batches.

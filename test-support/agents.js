@@ -4,7 +4,7 @@
 import { agyInTabs } from '../server/agy-tabs.js';
 import { agySessions } from '../server/agy-terminal.js';
 import { claudeInTabs } from '../server/claude-tabs.js';
-import { claudeSession } from '../server/claude-terminal.js';
+import { claudeSessions } from '../server/claude-terminal.js';
 import { codexInTabs } from '../server/codex-tabs.js';
 import { codexSessions } from '../server/codex-terminal.js';
 import { createComposer } from '../server/composer.js';
@@ -78,16 +78,21 @@ export function herdrViewOver({
  * @property {import('../server/pane-turns.js').PaneTurns} [panes] - those of a view of the same tabs, where a test has one: they
  *   tell both
  * @property {(session: string) => Promise<number | undefined>} [codexLength] - how long the file of a thread is: it stays as it is, unless told
- * @property {import('../server/codex-terminal.js').SideToggle} [codexSideToggle] - this computer's own, unless told
+ * @property {import('../server/codex-terminal.js').CtrlKeys | 'own'} [codexCtrlKeys] - as herdr sends keys, on every computer, unless told;
+ *   own: as this one needs them
  * @property {() => Promise<import('../server/agy-terminal.js').QueuedMode>} [agyQueuedMode] - agy's own, unless told
+ * @property {() => Promise<string | undefined>} [claudeStashKey] - by which Claude Code keeps a draft: Ctrl+S, unless told
  */
 
+/** The stash of an agent that keeps no draft. @type {import('../server/stash.js').StashingTerminal['stash']} */
+export const noStash = { makeRoom: async () => false };
+
 /** @param {ToldOfPanes} told */
-export function composerOver({ herdr, find = async () => ({ kind: 'offline' }), isThere = async () => true, panes = createPaneTurns({ find, startedIn: async () => ({ kind: 'offline' }), isThere }), codexLength = async () => 1, codexSideToggle, agyQueuedMode = async () => 'queue' }) {
+export function composerOver({ herdr, find = async () => ({ kind: 'offline' }), isThere = async () => true, panes = createPaneTurns({ find, startedIn: async () => ({ kind: 'offline' }), isThere }), codexLength = async () => 1, codexCtrlKeys = 'keys', agyQueuedMode = async () => 'queue', claudeStashKey = async () => 'ctrl+s' }) {
   const agents = {
-    claude: { inPane: claudeSession },
+    claude: { inPane: claudeSessions({ stashKey: claudeStashKey }) },
     agy: { inPane: agySessions(agyQueuedMode) },
-    codex: { inPane: codexSessions({ lengthOf: codexLength, sideToggle: codexSideToggle }) },
+    codex: { inPane: codexSessions({ lengthOf: codexLength, ...(codexCtrlKeys === 'own' ? {} : { ctrlKeys: codexCtrlKeys }) }) },
   };
   return createComposer({ herdr: withKeysOfHerdr(herdr), panes, agents });
 }

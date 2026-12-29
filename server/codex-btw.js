@@ -19,7 +19,7 @@ const shownAtMost = 1000;
 const command = '/btw ';
 
 /**
- * @param {import('./agent-terminal.js').AgentTerminal & { recent: () => Promise<string | undefined> }} terminal — recent:
+ * @param {import('./stash.js').StashingTerminal & { recent: () => Promise<string | undefined> }} terminal — recent:
  *   what it showed lately, lines scrolled off its screen included: an answer taller than it
  * @param {{ question: string, beside: () => Promise<string | undefined> }} options — question: on one line; beside: the side
  *   conversation Codex drew beside the thread for it — a session of its own — once Codex wrote it
@@ -30,7 +30,7 @@ export async function driveCodexBtw(terminal, { question: asked, beside }) {
   const box = screen === undefined ? undefined : codexInputBox(screen);
   if (screen === undefined || box === undefined || showsSideConversation(screen)) return { ok: false, error: 'screen-unreadable' };
   // a draft typed in the terminal would run into the question
-  if (box !== codexPlaceholder) return { ok: false, error: 'box-not-empty' };
+  if (box !== codexPlaceholder && !(await terminal.stash.makeRoom({ seen: screen }))) return { ok: false, error: 'box-not-empty' };
   if (!(await ask(terminal, asked))) return notAsked(terminal, asked);
   // Codex draws the side conversation beside the thread and keeps it: it is a session to go to, once Codex wrote it
   for (let look = 0; look < openLooks; look++) {

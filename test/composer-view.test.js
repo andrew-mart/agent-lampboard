@@ -107,6 +107,17 @@ test('parseLiveState_Should_TakeNoState_WithoutWhatIsToldWithIt', () => {
   assert.deepEqual(unread.map(parseLiveState), unread.map(() => undefined));
 });
 
+// A viewer of before an update tells nothing of a draft
+test('parseLiveState_Should_TakeTheKeyThatADraftComesBackBy_WhereOneIsTold', () => {
+  const live = { state: 'live', status: 'idle', pane: 'w3D:p1' };
+
+  assert.deepEqual([{ draftKey: 'Ctrl+S' }, {}, { draftKey: 7 }].map((told) => parseLiveState({ ...live, ...told })), [
+    { ...live, dialog: undefined, queued: [], draftKey: 'Ctrl+S' },
+    { ...live, dialog: undefined, queued: [] },
+    { ...live, dialog: undefined, queued: [] },
+  ]);
+});
+
 // The pane a prompt went to, the words taken back, a side answer — or the side conversation Codex opened for the question, to go to
 test('A command that was carried out is read with what came of it, and is no reply without', () => {
   const nothingWithIt = { ok: true };

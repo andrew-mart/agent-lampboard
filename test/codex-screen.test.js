@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codexColumns, codexDialog, codexFooterModel, codexInputBox, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from '../server/codex-screen.js';
+import { codexColumns, codexDialog, codexFooterModel, codexInputBox, codexQueued, hasMoreUnderBox, isCodexBoxInNormalMode, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from '../server/codex-screen.js';
 import { factsOf } from '../test-support/dialogs.js';
 
 const footer = ['', '  D:\\gits\\shop · main · No changes · GPT-6-Astra xhigh · 411K used · Context 42% used', '  ← for agents · ? for shortcuts'];
@@ -32,13 +32,16 @@ test('codexScreen_Should_ReadSubagentSideAndWorking_WhereCodexDrawsThem_NotInThe
   const subagentBox = ['• Spawned a helper.', '', '› Viewing sub-agent — direct input is disabled', ...footer].join('\n');
   const subagentBanner = ['• Spawned a helper.', '', '■ This sub-agent is controlled by its parent. Direct input is', 'disabled.', '', '› fix the test', ...footer].join('\n');
   const side = ['› which word?', '• one', '', '› Ask a follow-up question', '', '  ~ · GPT-6-Astra low', '  Side from main thread · f12 to switch'].join('\n');
+  // some fifty columns have no room for the footer's words
+  const narrowSide = ['› which word?', '• one', '', '› Ask a follow-up question', '', '  ~ · GPT-6-Astra low'].join('\n');
   const working = ['› Add a rate limit', '', 'Working (2m 03s • esc to interrupt)', '', '', '› Ask Codex to do anything', ...footer].join('\n');
   const read = (/** @type {string} */ screen) => ({ subagent: showsSubagent(screen), side: showsSideConversation(screen), working: showsWorking(screen) });
 
-  assert.deepEqual([quoting, subagentBox, subagentBanner, side, working].map(read), [
+  assert.deepEqual([quoting, subagentBox, subagentBanner, side, narrowSide, working].map(read), [
     { subagent: false, side: false, working: false },
     { subagent: true, side: false, working: false },
     { subagent: true, side: false, working: false },
+    { subagent: false, side: true, working: false },
     { subagent: false, side: true, working: false },
     { subagent: false, side: false, working: true },
   ]);
@@ -503,3 +506,33 @@ test('The Codex voice indicator above the input does not put the footer into a d
   const screen = ['──────', ' voice ●  active', '', '› $practice', '──────', '  shop · Context 2% used'].join('\n');
   assert.equal(codexInputBox(screen), '$practice');
 });
+
+// The last line in view tells by an arrow in the last column that the draft goes on; one that somebody typed stands anywhere else
+const inBox = (/** @type {string} */ last) => ['● Done.', '─'.repeat(30), '› Water the beds', last, '─'.repeat(30), '', '  ~/garden · GPT-6-Luna low'].join('\n');
+/** @type {readonly [what: string, screen: string, more: boolean][]} */
+const edges = [
+  ['more lines', inBox(`${'  Rake the paths'.padEnd(29)}↓`), true],
+  ['more lines, wide letters in the last one', inBox(`  ${'水をやる'.padEnd(23)}↓`), true],
+  ['no more lines', inBox('  Rake the paths'), false],
+  ['an arrow of its own at its end', inBox('  down the path  ↓'), false],
+  ['a box that has no keys, and no rules', ['● Done.', '', '› Water the beds', `${'  Rake the paths'.padEnd(29)}↓`, '', '  ~/garden · GPT-6-Luna low'].join('\n'), false],
+];
+for (const [what, screen, more] of edges) {
+  test(`Whether a draft goes on under what Codex's box has in view: ${what}`, () => {
+    assert.equal(hasMoreUnderBox(screen), more);
+  });
+}
+
+// The conversation may have the word at the end of a line, too
+const inMode = (/** @type {string} */ mode) => ['• Done.', '', rules, '› half a thought', rules, '  GPT-6-Astra xhigh · ~/shop', `  ? for shortcuts${mode.padStart(24)} · 1 warning`];
+/** @type {readonly [what: string, screen: readonly string[], isNormal: boolean][]} */
+const modes = [
+  ['its footer says so', inMode('NORMAL'), true],
+  ['its footer says otherwise', inMode('INSERT'), false],
+  ['the conversation has the word, over a box without rules', ['• The mode:', '  NORMAL', '', '› half a thought', '', '  GPT-6-Astra xhigh · ~/shop'], false],
+];
+for (const [what, screen, isNormal] of modes) {
+  test(`Whether Codex's box is in vim's normal mode: ${what}`, () => {
+    assert.equal(isCodexBoxInNormalMode(screen.join('\n')), isNormal);
+  });
+}

@@ -329,6 +329,22 @@ test('What has not changed is not drawn anew: the button under the finger stays'
   assert.equal(view.find('.composer-status').textContent, 'Stopping…');
 });
 
+// Asked something right after a prompt, the agent cannot have the draft back in its box yet: whoever wrote it is told where it is
+for (const [agent, draftKey, says] of /** @type {const} */ ([
+  ['claude', 'Ctrl+S', 'A draft from the terminal’s box is not back there yet. Claude Code keeps it: Ctrl+S in the empty box there brings it back.'],
+  ['codex', '↑', 'A draft from the terminal’s box is not back there yet. Codex keeps it: ↑ in the empty box there brings it back.'],
+])) {
+  test(`${agent}: a draft that the agent keeps for the terminal's box is told of until it is back there`, (t) => {
+    const view = viewOf(t, { agent });
+    const said = [{ ...idle, draftKey }, { ...busy, draftKey }, idle].map((live) => {
+      view.drawnAs({}, live);
+      return view.find('.composer-kept-draft').textContent;
+    });
+
+    assert.deepEqual(said, [says, says, '']);
+  });
+}
+
 test('The box of a computer without herdr is not there: its sessions take no prompts from the page', (t) => {
   const view = viewOf(t);
   const seen = [idle, /** @type {const} */ ({ state: 'herdr-missing' })].map((live) => {

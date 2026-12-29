@@ -13,7 +13,8 @@ import { agyInTabs } from './agy-tabs.js';
 import { agySessions } from './agy-terminal.js';
 import { createAttempts } from './attempts.js';
 import { claudeInTabs } from './claude-tabs.js';
-import { claudeSession } from './claude-terminal.js';
+import { readStashKey } from './claude-stash.js';
+import { claudeSessions } from './claude-terminal.js';
 import { createCodexThreads } from './codex-live.js';
 import { createCodexModels, createCodexScreenStatus } from './codex-status.js';
 import { codexInTabs } from './codex-tabs.js';
@@ -151,7 +152,7 @@ function claudeCode({ folder, stateFile, command, gptCommand }, shared) {
   /** @type {Agent} */
   const agent = {
     inTabs,
-    inPane: claudeSession,
+    inPane: claudeSessions({ stashKey: () => readStashKey(join(folder, 'keybindings.json')) }),
     holds: async (session) => latestRecords(await readRecords()).has(session),
     started: async () => startedSessions(await readRecords()),
     commands: (cwd) => claudeCommands({ config: folder, cwd }),

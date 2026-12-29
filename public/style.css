@@ -7033,6 +7033,16 @@ table.diff tr.gap td {
   color: var(--text-4);
 }
 
+/* what became of a draft in the terminal's box, on a line of its own: on a phone, too, for nothing else tells it there */
+.composer-kept-draft {
+  flex: 1 1 100%;
+  color: var(--text-3);
+}
+
+.composer-kept-draft:empty {
+  display: none;
+}
+
 /* what the viewer says, at the right, and the button that answers it beside it: a long message wraps in the footer */
 .composer-said {
   display: flex;

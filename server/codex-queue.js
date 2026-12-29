@@ -4,15 +4,15 @@
 import { settleOn } from './agent-terminal.js';
 import { draftIn, takeOut } from './codex-box.js';
 import { codexDraft, codexQueued, showsQueuedQuestion } from './codex-screen.js';
-import { boxHolds } from './prompt-box.js';
+import { boxHolds, pasteMark } from './prompt-box.js';
 
 /**
  * @typedef {import('./codex-terminal.js').CodexTerminal} CodexTerminal
  */
 
 /**
- * What Shift+Left would take into the box; or why it may not be pressed: it opens a question that waits there first, and puts
- * the follow-up in the place of a draft.
+ * What Shift+Left would take into the box; or why it may not be pressed: there is nothing, it opens a question that waits there first,
+ * and it puts the follow-up in the place of a draft.
  * @param {string | undefined} screen
  * @param {'main' | 'side'} column
  * @returns {{ ok: true, last: string, others: number } | { ok: false, error: 'asking' | 'subagent' | 'side' | 'box-not-empty' | 'empty' }}
@@ -22,10 +22,21 @@ function lastQueued(screen, column) {
   if (screen === undefined || showsQueuedQuestion(screen)) return { ok: false, error: 'asking' };
   const draft = draftIn(screen, column);
   if (!draft.ok) return draft;
-  if (draft.text !== '') return { ok: false, error: 'box-not-empty' };
   const queue = codexQueued(screen);
   const last = queue.at(-1);
-  return last === undefined ? { ok: false, error: 'empty' } : { ok: true, last, others: queue.length - 1 };
+  if (last === undefined) return { ok: false, error: 'empty' };
+  return draft.text === '' ? { ok: true, last, others: queue.length - 1 } : { ok: false, error: 'box-not-empty' };
+}
+
+/**
+ * The same, once a draft that is in the way is put by.
+ * @param {CodexTerminal} terminal
+ */
+async function lastQueuedNow(terminal) {
+  const screen = await terminal.read();
+  const queued = lastQueued(screen, terminal.column);
+  const isInTheWay = !queued.ok && queued.error === 'box-not-empty';
+  return isInTheWay && (await terminal.stash.makeRoom({ seen: screen })) ? lastQueued(await terminal.read(), terminal.column) : queued;
 }
 
 /**
@@ -36,11 +47,11 @@ function lastQueued(screen, column) {
  * @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>}
  */
 export async function takeBackLast(terminal, { offered, sent }) {
-  const queued = lastQueued(await terminal.read(), terminal.column);
+  const queued = await lastQueuedNow(terminal);
   if (!queued.ok) return queued;
   if (offered !== undefined && queued.last !== offered) return { ok: false, error: 'queue-changed' };
   // a paste shows by its mark alone: what it holds could not be told from the box
-  if (/\[Pasted (?:text|Content) \d+ chars\]/.test(queued.last)) return { ok: false, error: 'not-taken' };
+  if (pasteMark.test(queued.last)) return { ok: false, error: 'not-taken' };
   if (!(await terminal.keys('shift+left'))) return { ok: false, error: 'send-failed' };
   const recalled = await recalledPrompt(terminal, queued);
   if (recalled === undefined || !recalled.isWhole) return { ok: false, error: 'not-taken' };
@@ -56,7 +67,7 @@ export async function takeBackLast(terminal, { offered, sent }) {
  * @returns {Promise<import('./prompt-box.js').Sent>}
  */
 export async function sendLastNow(terminal) {
-  const queued = lastQueued(await terminal.read(), terminal.column);
+  const queued = await lastQueuedNow(terminal);
   if (!queued.ok) return queued;
   if (!(await terminal.keys('shift+left'))) return { ok: false, error: 'send-failed' };
   const recalled = await recalledPrompt(terminal, queued);

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { claudeBox } from '../server/claude-dialog.js';
 import { driveStop } from '../server/stop.js';
+import { noStash } from '../test-support/agents.js';
 
 /**
  * A stand-in for Claude Code working on a prompt. Esc stops the turn: a prompt Claude had not started on comes back
@@ -32,6 +33,7 @@ function fakeClaude({ prompt, started, mark = '  ⎿  Interrupted · What should
     terminal: {
       pane: 'w1:p1',
       box: claudeBox,
+      stash: noStash,
       status: async () => ({ working: 'busy', asking: 'waiting', input: 'idle', menu: 'waiting' })[state.mode],
       read: async () => screen(),
       text: async () => true,

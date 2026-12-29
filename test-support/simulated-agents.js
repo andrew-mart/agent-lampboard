@@ -24,10 +24,15 @@
  * @property {() => readonly string[]} queued — the prompts it took, at work, for later
  */
 
-/** What a terminal sends for a key that herdr has no name for. */
-const keysByBytes = new Map([['\u001b[2~', 'insert'], ['\u001b[3~', 'delete']]);
+/** What a terminal sends for a key, where the viewer types that itself. */
+const keysByBytes = new Map([
+  ...Object.entries({ '\u001b[2~': 'insert', '\u001b[3~': 'delete', '\u001b[A': 'up', '\u001b[D': 'left', '\u001b[F': 'end', '\u001b[H': 'home' }),
+  ...Object.entries({ '\u0003': 'ctrl+c', '\u0005': 'ctrl+e', '\u0015': 'ctrl+u', '\u001f': 'ctrl+/', '\u007f': 'backspace' }),
+]);
+/** Those of them that do nothing to the words in the box. */
+const silentKeys = new Set(['insert', 'left', 'home', 'end', 'ctrl+e']);
 /** A text pasted, within the marks that a terminal puts about one; a key; words. */
-const partOfInput = /\u001b\[200~([^]*?)\u001b\[201~|\u001b\[\d+~|[^\u001b]+/g;
+const partOfInput = /\u001b\[200~([^]*?)\u001b\[201~|\u001b\[(?:\d+~|[ADFH])|[\u0003\u0005\u0015\u001f\u007f]|[^\u001b\u0003\u0005\u0015\u001f\u007f]+/g;
 
 /** @typedef {{ kind: 'typed' | 'pasted' | 'key', what: string }} Input — a part of what comes to an agent at once */
 
@@ -49,11 +54,18 @@ function inputsOf(command, given) {
   });
 }
 
-/** What was sent, as a test reads it: the words, or the keys where there are no words. @param {readonly Input[]} inputs */
+/** What was sent, as a test reads it: the words, and the keys before them and behind them that do something. @param {readonly Input[]} inputs */
 function toldOf(inputs) {
-  const words = inputs.filter(({ kind }) => kind !== 'key');
-  return words.length === 0 ? counted(inputs.map(({ what }) => what)) : words.map(({ what }) => what).join('');
+  const isWords = (/** @type {Input} */ { kind }) => kind !== 'key';
+  const [first, last] = [inputs.findIndex(isWords), inputs.findLastIndex(isWords)];
+  const keysAmong = (/** @type {readonly Input[]} */ some) => counted(some.map(({ what }) => what).filter((key) => !silentKeys.has(key)));
+  if (first === -1) return counted(inputs.map(({ what }) => what));
+  const words = inputs.slice(first, last + 1).filter(isWords).map(({ what }) => what).join('');
+  return [keysAmong(inputs.slice(0, first)), words, keysAmong(inputs.slice(last + 1))].filter((part) => part !== '').join(' ');
 }
+
+/** A screen as herdr reads it in text: without its styles, nor the blanks at the end of a line. @param {string} screen */
+const asText = (screen) => screen.replace(/\u001b\[[\d;]*m/g, '').replace(/ +$/gm, '');
 
 const rule = '─'.repeat(50);
 
@@ -93,6 +105,7 @@ function createQuestion(lines, answers) {
       if (key === 'backspace') own = own.slice(0, -1);
       if (key === 'enter') picked = onOwnWords() ? own : answers[cursor];
       if (key === 'esc') picked = 'left with Esc';
+      if (key === 'ctrl+c') picked = 'left with Ctrl+C';
       if (!/^\d$/.test(key)) return;
       if (onOwnWords()) own += key;
       else if (answers[Number(key) - 1] === ownWords) cursor = Number(key) - 1;
@@ -150,7 +163,10 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
     queued,
     async run(args) {
       const [, command, , ...rest] = args;
-      if (command === 'read') return { ok: true, json: undefined, text: earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open()) };
+      if (command === 'read') {
+        const shown = earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open());
+        return { ok: true, json: undefined, text: rest.at(-1) === 'text' ? asText(shown) : shown };
+      }
       const inputs = inputsOf(command, rest);
       return take(toldOf(inputs), () => {
         for (const [at, { kind, what }] of inputs.entries()) {
@@ -206,6 +222,46 @@ export function deafAfter(agent, sent) {
 }
 
 /**
+ * An agent whose user has given a key something else to do: nothing that shows.
+ * @param {SimulatedAgent} agent
+ * @param {string} key
+ * @returns {SimulatedAgent}
+ */
+export function withoutKey(agent, key) {
+  const [bytes] = [...keysByBytes].find(([, name]) => name === key) ?? [];
+  const without = (/** @type {readonly string[]} */ args) => (bytes === undefined ? args : args.map((part) => part.replaceAll(bytes, '')));
+  return { ...agent, run: async (args) => (args.includes(key) ? { ok: true, json: undefined, text: '' } : agent.run(without(args))) };
+}
+
+/** Ctrl+J and Ctrl+/ as Windows Terminal hands them on, down and up, in win32-input-mode; and the bytes that they are elsewhere. */
+const recordsOfKeys = /** @type {const} */ ([
+  ['\u001b[74;36;10;1;8;1_\u001b[74;36;10;0;8;1_', '\n'],
+  ['\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_', '\u001f'],
+]);
+
+/**
+ * Codex in a terminal of Windows'. Those two keys reach it by such records alone, not as herdr sends keys. Nothing comes of a line break that
+ * is pasted alone: a paste comes as the keys that it is made of, and that is none of Codex's.
+ * @param {SimulatedAgent} agent
+ * @returns {SimulatedAgent}
+ */
+export function onWindows(agent) {
+  return {
+    ...agent,
+    async run(args) {
+      const [subject = '', command = '', pane = '', ...given] = args;
+      if (command === 'send-keys') {
+        const comeThrough = given.filter((key) => key !== 'ctrl+j' && key !== 'ctrl+/');
+        return comeThrough.length === 0 ? { ok: true, json: undefined, text: '' } : agent.run([subject, command, pane, ...comeThrough]);
+      }
+      if (command !== 'send-text') return agent.run(args);
+      const typed = given.join(' ').replaceAll('\u001b[200~\n\u001b[201~', '');
+      return agent.run([subject, command, pane, recordsOfKeys.reduce((bytes, [record, elsewhere]) => bytes.replaceAll(record, elsewhere), typed)]);
+    },
+  };
+}
+
+/**
  * An agent in whose terminal something is done right after so many things were sent to it; none: after the first look.
  * @param {SimulatedAgent} agent
  * @param {number} sent
@@ -228,6 +284,49 @@ export function meanwhile(agent, sent, done) {
 }
 
 /**
+ * An agent in whose terminal something is done right before what the viewer sends there: after its last look.
+ * @param {SimulatedAgent} agent
+ * @param {string} sent — a key, or a part of a text; the first of them
+ * @param {() => unknown} done
+ * @param {number} [nth] - the second one, say
+ * @returns {SimulatedAgent}
+ */
+export function rightBefore(agent, sent, done, nth = 1) {
+  let count = 0;
+  return {
+    ...agent,
+    async run(args) {
+      if (has(args, sent) && ++count === nth) await done();
+      return agent.run(args);
+    },
+  };
+}
+
+/**
+ * The same right after the first of them, before the next look.
+ * @param {SimulatedAgent} agent
+ * @param {string} sent
+ * @param {() => unknown} done
+ * @returns {SimulatedAgent}
+ */
+export function rightAfter(agent, sent, done) {
+  let isDone = false;
+  return {
+    ...agent,
+    async run(args) {
+      const reply = await agent.run(args);
+      if (isDone || !has(args, sent)) return reply;
+      isDone = true;
+      await done();
+      return reply;
+    },
+  };
+}
+
+/** Whether a command to the pane sends this key, or this part of a text. @param {readonly string[]} args @param {string} sent */
+const has = ([, command, , ...given], sent) => command !== 'read' && inputsOf(command, given).some(({ kind, what }) => (kind === 'key' ? what === sent : what.includes(sent)));
+
+/**
  * An agent that takes Enter for none the first time: herdr has it, and nothing comes of it.
  * @param {SimulatedAgent} agent
  * @param {() => void} [lost] - called then
@@ -242,6 +341,40 @@ export function losingItsFirstEnter(agent, lost = () => undefined) {
       isLost = true;
       lost();
       return { ok: true, json: undefined, text: '' };
+    },
+  };
+}
+
+/** For how long the screen of such an agent is not as it should be, ms. */
+const drawnAfter = { late: 2000, 'in parts': 80 };
+
+/**
+ * An agent that draws nothing of what came to it for two seconds, being at something else; or that draws it in two goes: a look right after
+ * several keys that came at once shows the screen as it was before the last of them.
+ * @param {SimulatedAgent} agent
+ * @param {'late' | 'in parts'} drawing
+ * @returns {SimulatedAgent}
+ */
+export function slowToDraw(agent, drawing) {
+  /** @type {{ until: number, text: string } | undefined} */
+  let earlier;
+  const screen = async () => {
+    const read = await agent.run(['pane', 'read', 'w1:p1', '--source', 'visible', '--format', 'ansi']);
+    return read.ok ? read.text : '';
+  };
+  return {
+    ...agent,
+    async run(args) {
+      const [subject = '', command = '', pane = '', ...given] = args;
+      const isLate = earlier !== undefined && Date.now() < earlier.until;
+      if (command === 'read' && isLate) return { ok: true, json: undefined, text: args.at(-1) === 'text' ? asText(earlier?.text ?? '') : (earlier?.text ?? '') };
+      if (command === 'read') return agent.run(args);
+      const parts = command === 'send-text' ? (given.join(' ').match(partOfInput) ?? []) : given;
+      const first = drawing === 'in parts' ? parts.length - 1 : 0;
+      const send = (/** @type {readonly string[]} */ some) => agent.run([subject, command, pane, ...(command === 'send-text' ? [some.join('')] : some)]);
+      if (first > 0) await send(parts.slice(0, first));
+      earlier = { until: Date.now() + drawnAfter[drawing], text: isLate && first === 0 ? (earlier?.text ?? '') : await screen() };
+      return send(parts.slice(first));
     },
   };
 }
@@ -270,6 +403,22 @@ const boxLines = (mark, text) => text.split('\n').map((line, at) => `${at === 0 
 
 /** How many lines of a draft a box of Claude Code's, or Codex's, has in view on a small screen: the last ones. */
 const linesInView = 7;
+/** The columns of Codex's box, and those that a line has there, behind its mark and before the edge. */
+const widthOfCodex = 40;
+const lineOfCodex = widthOfCodex - 3;
+/** Those that a line has in Claude Code's box, behind its mark. */
+const lineOfClaude = rule.length - 2;
+/**
+ * The rows that a box makes of a line: one with no room for all of it goes on in the next, from a blank on, or from the edge where it has none.
+ * @param {string} line
+ * @param {number} width
+ */
+const wrapped = (line, width) => line.match(new RegExp(`.{1,${width}}(?:\\s|$)|.{${width}}`, 'gu'))?.map((row) => row.trimEnd()) ?? [''];
+/** Those of a text in Codex's box: a line that fills the last of its rows has one more, for the cursor behind it. @param {string} text */
+const inCodexBox = (text) => text.split('\n').flatMap((line) => {
+  const rows = wrapped(line, lineOfCodex);
+  return rows.at(-1)?.length === lineOfCodex ? [...rows, ''] : rows;
+});
 /** The rows of a terminal that Claude Code draws on without the alternate screen. */
 const terminalRows = 20;
 /** The lines of a draft that its box has in view in a low terminal. */
@@ -325,13 +474,14 @@ const isForItsBox = /^[^\S\n]*\S+[^\S\n]+\S/;
 function claudeBox(text, name, most) {
   const forTheShell = text.startsWith('!');
   const shown = (forTheShell ? text.slice(1) : text).replace(markedTurning, '\ufffd').replace(turning, '').replace(unseen, '');
-  const lines = shown.normalize('NFC').split('\n');
+  const lines = shown.normalize('NFC').split('\n').flatMap((line) => wrapped(line, lineOfClaude));
   const out = Math.max(0, lines.length - most);
   const [first = '', ...rest] = lines.slice(out);
   const mark = out > 0 ? ' ' : '❯';
-  const top = name === undefined ? rule : `${'─'.repeat(37)} ${name} ─`;
+  // whatever stands in it, a rule is as wide as the box
+  const top = name === undefined ? rule : ` ${name} ─`.padStart(rule.length, '─');
   return [
-    out > 0 ? `─── ↑ ${out} more ${'─'.repeat(37)}` : top,
+    out > 0 ? `─── ↑ ${out} more `.padEnd(rule.length, '─') : top,
     `${forTheShell ? '!' : mark} ${first}`.trimEnd(),
     ...rest.map((line) => `  ${line}`),
     rule,
@@ -354,6 +504,7 @@ function beginning(message) {
  * @param {string} [start.name] - the session's, as /rename gives it one
  * @param {boolean} [start.isOnOwnScreen] - it draws on the terminal's own screen, not on the alternate one: a draft whole, and all but
  *   the last lines of a tall one are scrolled away
+ * @param {number} [start.roomFor] - its box has room for so many lines: for seven, unless told
  * @param {number} [start.rowsOfBox] - a low terminal ends so many rows under the rule over its box, on the alternate screen: with 11 rows
  *   or 10 there are three, with 9 or 8 two, and one with 7 or 6
  * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript' | 'help'} [start.shows] - question: of its
@@ -364,9 +515,12 @@ function beginning(message) {
  * @param {string} [start.message] - the one waiting to be rewound to
  * @param {string} [start.pasted] - the end of that one, or of the one stopped, that was pasted: the mark of a paste comes back for it
  * @param {number} [start.action] - where the cursor is among the actions of the confirmation; the second takes what is typed
+ * @param {string} [start.stash] - a draft that its user put by with Ctrl+S: nothing, unless told
+ * @param {string} [start.stashKey] - the key that does it: Ctrl+S, unless its user has another one
+ * @param {boolean} [start.tellsOfStash] - its screen says that there is one: it does, unless told
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, isOnOwnScreen = false, rowsOfBox, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', pasted = '', action = 0, trouble } = {}) {
+export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, isOnOwnScreen = false, roomFor = linesInView, rowsOfBox, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', pasted = '', action = 0, stash: putBy, stashKey = 'ctrl+s', tellsOfStash = true, trouble } = {}) {
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
@@ -413,6 +567,23 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     queue = words.length > 0 ? commands : [];
   };
   let back = stopped;
+  /** The draft put by, with what of it was behind the cursor. It has room for one. */
+  let stash = putBy === undefined ? undefined : { box: putBy, rest: '' };
+  /** Ctrl+X is the first of two keys. */
+  let isChord = false;
+  /** Into the stash with the draft, or out of it into the empty box. A ! with no words behind it is no draft. */
+  const pressStash = () => {
+    if (whole().trim() !== '' && whole() !== '!') [stash, box, rest] = [{ box, rest }, '', ''];
+    else if (whole() === '' && stash !== undefined) [box, rest, stash] = [stash.box, stash.rest, undefined];
+  };
+  /**
+   * What was put by comes back by itself once something was sent or a command is over, the cursor at its end — but for a command. It is
+   * lost if the command puts something into the box itself.
+   */
+  const unstash = () => {
+    if (stash === undefined || /^[!/]/.test(stash.box)) return;
+    [box, rest, stash] = [stash.box + stash.rest, '', undefined];
+  };
   let shortcuts = isHelpOpen;
   /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation' | 'transcript' | 'help'} */
   let view = shows;
@@ -420,11 +591,19 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   let cursor = 0;
   let chosen = action;
   let aside = '';
+  /** Whether what stands in the place of its box was opened by a command: what was put by comes back once that is over. */
+  let isOfCommand = false;
   /** When Esc was pressed in its box last: soon after, it says that another one empties it. */
   let escapedAt = -Infinity;
   const isToBeCleared = () => whole() !== '' && Date.now() - escapedAt < 800;
-  /** Over its box, the files that the last word there may go on as: the list takes an Esc for itself. */
-  let listsFiles = false;
+  /** The words that an Esc closed the list for, which stood over its box for them. */
+  let closedFor = '';
+  /** What a command alone in its box may go on as, or a file named last there: the list takes an Esc for itself. */
+  const list = () => {
+    if (whole() === closedFor) return [];
+    if (/^\/\S*$/.test(whole())) return ['  ❯ /compact        Free up context', '    /model          Choose a model'];
+    return /(?:^|\s)@\S+$/.test(whole()) ? ['    + garden.md'] : [];
+  };
   /** How many characters it took out of the box, for its user to look at what is left. */
   let removed = 0;
   /** Its box under a question, words having come for it: it has the keys till it is empty. */
@@ -448,22 +627,34 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     return [...over, ...[...chosen.split('\n'), ...keys].slice(0, rowsOfBox === linesInLowView ? 5 : rowsOfBox + 1)];
   };
   /** @param {string} text */
-  const boxWith = (text) => claudeBox(text, name, isOnOwnScreen ? Infinity : rowsOfBox === undefined ? linesInView : linesInLowView);
+  const boxWith = (text) => claudeBox(text, name, isOnOwnScreen ? Infinity : rowsOfBox === undefined ? roomFor : linesInLowView);
   /** What of its lines the terminal shows. @param {readonly string[]} lines */
   const inView = (lines) => {
     const end = rowsOfBox === undefined ? undefined : lines.findIndex((line) => line.startsWith('─')) + 1 + rowsOfBox;
     return lines.slice(isOnOwnScreen ? -terminalRows : 0, end).join('\n');
   };
   const listed = ['  ! for shell mode        esc twice to clear input', '  / for commands          shift+tab to cycle modes'];
+  /**
+   * At its right edge it tells of the draft put by: over the box or, on the terminal's own screen, under it. A list stands in the place
+   * of that.
+   * @param {readonly string[]} lines
+   */
+  const withNotice = (lines) => {
+    if (list().length > 0) return isOnOwnScreen ? [...lines.slice(0, -1), ...list()] : [...list(), ...lines];
+    if (stash === undefined || !tellsOfStash) return lines;
+    const notice = '\u001b[2mdraft stashed\u001b[22m';
+    const toTheEdge = rule.length - 'draft stashed'.length - 2;
+    return isOnOwnScreen ? [...lines.slice(0, -1), `${(lines.at(-1) ?? '').padEnd(toTheEdge)}${notice}`] : [`${' '.repeat(toTheEdge)}${notice}`, ...lines];
+  };
   const boxShown = () => {
-    if (whole() === '' && queue.length > 0) return [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'];
+    if (whole() === '' && queue.length > 0) return withNotice([rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on']);
     const drawn = [
-      ...(listsFiles ? ['  + garden.md'] : []),
       ...(isToBeCleared() ? ['  esc again to clear'] : []),
       ...(removed > 0 ? [`  Removed ${removed} invisible characters · review your prompt · enter to send`] : []),
       ...boxWith(whole()),
     ];
-    return shortcuts ? [...drawn.slice(0, -1), ...listed] : drawn;
+    const footed = shortcuts ? [...drawn.slice(0, -1), ...listed] : drawn;
+    return withNotice(footed);
   };
   const screens = {
     box: () => ['● Working on it', ...boxShown()],
@@ -492,6 +683,11 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     /** @param {string} key */
     box(key) {
       if (key === 'insert') return;
+      const isNow = isChord && key === 'ctrl+s';
+      isChord = key === 'ctrl+x';
+      if (isChord) return;
+      if (key === stashKey && !isNow) return pressStash();
+      if (key === 'ctrl+s' && !isNow) return;
       if (key === 'delete') rest = rest.slice(1);
       else if (key !== 'backspace') [box, rest] = [whole(), ''];
       // a \ right before Enter makes a line break of it
@@ -504,29 +700,31 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
         box = box.replace(turning, '').replace(unseen, '');
         return;
       }
+      const isSent = (key === 'enter' || key === 'ctrl+s') && box !== '';
       if (key === 'enter' && box === '/model') view = 'models';
       else if (key === 'enter' && box === '/rewind') view = 'messages';
       else if (key === 'enter' && box.startsWith('/btw ')) [aside, view] = [box.slice('/btw '.length), 'panel'];
       else if (key === 'enter' && box !== '') queue.push(prompt());
       if (key === 'enter' || key === 'ctrl+s') box = '';
       if (key === 'ctrl+s') queue = [];
+      isOfCommand = view !== 'box';
+      if (isSent && !isOfCommand) unstash();
       if (key === 'up' && box === '') takeQueueBack();
       if (key === 'backspace') box = withoutLast(box);
       if (key !== 'esc') return;
-      if (shortcuts || listsFiles) {
-        [shortcuts, listsFiles] = [false, false];
+      if (shortcuts || list().length > 0) {
+        [shortcuts, closedFor] = [false, whole()];
         return;
       }
       // Esc stops the turn and gives the prompt back; twice, it empties the box
       if (back !== undefined) {
         // a draft of someone's stays as it is
-        if (whole() === '') {
-          putBack(back);
-          listsFiles = /@\S+$/.test(back);
-        }
+        if (whole() === '') putBack(back);
         back = undefined;
       }
       else if (isToBeCleared()) [box, escapedAt] = ['', -Infinity];
+      // twice in the empty box it opens the messages to rewind to, as /rewind does
+      else if (whole() === '' && Date.now() - escapedAt < 800) [view, cursor, isOfCommand, escapedAt] = ['messages', 0, false, -Infinity];
       else escapedAt = Date.now();
     },
     /** @param {string} key */
@@ -570,6 +768,16 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
       if (key === 'esc') view = 'messages';
     },
   };
+  /** @param {string} key */
+  const pressIn = (key) => {
+    const over = view;
+    presses[view](key);
+    if (over === 'box' || view !== 'box' || !isOfCommand) return;
+    // a message that the command put back takes the place of what was put by
+    const putBackByIt = box;
+    unstash();
+    if (putBackByIt !== '') [box, rest] = [putBackByIt, ''];
+  };
   /** @param {string} text @param {{ isPasted: boolean }} how */
   const putInto = (text, how) => {
     // the letters are keys of the panel's: f forks the conversation
@@ -591,7 +799,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
         return inView([...asking(question), ...(underQuestion ? boxWith(box) : [])]);
       },
       press(key, question) {
-        if (question === undefined || underQuestion) presses[view](key);
+        if (question === undefined || underQuestion) pressIn(key);
         else question.press(key);
         if (whole() === '') underQuestion = false;
       },
@@ -690,8 +898,8 @@ export function simulatedAgy({ box: draft = '', behind = '', queue: waiting = []
   );
 }
 
-/** The letters that answer Codex's question whether to run a command, as the digits do: each letter of a typed text is a key. */
-const codexAnswers = new Map([['y', '1'], ['n', '2']]);
+/** What Codex takes a letter for that is typed to its question whether to run a command: each is a key, and a line break is Ctrl+J, which goes down. */
+const codexAnswers = new Map([['y', '1'], ['n', '2'], ['\n', 'down']]);
 
 /**
  * Codex at its prompt box, a side conversation beside its thread or none: the keys go to one of the two, its box drawn
@@ -706,12 +914,28 @@ const codexAnswers = new Map([['y', '1'], ['n', '2']]);
  * @param {boolean} [start.isSideAtWork]
  * @param {boolean} [start.isHelpOpen] - its shortcuts, under the thread's box, till Esc closes them
  * @param {boolean} [start.asks] - it asks the thread something of its own, answered by the page
+ * @param {string} [start.behind] - the rest of the thread's draft, behind the cursor: nothing, unless told
+ * @param {string} [start.hint] - what stands in the thread's empty box
+ * @param {boolean} [start.isNarrow] - the terminal has no room for two columns: whichever has the keys takes it whole
+ * @param {boolean} [start.isInNormalMode] - its box works as vim does, and letters are keys there till an A or an i
+ * @param {boolean} [start.keepsCleared] - ↑ goes back to what Ctrl+C cleared, too: it does, unless told
+ * @param {string} [start.unknown] - a command that it does not know: Enter leaves it in the box, the cursor before it
  * @param {Trouble} [start.trouble]
  */
-export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sideBox = '', switchKey = 'ctrl+/', isAtWork = false, isSideAtWork = false, isHelpOpen = false, asks = false, trouble } = {}) {
+export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sideBox = '', switchKey = 'ctrl+/', isAtWork = false, isSideAtWork = false, isHelpOpen = false, asks = false, behind = '', hint: ownHint = 'Ask Codex to do anything', isNarrow = false, isInNormalMode = false, keepsCleared = true, unknown, trouble } = {}) {
   const prompt = 'Name the vegetable';
   const own = createQuestion(['Which bed?'], ['The sunny one', 'The other']);
+  /** Before the cursor, and behind it. */
   const boxes = { thread: draft, side: sideBox };
+  const rests = { thread: behind, side: '' };
+  /** @param {'thread' | 'side'} which */
+  const wholeOf = (which) => boxes[which] + rests[which];
+  /** What ↑ goes back through, the latest last, and how far it went. */
+  const history = { thread: /** @type {string[]} */ ([]), side: /** @type {string[]} */ ([]) };
+  const gone = { thread: 0, side: 0 };
+  /** Ctrl+C with nothing in the box, no turn under way: it is the shell's terminal again. */
+  let isOver = false;
+  let isNormal = isInNormalMode;
   let queue = [...waiting];
   let sideOpen = keys !== undefined;
   /** @type {'thread' | 'side'} */
@@ -724,13 +948,15 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   let archiving = 'none';
   let isStopped = false;
   let helpOpen = isHelpOpen;
+  const isAsking = () => asks && own.isOpen() && focus === 'thread';
 
   const footers = { none: '  ? for shortcuts', primed: '  esc again to edit previous message', browsing: '  Browsing · ↑↓/jk ←→/hl · ↵ rewind · esc back', reverted: '  ? for shortcuts' };
   const footer = () => {
+    if (isInNormalMode) return `${'  ? for shortcuts'.padEnd(40)}${isNormal ? 'NORMAL' : 'INSERT'} · 1 warning`;
     if (helpOpen) return '  ? / esc close';
-    if (boxes.thread.startsWith('!')) return '  Shell mode';
+    if (wholeOf('thread').startsWith('!')) return '  Shell mode';
     // the hint about shortcuts stands under an empty box alone
-    return boxes.thread !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack];
+    return wholeOf('thread') !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack];
   };
   /** How its queue shows a message: three lines of it at most. @param {string} text */
   const followUp = (text) => {
@@ -744,15 +970,31 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   };
   /** @param {Question} question */
   const asking = (question) => ['', ...question.lines, '', ...question.rows('›').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', '  enter to submit · esc to cancel'];
+  /** The first line in view of either box. */
+  const tops = { thread: 0, side: 0 };
+  /**
+   * The lines in view of a draft that has more than there is room for: the one with the cursor is among them, and an arrow at the edge of the
+   * first and of the last tells that there are more.
+   * @param {readonly string[]} text @param {'thread' | 'side'} which
+   */
+  const viewOf = (text, which) => {
+    const cursor = inCodexBox(boxes[which]).length - 1;
+    const most = Math.max(0, text.length - linesInView);
+    tops[which] = Math.min(most, Math.max(cursor - linesInView + 1, Math.min(tops[which], cursor)));
+    const [from, to] = [tops[which], tops[which] + linesInView];
+    // behind the mark of the box, in its last column
+    const atEdge = (/** @type {string} */ line, /** @type {string} */ arrow) => `${line.padEnd(widthOfCodex - 3)}${arrow}`;
+    const view = text.slice(from, to).map((line, at) => (at === 0 && from > 0 ? atEdge(line, '↑') : line));
+    return to < text.length ? view.with(-1, atEdge(view.at(-1) ?? '', '↓')) : view;
+  };
   /** A command for the shell has its ! in the mark's place. @param {'thread' | 'side'} which */
   const boxOf = (which) => {
-    const hint = which === 'thread' ? 'Ask Codex to do anything' : 'Ask a follow-up question';
+    const hint = which === 'thread' ? ownHint : 'Ask a follow-up question';
     const empty = focus === which ? hint : '';
-    const text = (boxes[which] === '' ? empty : boxes[which].replace(/^!/, '')).split('\n');
-    // of a draft with more lines the first one in view has an ↑ at its edge
-    const [first = '', ...rest] = text.slice(-linesInView);
-    const lines = boxLines(boxes[which].startsWith('!') ? '!' : '›', [text.length > linesInView ? `${first.padEnd(26)}  ↑` : first, ...rest].join('\n'));
-    return focus === which ? ['─'.repeat(30), ...lines, '─'.repeat(30)] : lines;
+    const held = wholeOf(which);
+    const text = inCodexBox(held === '' ? empty : held.replace(/^!/, ''));
+    const lines = boxLines(held.startsWith('!') ? '!' : '›', viewOf(text, which).join('\n'));
+    return focus === which ? ['─'.repeat(widthOfCodex), ...lines, '─'.repeat(widthOfCodex)] : lines;
   };
   /** @param {Question | undefined} question */
   const thread = (question) => [
@@ -762,7 +1004,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     '',
     ...turn(),
     ...(queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.flatMap(followUp), '    shift+← edit last queued message']),
-    ...(question !== undefined ? asking(question) : asks && own.isOpen() && focus === 'thread' ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
+    ...(question !== undefined ? asking(question) : isAsking() ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
   ];
   /** @param {Question | undefined} question */
   const side = (question) => {
@@ -781,46 +1023,118 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     else if (backtrack !== 'none' && key === 'enter') [backtrack, boxes.thread] = ['reverted', prompt];
     else if (key === 'esc') backtrack = backtrack === 'none' ? 'primed' : backtrack === 'primed' ? 'browsing' : 'none';
     // in the place of whatever the box holds
-    else if (key === 'shift+left' && queue.length > 0) boxes.thread = queue.pop() ?? '';
+    else if (key === 'shift+left' && queue.length > 0) [boxes.thread, rests.thread] = [queue.pop() ?? '', ''];
     else pressInBox(key, 'thread');
+  };
+  /**
+   * Another of the prompts that were in the box, by steps back: from an empty box, or from the end of the one that came last.
+   * @param {'thread' | 'side'} which @param {number} steps
+   */
+  const goBack = (which, steps) => {
+    const [all, from] = [history[which], gone[which]];
+    const isOnLast = from > 0 && rests[which] === '' && boxes[which] === all[all.length - from];
+    if (wholeOf(which) !== '' && !isOnLast) return;
+    const to = (isOnLast ? from : 0) + steps;
+    if (to > all.length) return;
+    gone[which] = Math.max(0, to);
+    [boxes[which], rests[which]] = [to > 0 ? (all[all.length - to] ?? '') : '', ''];
+  };
+  /** Out of the box, and into what ↑ goes back through. @param {'thread' | 'side'} which @param {string} [text] - as it stands there, unless told */
+  const clearOf = (which, text = wholeOf(which)) => {
+    history[which].push(text);
+    [boxes[which], rests[which]] = ['', ''];
+  };
+  /** How many letters are before the cursor after a key that leads it somewhere; none: it is no such key. @param {string} key @param {'thread' | 'side'} which */
+  const cursorAfter = (key, which) => {
+    const [before, behind] = [boxes[which], rests[which]];
+    const lengthOf = (/** @type {RegExp} */ part) => (part.exec(behind)?.[0] ?? '').length;
+    if (key === 'left') return Math.max(0, before.length - 1);
+    // the ! of a command stands on no line of it
+    if (key === 'home') return before.lastIndexOf('\n') + (before.startsWith('!') && !before.includes('\n') ? 2 : 1);
+    if (key === 'end') return before.length + lengthOf(/^[^\n]*/);
+    // to the end of the line, and from there to that of the next one
+    if (key === 'ctrl+e' && !isNormal) return before.length + lengthOf(/^(?:[^\n]+|\n[^\n]*)/);
+    return undefined;
   };
   /** @param {string} key @param {'thread' | 'side'} which */
   const pressInBox = (key, which) => {
+    if (key === 'up' || key === 'down') return goBack(which, key === 'up' ? 1 : -1);
+    const cursor = cursorAfter(key, which);
+    if (cursor !== undefined) {
+      const whole = wholeOf(which);
+      [boxes[which], rests[which]] = [whole.slice(0, cursor), whole.slice(cursor)];
+      return;
+    }
+    if (key === 'ctrl+c' && wholeOf(which) !== '') {
+      clearOf(which);
+      if (!keepsCleared) history[which].pop();
+      return;
+    }
+    if (key === 'delete') rests[which] = rests[which].slice(1);
+    if (key === 'ctrl+k') rests[which] = rests[which].replace(/^(?:[^\n]+|\n)/, '');
+    if (key === 'delete' || key === 'ctrl+k') return;
+    if (key === 'enter' || key === 'tab') [boxes[which], rests[which]] = [wholeOf(which), ''];
     // a file or a skill named last has a list open over the box, which takes the key: the one named goes in
     if ((key === 'enter' || key === 'tab') && /(?:^|\s)[@$]\S+$/.test(boxes[which])) {
       boxes[which] = `${boxes[which].replace(/@(\S+)$/, '$1')} `;
       return;
     }
-    if (key === 'enter' && boxes[which].startsWith('/btw ')) [sideOpen, focus] = [true, 'side'];
+    if (key === 'enter' && boxes[which] === unknown) {
+      [boxes[which], rests[which]] = ['', unknown];
+      return;
+    }
+    // what was in the box of the thread before is behind that of its side conversation, too
+    if (key === 'enter' && boxes[which].startsWith('/btw ')) [sideOpen, focus, history.side] = [true, 'side', [...history.thread]];
     if (key === 'tab' && boxes[which] !== '') queue.push(boxes[which]);
-    if (key === 'enter' || key === 'tab') boxes[which] = '';
-    // the ! is no letter of the command
-    if (key === 'ctrl+u') boxes[which] = boxes[which].startsWith('!') ? '!' : '';
-    if (key === 'backspace') boxes[which] = boxes[which].slice(0, -1);
-    if (key === 'ctrl+c' && which === 'side') archiving = 'cancel';
+    // of what is sent the line breaks at the end are left out
+    if ((key === 'enter' || key === 'tab') && boxes[which] !== '') clearOf(which, boxes[which].replace(/\n+$/, ''));
+    // what is before the cursor on its line, or the line break there. The ! is no letter of the command
+    if (key === 'ctrl+u') {
+      const mark = boxes[which].startsWith('!') ? '!' : '';
+      const before = boxes[which].slice(mark.length);
+      boxes[which] = mark + before.slice(0, before.endsWith('\n') ? -1 : before.lastIndexOf('\n') + 1);
+    }
+    // in vim's normal mode it goes a letter back
+    if (key === 'backspace' && isNormal) [boxes[which], rests[which]] = [boxes[which].slice(0, -1), boxes[which].slice(-1) + rests[which]];
+    else if (key === 'backspace') boxes[which] = boxes[which].slice(0, -1);
+    if (key !== 'ctrl+c') return;
+    if (which === 'side') archiving = 'cancel';
+    else if (isAtWork && !isStopped) isStopped = true;
+    else isOver = true;
   };
   return paneWith(
     {
-      screen: (question) => (sideOpen ? beside(thread(focus === 'thread' ? question : undefined), side(focus === 'side' ? question : undefined)) : thread(question)).join('\n'),
+      screen(question) {
+        if (isOver) return 'To continue this session, run:\n  codex resume\n$ ';
+        const [ofThread, ofSide] = [thread(focus === 'thread' ? question : undefined), side(focus === 'side' ? question : undefined)];
+        if (sideOpen && !isNarrow) return beside(ofThread, ofSide).join('\n');
+        return (sideOpen && focus === 'side' ? ofSide : ofThread).join('\n');
+      },
       press(key, question) {
+        if (isOver) return;
         // what stands in the place of a box keeps the keys there
         if (question !== undefined) question.press(key);
         else if (archiving !== 'none') {
           if (key === 'enter' && archiving === 'archive') [sideOpen, focus] = [false, 'thread'];
           archiving = key === 'right' ? 'archive' : 'none';
-        } else if (asks && own.isOpen() && focus === 'thread') own.press(key);
+        } else if (isAsking()) own.press(key);
         else if (key === switchKey) focus = sideOpen && focus === 'thread' ? 'side' : 'thread';
         else if (focus === 'side') pressInBox(key, 'side');
         else pressInThread(key);
       },
       type(text, question) {
-        if (question === undefined) boxes[focus] += text;
+        if (question === undefined && isNormal) {
+          // of the letters that are keys A alone comes: to the end of the line, and out of that mode
+          if (text !== 'A') return;
+          isNormal = false;
+          pressInBox('ctrl+e', focus);
+        } else if (question === undefined) boxes[focus] += text;
         else for (const letter of text) question.press(codexAnswers.get(letter) ?? letter);
       },
       paste(text, question) {
         if (question === undefined) boxes[focus] += text;
       },
-      box: () => boxes.thread,
+      box: () => wholeOf('thread'),
       queued: () => queue,
     },
     trouble,

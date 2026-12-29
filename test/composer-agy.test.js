@@ -516,3 +516,16 @@ test('liveState_Should_NotLeakRewindPanelAsDialog_While_RewindIsDrivingAgy', asy
   assert.equal(manualPanel.state, 'live');
   assert.equal(manualPanel.dialog?.lines[0], 'Rewind Conversation');
 });
+
+// It was left there as agy asked something over it, and cannot be taken out: the key that sends the queue would send both
+test('agy: its queue is not sent on over a prompt of the page that somebody typed behind', async () => {
+  const terminal = simulatedAgy({ queue: ['Mind the mice'], trouble: { at: 1, what: 'asked' } });
+  const composer = createComposer({ herdr: terminal.run, find: atWork });
+  await composer.send(conversation, 'Rake the paths');
+  await terminal.run(['pane', 'send-keys', 'w2:p1', 'down', 'enter']);
+  await terminal.run(['pane', 'send-text', 'w2:p1', ' and half a thought']);
+
+  const told = await composer.sendNow(conversation, '');
+
+  assert.deepEqual([told, terminal.box(), terminal.sent.includes('alt+m')], [{ ok: false, error: 'box-not-empty' }, 'Rake the paths and half a thought', false]);
+});

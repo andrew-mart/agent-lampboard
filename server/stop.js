@@ -17,7 +17,7 @@ import { clearBox } from './rewind.js';
 const stopTries = 3;
 
 /**
- * @param {import('./agent-terminal.js').AgentTerminal} terminal
+ * @param {import('./stash.js').StashingTerminal} terminal
  * @param {object} prompts
  * @param {readonly string[]} prompts.sent — those the page typed into this terminal lately, the latest last
  * @param {import('./composer.js').Unanswered} prompts.unanswered
@@ -30,6 +30,12 @@ export async function driveStop(terminal, { sent, unanswered }) {
   if (before !== undefined && isBoxCovered(before)) {
     before = await withBoxUncovered(terminal);
     if (before === undefined || isBoxCovered(before) || terminal.box.asks(before)) return { ok: false, error: 'asking' };
+  }
+  // the prompt goes back into an empty box alone
+  if (before !== undefined && (shownInBox(before) ?? '') !== '') {
+    await terminal.stash.makeRoom({ seen: before, isUrgent: true });
+    before = await terminal.read();
+    if (before === undefined || terminal.box.asks(before)) return { ok: false, error: 'asking' };
   }
   for (let tries = 0; tries < stopTries; tries++) {
     if (!(await terminal.keys('esc'))) return { ok: false, error: 'send-failed' };
@@ -56,7 +62,7 @@ export async function driveStop(terminal, { sent, unanswered }) {
  */
 async function afterEsc(terminal, before) {
   const hadBox = shownInBox(before) !== undefined;
-  // a prompt goes back into an empty box alone, and never over a draft of someone's
+  // never over a draft of someone's
   const wasEmpty = inputBox(before) === '';
   const marks = interruptMarks(before);
   for (let look = 0; look < settleLooks; look++) {

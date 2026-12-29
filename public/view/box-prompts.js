@@ -12,10 +12,13 @@ import { putUp, sendPrompt, takePromptBack } from './send-prompt.js';
 const tickMs = 1600;
 /** A prompt that was to go past the agent's queue at once goes so for this long: later the agent may be at something else. */
 const atOnceMs = 60_000;
+/** How often the terminal is looked at while a prompt is on its way there: most of them have gone before the first time. */
+const lookMs = 3000;
 
 const waitsForOthers = 'The prompt waits here and goes after those sent before it.';
 const waitsForViewer = 'The viewer did not answer: the prompt waits here and goes once it answers again.';
 const waitsForReader = 'It may be in the terminal already: take it back once the viewer answers.';
+const waitsForTyping = 'Somebody is typing in the terminal: the prompt waits.';
 
 /**
  * @typedef {import('../model/box-state.js').AttachedImage} AttachedImage
@@ -161,6 +164,34 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     while (next !== undefined && (await goes(next))) next = line.next();
   };
 
+  /**
+   * Says why a prompt on its way takes so long, as long as the viewer waits for somebody who is typing in the terminal: it does not answer
+   * before they rest, but it tells what the terminal shows.
+   * @returns {() => void} — once the prompt is not on its way any more
+   */
+  const sayWhyItWaits = () => {
+    let isOver = false;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer;
+    const isSaid = () => held().notice?.text === waitsForTyping;
+    const lookLater = () => {
+      timer = setTimeout(async () => {
+        await look();
+        if (isOver) return;
+        const { live } = held().terminal;
+        if (live?.state === 'live' && live.waitsForTyping === true) say(waitsForTyping, 'busy');
+        else if (isSaid()) set({ notice: undefined });
+        lookLater();
+      }, lookMs);
+    };
+    lookLater();
+    return () => {
+      isOver = true;
+      clearTimeout(timer);
+      if (isSaid()) set({ notice: undefined });
+    };
+  };
+
   /** @param {Waiting} prompt @returns {Promise<boolean>} — whether the next one may go */
   const goes = async (prompt) => {
     const { id, told: before } = prompt;
@@ -170,8 +201,10 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     const isTooLate = !isInField && prompt.how.now === true && Date.now() - Date.parse(prompt.at) > atOnceMs;
     going = id;
     line.put(id, { told });
+    const sayNoMore = sayWhyItWaits();
     // it may have gone in time, and the answer was lost
     const sent = await (isTooLate ? takePromptBack(session, id) : sendPrompt(session, { ...prompt, waits: !isInField }));
+    sayNoMore();
     going = undefined;
     showLine();
     /** Meanwhile its reader pressed "Back to the box", in another tab: that one is about to have it. */

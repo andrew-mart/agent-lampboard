@@ -88,7 +88,8 @@ async function eraseShown(terminal, shown, text) {
     const left = codexDraft((await terminal.read()) ?? '');
     if (left !== undefined && /\[Pasted Content \d+ chars$/.test(left)) await erase(terminal, [...mark].length - 1);
   } else if (shown.length > backspacedAtMost && isSameDrawn(text, shown)) await terminal.keys(...lineErasers(shown, 'ctrl+u'), ...shellMarkEraser(shown));
-  else await erase(terminal, [...text].length);
+  // before a command that it does not know Codex leaves the cursor
+  else if (!text.startsWith('/') || (await terminal.keys('ctrl+e'))) await erase(terminal, [...text].length);
 }
 
 /**

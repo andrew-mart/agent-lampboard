@@ -92,3 +92,61 @@ test('composer_Should_TakePromptsToSendLater_When_ViewerDoesNotTellStateInTenSec
     },
   );
 });
+
+// The viewer does not answer until whoever types in the terminal rests: what it tells of the terminal meanwhile says why
+test('A prompt that waits for somebody typing in the terminal says so after some seconds, until they rest or it went', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let isTyping = true;
+  /** @type {(reply: Response) => void} */
+  let answer = () => undefined;
+  /** What the terminal shows, told once the prompt has gone. @type {Promise<void> | undefined} */
+  let told;
+  const reply = (/** @type {unknown} */ body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  Object.assign(globalThis, {
+    async fetch(/** @type {string} */ path) {
+      if (path === '/api/send') return new Promise((resolve) => { answer = resolve; });
+      if (!path.startsWith('/api/live')) return reply([]);
+      const shown = reply({ state: 'live', status: 'idle', pane: 'w1:p1', ...(isTyping ? { waitsForTyping: true } : {}) });
+      await told;
+      return shown;
+    },
+  });
+  localStorage.clear();
+  const composer = openComposer(sessionId);
+  window.document.body.replaceChildren(composer.element);
+  await flush();
+  const box = composer.element.querySelector('.composer-input');
+  assert.ok(box instanceof window.HTMLTextAreaElement);
+  const send = async () => {
+    box.value = 'Run the tests';
+    box.dispatchEvent(new window.Event('input', { bubbles: true }));
+    box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+  };
+  const said = () => composer.element.querySelector('.composer-status')?.textContent;
+  const after = async (/** @type {number} */ ms) => {
+    t.mock.timers.tick(ms);
+    await flush();
+    return said();
+  };
+
+  await send();
+  const waiting = [await after(2500), await after(1000), await after(3000)];
+  isTyping = false;
+  const resting = await after(3000);
+  isTyping = true;
+  const again = await after(3000);
+  let tell = () => undefined;
+  told = new Promise((resolve) => { tell = () => void resolve(); });
+  await after(3000);
+  answer(reply({ ok: true, pane: 'w1:p1' }));
+  await flush();
+  tell();
+  await flush();
+  const gone = [said(), await after(6000)];
+  composer.dispose();
+  composer.element.remove();
+
+  const why = 'Somebody is typing in the terminal: the prompt waits.';
+  assert.deepEqual({ waiting, resting, again, gone }, { waiting: ['', why, why], resting: '', again: why, gone: ['', ''] });
+});

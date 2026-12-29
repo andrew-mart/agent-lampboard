@@ -200,7 +200,7 @@ Use the **T** button on a note or Markdown file to switch between CodeMirror’s
 | `Ctrl+Tab` | Switch recent tabs when the browser passes the shortcut to Lampboard |
 | `Ctrl+S` | Save a file in the editor |
 
-To clear text left in the terminal while keeping your browser draft, open **⋯ → Clear CLI input** in the session header.
+A draft you left in the terminal is not sent with your prompt from the page: Claude Code and Codex keep it meanwhile and put it back into their box. Antigravity CLI cannot, and gets both as one message. To clear text left in the terminal while keeping your browser draft, open **⋯ → Clear CLI input** in the session header.
 
 ## Remote work and mobile UI
 

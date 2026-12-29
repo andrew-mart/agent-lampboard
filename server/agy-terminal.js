@@ -61,7 +61,7 @@ function agySession(terminal, status, queuedMode) {
       return screen === undefined ? { status, dialog: undefined, queued: [] } : { status, dialog: agyDialog(screen), queued: agyQueued(screen) };
     },
     send: async (prompt, how) => sendPrompt(terminal, prompt, { ...how, key: await submitKey('queue') }),
-    sendNow: async (prompt, how) => (prompt === '' ? sendQueueNow(terminal) : sendPrompt(terminal, prompt, { ...how, key: await submitKey('send-immediately') })),
+    sendNow: async (prompt, how) => (prompt === '' && !how.isOldThere ? sendQueueNow(terminal) : sendPrompt(terminal, prompt, { ...how, key: await submitKey('send-immediately') })),
     takeOut: (text) => takeOut(terminal, text),
     takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
     clearInput: () => clearDraft(terminal, { draftOf, eraseAround: byLetters(terminal) }),
@@ -93,10 +93,12 @@ function agySession(terminal, status, queuedMode) {
  * answer it.
  * @param {AgyTerminal} terminal
  * @param {string} prompt
- * @param {{ wasLeft: boolean, key: 'enter' | 'alt+m' }} how
+ * @param {import('./composer.js').HowToSend & { key: 'enter' | 'alt+m' }} how
  * @returns {Promise<Sent>}
  */
-async function sendPrompt(terminal, prompt, { wasLeft, key }) {
+async function sendPrompt(terminal, prompt, { wasLeft, isOldThere, key }) {
+  // both would go as one
+  if (isOldThere) return { ok: false, error: 'box-not-empty' };
   await withAgyBtwClosed(terminal);
   // a screen agy is drawing anew shows no box for a moment
   const screen = await settleOn(terminal, (now) => agyInputBox(now) !== undefined);

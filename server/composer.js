@@ -40,13 +40,12 @@ import { toTerminalInput } from './herdr.js';
  * @typedef {object} PaneSession
  * @property {string} pane
  * @property {() => Promise<Look>} look
- * @property {(prompt: string, how: { wasLeft: boolean }) => Promise<import('./prompt-box.js').Sent & { picker?: true }>} send —
- *   queued by the agent while it works; wasLeft: it was typed there before, and may stand in the box still; picker: the text
- *   opened a picker of the agent's, it was no prompt
- * @property {(prompt: string, how: { wasLeft: boolean }) => Promise<import('./prompt-box.js').Sent>} sendNow — into the turn under
- *   way; an empty one: what waits in the agent's queue goes there
- * @property {(prompt: string) => Promise<boolean>} takeOut — a prompt that was left in the box; false: it is there still, or a part of
- *   it, and another would go together with it
+ * @property {(prompt: string, how: HowToSend) => Promise<import('./prompt-box.js').Sent & { picker?: true }>} send — queued by the
+ *   agent while it works; picker: the text opened a picker of the agent's, it was no prompt
+ * @property {(prompt: string, how: HowToSend) => Promise<import('./prompt-box.js').Sent>} sendNow — into the turn under way; an
+ *   empty one: what waits in the agent's queue goes there
+ * @property {(prompt: string) => Promise<boolean>} takeOut — a prompt that was left in the box; false: it may be there still, or a
+ *   part of it
  * @property {(asked: QueueAsked) => Promise<TakeBackOutcome>} takeBackQueue
  * @property {() => Promise<ClearInputOutcome>} clearInput
  * @property {(question: string) => Promise<BtwReply>} btw — question: on one line
@@ -59,10 +58,17 @@ import { toTerminalInput } from './herdr.js';
  */
 
 /**
+ * @typedef {object} HowToSend — what may stand in the box of the prompts that the page typed there before
+ * @property {boolean} wasLeft — this one, not seen to go
+ * @property {boolean} isOldThere — another one in the place of which this one goes, or a part of it: it is not to go along
+ *
  * @typedef {object} Look — what a session's terminal shows
  * @property {string} status — busy, idle; or why no prompt goes there now: subagent, side
  * @property {import('./dialog-steps.js').TerminalDialog | undefined} dialog — what the agent asks
  * @property {readonly string[]} queued — what waits in its queue, when nothing but its screen tells it
+ * @property {string | undefined} [draftKey] - by which key a draft comes back into its box that the agent keeps since a command had
+ *   the box: none, unless it does
+ * @property {boolean} [waitsForTyping] - whether a command waits for somebody to rest who is typing in the box
  * @property {() => Promise<Look>} [openQuestion] - a question the agent keeps out of sight until it is opened with keys:
  *   opens it
  *
@@ -146,14 +152,14 @@ export function createComposer({ herdr, panes, agents }) {
    * something over it — may be in the terminal's box still: changed in the page since, the prompt takes its place there.
    * @param {string} sessionId
    * @param {string} prompt
-   * @param {(session: PaneSession, how: { wasLeft: boolean }) => ReturnType<PaneSession['send']>} send
+   * @param {(session: PaneSession, how: HowToSend) => ReturnType<PaneSession['send']>} send
    * @returns {Promise<SendOutcome>}
    */
   function sendPrompt(sessionId, prompt, send) {
     return drive(sessionId, async (session) => {
       const left = leftPrompts.get(sessionId);
-      if (left !== undefined && left !== prompt && !(await session.takeOut(left))) return { ok: false, error: 'box-not-empty' };
-      const sent = await send(session, { wasLeft: left === prompt });
+      const isAnother = left !== undefined && left !== prompt;
+      const sent = await send(session, { wasLeft: left === prompt, isOldThere: isAnother && !(await session.takeOut(left)) });
       if (!sent.ok) {
         if (sent.isTyped === true && prompt !== '') leftPrompts.set(sessionId, prompt);
         return { ok: false, error: sent.error };
@@ -180,7 +186,10 @@ export function createComposer({ herdr, panes, agents }) {
       const driving = sessionDriven();
       const look = seen.openQuestion === undefined || driving || paneDriven() ? seen : await openQuestionIn(sessionId, seen);
       const dialog = driving || look.dialog === undefined ? undefined : toldOf(look.dialog);
-      return { state: 'live', status: look.status, pane: place.pane, dialog, queued: look.queued };
+      // while a command has the box to itself the draft is out of it, to be back in a moment
+      const draftKey = driving ? undefined : look.draftKey;
+      const waits = look.waitsForTyping === true ? { waitsForTyping: /** @type {const} */ (true) } : {};
+      return { state: 'live', status: look.status, pane: place.pane, dialog, queued: look.queued, ...(draftKey === undefined ? {} : { draftKey }), ...waits };
     },
     /**
      * A prompt into the session: the text into its input box, and in with the key that sends it; an agent at work queues it.

@@ -75,21 +75,14 @@ function queueingClaude({ said = '● Working on it', hint = 'dim' } = {}) {
   return { run, pressed, left: () => ({ box, queue }) };
 }
 
-test('Opening the Claude model picker respects CLI drafts, queued prompts and an existing picker', async () => {
-  const prompt = (/** @type {string} */ text) => ['────────', '❯ ' + text, '────────', '  ? for shortcuts'].join('\n');
-  const menu = ['  Select model', '❯ 1. Sonnet ✔', '  2. Opus', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
-  const draft = fakeHerdr({ screens: [prompt('Already typing')] });
-  const queued = fakeHerdr({ screens: [prompt('Press up to edit queued messages')] });
-  const open = fakeHerdr({ screens: [prompt(''), prompt('/model'), menu] });
+test('The model picker of Claude Code is not opened over its queue, and one that is open already is left as it is', async () => {
+  const [queued, open] = [simulatedClaude({ queue: ['Check the limits'] }), simulatedClaude()];
   const terminal = composerOf(atWork, open);
-  const keys = (/** @type {ReturnType<typeof fakeHerdr>} */ target) => target.calls.filter((args) => args[1]?.startsWith('send-')).map((args) => args.slice(3));
 
-  assert.deepEqual(await composerOf(atWork, draft).send(sessionId, '/model'), { ok: false, error: 'box-not-empty' });
-  assert.deepEqual(await composerOf(atWork, queued).send(sessionId, '/model'), { ok: false, error: 'box-not-empty' });
-  assert.deepEqual([...keys(draft), ...keys(queued)], []);
-  assert.equal((await terminal.send(sessionId, '/model')).ok, true);
-  assert.equal((await terminal.send(sessionId, '/model')).ok, true);
-  assert.deepEqual(keys(open), [['/model'], ['enter']]);
+  const outcomes = [await composerOf(atWork, queued).send(sessionId, '/model'), await terminal.send(sessionId, '/model'), await terminal.send(sessionId, '/model')];
+
+  assert.deepEqual(outcomes.map((one) => (one.ok ? 'ok' : one.error)), ['box-not-empty', 'ok', 'ok']);
+  assert.deepEqual([queued.sent, open.sent], [[], ['/model', 'enter']]);
 });
 
 // Every arrow is seen on the screen before the next key: a list that changed meanwhile has another model there, or its effort does

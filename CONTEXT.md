@@ -41,6 +41,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **prompt box**: there are two: the page's under the feed, also called composer, and the agent's own in its terminal. The words in a box that were not sent are its **draft**.
 - **line of prompts**: those sent from the page's box and not known to be in the terminal yet. The browser keeps it. _Avoid_: queue.
 - **queue**: the agent's own: the prompts that came into its terminal while it worked, and that it has not taken yet.
+- **stash**: where an agent keeps the draft of its box while a command of the page's has the box: Claude Code's own stash, or what Codex's ↑ goes back through. _Avoid_: set aside, which is said of prompts.
 - **prompt set aside**: one written for later, kept by the viewer for every device and sent only by hand. The code calls it `later`.
 - **side question**: one asked with `/btw`. The agent answers it from the conversation, and the conversation stays as it is.
 - **side conversation**: what Codex opens for a side question: a session of its own, forked from the one it was asked in.
@@ -87,9 +88,10 @@ A prompt goes into a terminal through these, one after another:
 2. `server/composer.js` (`createComposer`): a method for each command of the page to a session: `send`, `interrupt`, `answer`, `btw`, `rewind` and more.
 3. `server/pane-turns.js` (`take`): one piece of work at a time in a pane. `server/session-panes.js` (`find`) tells which pane the session runs in.
 4. The agent's adapter, a `ComposedAgent` of `server/composer.js`: `server/claude-terminal.js`, `server/codex-terminal.js` or `server/agy-terminal.js`.
-5. `server/prompt-box.js` (`typeIntoBox`, `sendTyped`) types into the agent's box and sends. An answer to a dialog goes by `server/dialog-answer.js` (`answerDialog`) instead.
-6. `server/agent-terminal.js` (`paneTerminal`, `settleOn`) presses keys, reads the screen, and looks again until it shows what it should.
-7. `server/herdr-socket.js`, `server/herdr.js`: the command given to herdr, through its socket or its program.
+5. `server/stash.js` (`makeRoom`, `around`): a draft that stands in the box is put by before, and brought back after. How, each agent has its own way: `server/claude-stash.js`, `server/codex-stash.js`.
+6. `server/prompt-box.js` (`typeIntoBox`, `sendTyped`) types into the agent's box and sends. An answer to a dialog goes by `server/dialog-answer.js` (`answerDialog`) instead.
+7. `server/agent-terminal.js` (`paneTerminal`, `settleOn`) presses keys, reads the screen, and looks again until it shows what it should.
+8. `server/herdr-socket.js`, `server/herdr.js`: the command given to herdr, through its socket or its program.
 
 ### `public/`
 
@@ -138,6 +140,13 @@ The rest is in `public/view/`:
 
 - **The viewer presses a key in an agent's terminal only right after a look that shows what the key is for** (`server/prompt-box.js`, `server/dialog-answer.js`, `server/trust.js`),
   and while the agent has the pane's keys (`isHeld` in `server/pane-turns.js`). Otherwise Enter allows a command just asked about, or a shell runs the prompt.
+- **A draft in the terminal's box is its writer's** (`server/stash.js`). A command of the page's that wants the box has the agent put the draft by (`makeRoom`), and the draft is back once the command is over (`around`).
+  Where it cannot go back yet, the page says by which key it does (`draftKey`). Where the agent cannot keep it, a prompt goes behind it, both as one message, but not behind the `!` of a command for the shell, where it would run.
+  A rewind of Claude Code's leaves such a draft in the terminal's history (↑), and other commands are refused.
+  Whoever is typing is waited for, twelve seconds at most, and the page says so (`waitsForTyping`). What they type once a command has the box nobody tells from its own words: with a prompt to Claude Code it goes along, and a prompt to Codex that it comes beside is not sent.
+  An agent may be slow, so a key that did nothing yet is not pressed again before some seconds: a second Enter would send the draft that Claude Code brings back as soon as it takes the first one (`hasDraft`).
+- **Ctrl+C goes to a thread of Codex's only in one write with a line break before it, once the box has shown another one** (`server/codex-stash.js`): with nothing in the box it ends Codex, or the turn, and the draft may be sent in the terminal right after a look.
+  In a side conversation it asks whether to archive that one (`server/codex-archive.js`), from an empty box alone.
 - **In an agent's pane the viewer does one thing at a time** (`server/pane-turns.js`). Otherwise the keys of a prompt pick something in the menu that a rewind has open.
 - **Where a session runs is asked anew before anything is typed there** (`find` in `server/session-panes.js`). A pane's id from before may be another session's by then.
 - **Only the viewer says what became of a prompt.** The page tells it a prompt under an id, as often as it takes, and the viewer types it once (`server/told-once.js`).

@@ -107,7 +107,7 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
 const composerOf = (herdr, toggle) =>
   createComposer({
     herdr: herdr.run,
-    codexSideToggle: toggle,
+    codexCtrlKeys: toggle,
     find: (session) => inPane({ agent: 'codex', pane: 'w4:p1', status: 'idle', ...(session === side ? { column: 'side' } : herdr.isOpen() ? { side } : {}) })(session),
   });
 

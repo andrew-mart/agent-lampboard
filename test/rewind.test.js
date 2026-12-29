@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { inputBox } from '../server/claude-screen.js';
 import { claudeBox } from '../server/claude-dialog.js';
 import { confirmedMessage, driveRewind, optionKey, rewindTarget } from '../server/rewind.js';
+import { noStash } from '../test-support/agents.js';
 import { entriesOf } from '../test-support/transcripts.js';
 
 // Screens of Claude Code 2.1 in a narrow terminal, as `herdr pane read --source visible` returns them.
@@ -230,6 +231,7 @@ function fakeClaude(prompts, typed = '') {
     terminal: {
       pane: 'w3:p1',
       box: claudeBox,
+      stash: noStash,
       status: async () => 'idle',
       read: async () => screen(),
       wait: async () => undefined,

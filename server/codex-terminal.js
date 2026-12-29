@@ -4,24 +4,41 @@
 // time. So a command reads its session's column, and first moves the keys to its box.
 import { briefLooks, settleOn, withoutStyles } from './agent-terminal.js';
 import { archiveSide } from './codex-archive.js';
-import { clearCodexDraft, codexBox, takeOut } from './codex-box.js';
+import { clearCodexDraft, codexBox } from './codex-box.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { createCodexPrompts } from './codex-prompt.js';
 import { sendLastNow, takeBackLast } from './codex-queue.js';
 import { driveCodexRewind } from './codex-rewind.js';
+import { codexKeeper } from './codex-stash.js';
 import { asksForSubagent, codexColumns, codexDialog, codexDraft, codexQueued, codexSwitchKey, interruptedTurns, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
 import { answerDialog } from './dialog-answer.js';
+import { asPaste } from './herdr.js';
+import { createStashes } from './stash.js';
 import { stopByEsc } from './stop.js';
 
 /**
- * @typedef {ReturnType<typeof columnTerminal>} CodexTerminal
- * @typedef {'keys' | 'win32'} SideToggle — how Codex's Ctrl+/ reaches it, moving its keys between the thread and a side
- *   conversation: a key herdr names, or — on Windows, where the key herdr sends does not come through — as Windows Terminal
- *   hands it on, win32-input-mode
+ * @typedef {ReturnType<typeof columnTerminal>} BareTerminal
+ * @typedef {BareTerminal & { stash: import('./stash.js').Stash }} CodexTerminal
+ * @typedef {'keys' | 'win32'} CtrlKeys — how Ctrl+/ and Ctrl+J reach Codex: as herdr sends keys, or — on Windows, where those do not come
+ *   through — as Windows Terminal hands them on, win32-input-mode
  */
 
-/** Ctrl+/ — down, then up — as Windows Terminal hands it to ConPTY: win32-input-mode records of the / key with Ctrl. */
-const win32CtrlSlash = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
+/** Keys — down, then up — as Windows Terminal hands them to ConPTY: win32-input-mode records of a key with Ctrl. */
+const win32Keys = {
+  /** Moves Codex's keys between the thread and a side conversation. */
+  'ctrl+/': '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_',
+  /** Codex's key for a line break. */
+  'ctrl+j': '\u001b[74;36;10;1;8;1_\u001b[74;36;10;0;8;1_',
+};
+// Keys as a terminal sends them, to go in one write with others
+/** Ctrl+E: to the end of the line, and from there to that of the next one. */
+const toLineEnd = '\u0005';
+/** Ctrl+U: what stands before the cursor on its line taken out. */
+const eraseBefore = '\u0015';
+const [ctrlC, backspace] = ['\u0003', '\u007f'];
+const [up, left, home, end] = ['\u001b[A', '\u001b[D', '\u001b[H', '\u001b[F'];
+/** Out of vim's normal mode, to the end of the line. */
+const appending = 'A';
 
 /** How many times Esc is pressed at most for a turn to stop. */
 const stopTries = 3;
@@ -29,11 +46,12 @@ const stopTries = 3;
 /**
  * @param {object} codex
  * @param {(session: string) => Promise<number | undefined>} codex.lengthOf — of a session's file, in bytes, with all that it has written by now
- * @param {SideToggle | undefined} [codex.sideToggle] - this computer's own, unless told
+ * @param {CtrlKeys | undefined} [codex.ctrlKeys] - this computer's own, unless told
  * @returns {import('./composer.js').ComposedAgent}
  */
-export function codexSessions({ lengthOf, sideToggle = process.platform === 'win32' ? 'win32' : 'keys' }) {
+export function codexSessions({ lengthOf, ctrlKeys = process.platform === 'win32' ? 'win32' : 'keys' }) {
   const prompts = createCodexPrompts();
+  const stashes = createStashes();
 
   return (pane, { session, status, column: ofSide }, find) => {
     /** The side conversation open beside the thread by now. */
@@ -43,19 +61,30 @@ export function codexSessions({ lengthOf, sideToggle = process.platform === 'win
     };
     const column = ofSide ?? 'main';
     const working = status === 'busy';
-    const terminal = columnTerminal(pane, { column, toggle: sideToggle, lengthNow: () => lengthOf(session) });
+    const bare = columnTerminal(pane, { column, ctrlKeys, lengthNow: () => lengthOf(session) });
+    const stash = stashes.of(session, bare, codexKeeper(bare));
+    const terminal = { ...bare, stash };
+    /**
+     * A command carried out once the keys go to the session's box; a draft of somebody's that it put by is back there after it.
+     * @template T
+     * @template {string} E
+     * @param {E} refusal
+     * @param {() => Promise<T>} command
+     * @param {{ sendsPrompt: boolean }} [how]
+     */
+    const inBox = (refusal, command, how) => stash.around(() => focused(terminal, refusal, command), how);
     return {
       pane: pane.pane,
-      look: async () => seenOn(terminal, await terminal.read(), working),
-      // while Codex works Tab queues a prompt: its Enter would put it into the turn under way
-      send: (prompt, how) => focused(terminal, 'asking', () => prompts.send(session, terminal, prompt, { ...how, key: working ? 'tab' : 'enter' })),
-      sendNow: (prompt, how) => focused(terminal, 'asking', () => (prompt === '' ? sendLastNow(terminal) : prompts.send(session, terminal, prompt, { ...how, key: 'enter' }))),
-      async takeOut(text) {
-        if ((await terminal.focus()) !== undefined) await takeOut(terminal, text);
-        // one that stays there is in the way of the next, which goes into an empty box alone
-        return true;
+      async look() {
+        const screen = await terminal.read();
+        if (screen !== undefined) stash.look(screen);
+        return { ...seenOn(terminal, screen, working), draftKey: stash.keyBack(), waitsForTyping: stash.isWaiting() };
       },
-      takeBackQueue: (asked) => focused(terminal, 'asking', () => takeBackLast(terminal, asked)),
+      // while Codex works Tab queues a prompt: its Enter would put it into the turn under way
+      send: (prompt, how) => inBox('asking', () => prompts.send(session, terminal, prompt, { ...how, key: working ? 'tab' : 'enter' }), { sendsPrompt: true }),
+      sendNow: (prompt, how) => inBox('asking', () => (prompt === '' ? sendLastNow(terminal) : prompts.send(session, terminal, prompt, { ...how, key: 'enter' })), { sendsPrompt: true }),
+      takeOut: async (prompt) => (await terminal.focus()) !== undefined && prompts.takeOut(session, terminal, prompt),
+      takeBackQueue: (asked) => inBox('asking', () => takeBackLast(terminal, asked)),
       clearInput() {
         prompts.forget(session);
         return clearCodexDraft(terminal);
@@ -63,18 +92,18 @@ export function codexSessions({ lengthOf, sideToggle = process.platform === 'win
       async btw(question) {
         // one side conversation at a time, and none in another
         if (column === 'side' || (await terminal.columns())?.side !== undefined) return { ok: false, error: 'side-open' };
-        return focused(terminal, 'screen-unreadable', () => driveCodexBtw(terminal, { question, beside: sideNow }));
+        return inBox('screen-unreadable', () => driveCodexBtw(terminal, { question, beside: sideNow }), { sendsPrompt: true });
       },
-      answer: (answer) => focused(terminal, 'no-dialog', () => answerDialog(terminal, answer)),
-      ...(column === 'side' ? { archiveSide: () => focused(terminal, 'asking', () => archiveSide(terminal)) } : {}),
-      interrupt: () => focused(terminal, 'send-failed', () => stopTurn(terminal)),
+      answer: (answer) => inBox('no-dialog', () => answerDialog(terminal, answer)),
+      ...(column === 'side' ? { archiveSide: () => inBox('asking', () => archiveSide(terminal)) } : {}),
+      interrupt: () => inBox('send-failed', () => stopTurn(terminal)),
       async rewind({ action, stepsUp, prompt }) {
         // Codex rewinds the conversation alone, its files staying as they are; a side conversation keeps no earlier
         // prompts to go back to
         if (action !== 'conversation' || column === 'side') return { ok: false, error: 'option-not-found' };
         // the keys would interrupt a turn under way
         if (working) return { ok: false, error: 'busy' };
-        return focused(terminal, 'busy', () => rewindThread(terminal, { stepsUp, prompt }));
+        return inBox('busy', () => rewindThread(terminal, { stepsUp, prompt }));
       },
     };
   };
@@ -88,10 +117,12 @@ export function codexSessions({ lengthOf, sideToggle = process.platform === 'win
  * @param {import('./agent-terminal.js').PaneTerminal} pane
  * @param {object} session
  * @param {'main' | 'side'} session.column — the thread's, or the side conversation's beside it
- * @param {SideToggle} session.toggle
+ * @param {CtrlKeys} session.ctrlKeys
  * @param {() => Promise<number | undefined>} session.lengthNow — of its file
  */
-function columnTerminal(pane, { column, toggle, lengthNow }) {
+function columnTerminal(pane, { column, ctrlKeys, lengthNow }) {
+  /** What puts a line break into the box. On Windows a paste comes to Codex as the keys that it is made of, and one alone is none that it knows. */
+  const lineBreak = ctrlKeys === 'win32' ? win32Keys['ctrl+j'] : asPaste('\n');
   /** As the terminal was looked at last. */
   let hasKeys = false;
   /** How long the file was then, where Codex asks something it shows a part of; none: it grew meanwhile. @type {number | undefined} */
@@ -103,8 +134,22 @@ function columnTerminal(pane, { column, toggle, lengthNow }) {
     return { styled, columns };
   };
   const columns = async () => (await look()).columns;
-  /** @param {string} key — the one Codex names for it */
-  const switchKeys = (key) => (key === 'ctrl+/' && toggle === 'win32' ? pane.type(win32CtrlSlash) : pane.keys(key));
+  /**
+   * The keys moved to a column's box where they go to the other — by Ctrl+/, or the key Codex names for it — and a wait for Codex to draw
+   * its rules about that box. With no side conversation the thread has the keys as it is.
+   * @param {'main' | 'side'} to
+   * @returns {Promise<string | undefined>} — the column that will receive the keys; none: they did not come over
+   */
+  const moveKeys = async (to) => {
+    const now = await columns();
+    if (now === undefined) return undefined;
+    if (now.side === undefined) return to === 'main' ? now.main : undefined;
+    if (now.focus === to) return now[to];
+    const key = codexSwitchKey(`${now.side}\n${now.main}`) ?? 'ctrl+/';
+    if (!(await (key === 'ctrl+/' && ctrlKeys === 'win32' ? pane.type(win32Keys[key]) : pane.keys(key)))) return undefined;
+    const after = await settleOn({ read: columns, wait: pane.wait }, ({ focus }) => focus === to);
+    return after?.[to];
+  };
   return {
     ...pane,
     column,
@@ -132,6 +177,30 @@ function columnTerminal(pane, { column, toggle, lengthNow }) {
     keys: async (...keys) => hasKeys && pane.keys(...keys),
     /** @param {string} text */
     text: async (text) => hasKeys && pane.paste(text),
+    /** Out of vim's normal mode, where letters are keys, and Ctrl+E is none. To what Codex asks this one is none of its keys. */
+    append: async () => hasKeys && pane.type(appending),
+    /** So many lines down in what the box holds, or to its end. @param {number} lines */
+    goDown: async (lines) => hasKeys && pane.type(toLineEnd.repeat(lines)),
+    /**
+     * A line break at the end of what the box holds, the cursor before it, in one write with the keys that lead there. To what Codex asks
+     * none of them is an answer: Ctrl+J, which is the line break on Windows, goes a line down there.
+     * @param {number} lines — to the end at most
+     */
+    breakBehind: async (lines) => hasKeys && pane.type(toLineEnd.repeat(lines) + lineBreak + left),
+    /**
+     * The box cleared by Ctrl+C, in one write with a line break before it: whoever sent the draft in the terminal since the last look, or
+     * moved the keys to the other box, the key finds something to clear.
+     * @param {number} lines — to the end at most
+     */
+    clearBehindBreak: async (lines) => hasKeys && pane.type(toLineEnd.repeat(lines) + lineBreak + ctrlC),
+    /**
+     * ↑ so many times from the empty box. A line that somebody typed there since the last look goes out first, in the same write, and the !
+     * of a command for the shell: with either ↑ leads nowhere.
+     * @param {number} steps
+     */
+    goBack: async (steps) => hasKeys && pane.type(eraseBefore + backspace + up.repeat(steps)),
+    /** The line breaks at the end of what the box holds taken out: before the last line, on which somebody may type by then. @param {number} breaks */
+    takeOutBreaks: async (breaks) => hasKeys && pane.type(home + backspace.repeat(breaks) + end),
     box: {
       ...codexBox,
       /** @param {string} screen — as it was read last */
@@ -142,20 +211,10 @@ function columnTerminal(pane, { column, toggle, lengthNow }) {
         return length === undefined || asksForSubagent(asked) ? undefined : { ...asked, since: length };
       },
     },
-    /**
-     * The keys moved to the column's box where they go to the other: Ctrl+/ — or the key Codex names for it — and a wait
-     * for Codex to draw its rules about that box. With no side conversation the thread has the keys as it is.
-     * @returns {Promise<string | undefined>} — the column that will receive the keys; none: they did not come over
-     */
-    async focus() {
-      const now = await columns();
-      if (now === undefined) return undefined;
-      if (now.side === undefined) return column === 'main' ? now.main : undefined;
-      if (now.focus === column) return now[column];
-      if (!(await switchKeys(codexSwitchKey(`${now.side}\n${now.main}`) ?? 'ctrl+/'))) return undefined;
-      const after = await settleOn({ read: columns, wait: pane.wait }, ({ focus }) => focus === column, briefLooks);
-      return after?.[column];
-    },
+    /** The keys moved to the column's box: the screen of it, or none where they did not come over. */
+    focus: () => moveKeys(column),
+    /** The keys moved to the other column's. */
+    leave: () => moveKeys(column === 'main' ? 'side' : 'main'),
   };
 }
 

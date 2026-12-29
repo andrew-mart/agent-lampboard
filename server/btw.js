@@ -13,8 +13,8 @@ import { enterCommand } from './prompt-box.js';
 
 /**
  * @typedef {import('../public/model/composer.js').BtwReply} BtwReply
- * @typedef {import('./agent-terminal.js').AgentTerminal & { recent: () => Promise<string | undefined> }} BtwTerminal — recent:
- *   what it showed lately, the lines scrolled off its screen included
+ * @typedef {import('./stash.js').StashingTerminal & { recent: () => Promise<string | undefined> }} BtwTerminal — recent: what it
+ *   showed lately, the lines scrolled off its screen included
  * @typedef {{ state: 'answering', isCutAbove?: boolean } | AnsweredPanel} SidePanel — isCutAbove: its question is scrolled off
  */
 /**
@@ -54,7 +54,7 @@ export async function driveBtw(terminal, asked) {
   const screen = await withBoxUncovered(terminal);
   if (screen === undefined || shownInBox(screen) === undefined) return { ok: false, error: 'screen-unreadable' };
   // a draft typed in the terminal would run into the question
-  if (inputBox(screen) !== '') return { ok: false, error: 'box-not-empty' };
+  if (inputBox(screen) !== '' && !(await terminal.stash.makeRoom({ seen: screen }))) return { ok: false, error: 'box-not-empty' };
   if (!(await enterCommand(terminal, `/btw ${asked}`))) return { ok: false, error: 'not-asked' };
   if ((await settleOn(terminal, (next) => sidePanel(next, asked) !== undefined)) === undefined) return { ok: false, error: 'not-asked' };
   return answerOf(terminal, asked);

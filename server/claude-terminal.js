@@ -1,19 +1,22 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
-import { briefLooks, hasDrawn, isSameDrawn, settleOn, settleWhileChanging, startsDrawn } from './agent-terminal.js';
+import { briefLooks, hasDrawn, isSameDrawn, settleOn, settleWhileChanging, startsDrawn, withoutStyles } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, hasPanelUnderEdge, isBoxCovered, readBtw, withBoxUncovered, withoutBoxUnderPanel } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
-import { holdsQueued, inputBox, isBoxAtTheEdge, isBoxForShell, isBoxInPart, plainScreen, shownInBox, textInBox } from './claude-screen.js';
+import { claudeKeeper } from './claude-stash.js';
+import { holdsQueued, inputBox, isBoxAtTheEdge, isBoxForShell, isBoxInPart, plainScreen, shownInBox, tellsOfStash, textInBox } from './claude-screen.js';
 import { asTyped, backspacesFor, wordsOf } from './claude-typing.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { byLetters, clearDraft, emptyBox, erase, erasedLooks, isAtItsEnd, isEmpty, isInBox, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
-import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
+import { byLetters, clearDraft, emptyBox, erase, erasedLooks, holdsAlone, isAtItsEnd, isEmpty, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
+import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy, openMenu } from './rewind.js';
+import { createStashes } from './stash.js';
 import { driveStop } from './stop.js';
 
 /**
- * @typedef {ReturnType<typeof claudeTerminal>} ClaudeTerminal
+ * @typedef {ReturnType<typeof claudeTerminal> & { stash: import('./stash.js').Stash }} ClaudeTerminal
  * @typedef {import('./prompt-box.js').Sent} Sent
+ * @typedef {import('./composer.js').HowToSend} HowToSend
  */
 
 /**
@@ -32,17 +35,18 @@ function claudeTerminal(pane, waitingSince) {
     return screen === undefined ? undefined : withoutBoxUnderPanel(screen);
   };
   const styled = withoutCoveredBox(pane.styled);
-  const lastLines = withoutCoveredBox(pane.lastLines);
   return {
     ...pane,
     styled,
-    lastLines,
     recent: withoutCoveredBox(pane.recent),
     async read() {
       const screen = await styled();
       if (screen === undefined) return undefined;
       const inView = plainScreen(screen);
-      return takesKeysOn(inView) ? inView : (await lastLines()) ?? inView;
+      if (takesKeysOn(inView)) return inView;
+      const last = await withoutCoveredBox(() => pane.lastStyled(screen.split('\n').length))();
+      // a low terminal may cut the box off, and be at its end all the same
+      return last === undefined || isEndOfScreen(withoutStyles(screen), withoutStyles(last)) ? inView : plainScreen(last);
     },
     /** @param {string} text */
     text: (text) => pane.type(asTyped(text)),
@@ -58,6 +62,12 @@ function claudeTerminal(pane, waitingSince) {
   };
 }
 
+/** Whether what is in view is what a terminal shows last: its pane is not scrolled up. @param {string} inView @param {string} last — its last lines */
+function isEndOfScreen(inView, last) {
+  const trimmed = (/** @type {string} */ text) => text.replace(/[^\S\n]+$/gm, '').trimEnd();
+  return trimmed(last).endsWith(trimmed(inView));
+}
+
 /**
  * Whether the screen shows what takes Claude Code's keys: its box, something it asks, a side question's panel. A box that its end
  * cuts off may be in the view of a pane that is scrolled up, and so may a panel without an edge: one that the conversation shows.
@@ -67,30 +77,46 @@ function takesKeysOn(screen) {
   return (shownInBox(screen) !== undefined && !isBoxAtTheEdge(screen)) || choiceDialog(screen) !== undefined || hasPanelUnderEdge(screen);
 }
 
-/** @type {import('./composer.js').ComposedAgent} */
-export function claudeSession(pane, { status, statusSince }) {
-  const terminal = claudeTerminal(pane, status === 'waiting' ? statusSince : undefined);
-  return {
-    pane: terminal.pane,
-    async look() {
-      const screen = await terminal.read();
-      // its queue is in its transcript, and shows in the page's feed
-      return { status, dialog: screen === undefined ? undefined : terminal.box.dialogOf(screen), queued: [] };
-    },
-    send: (prompt, how) => (prompt === '/model' ? openPicker(terminal) : sendPrompt(terminal, prompt, how)),
-    sendNow: (prompt, how) => sendNow(terminal, prompt, how),
-    takeOut: (prompt) => takeOut(terminal, prompt),
-    takeBackQueue: (asked) => takeBackQueue(terminal, asked),
-    clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, { draftOf, eraseAround: byLetters(terminal) }),
-    btw: (question) => driveBtw(terminal, question),
-    resumeBtw: (question) => readBtw(terminal, question),
-    answer: (answer, menu) => answerClaude(terminal, answer, menu),
-    interrupt: (sent, unanswered) => driveStop(terminal, { sent, unanswered }),
-    async rewind(request) {
-      // the keys would interrupt a turn under way
-      if (status === 'busy') return { ok: false, error: 'busy' };
-      return driveRewind(terminal, { ...request, now: Date.now() });
-    },
+/**
+ * @param {object} claude
+ * @param {() => Promise<string | undefined>} claude.stashKey — the key by which it keeps a draft, as its user has it now
+ * @returns {import('./composer.js').ComposedAgent}
+ */
+export function claudeSessions({ stashKey }) {
+  const stashes = createStashes();
+
+  return (pane, { session, status, statusSince }) => {
+    const bare = claudeTerminal(pane, status === 'waiting' ? statusSince : undefined);
+    const stash = stashes.of(session, bare, claudeKeeper(bare, stashKey));
+    const terminal = { ...bare, stash };
+    return {
+      pane: terminal.pane,
+      async look() {
+        const screen = await terminal.read();
+        if (screen !== undefined) stash.look(screen);
+        // its queue is in its transcript, and shows in the page's feed
+        return { status, dialog: screen === undefined ? undefined : terminal.box.dialogOf(screen), queued: [], draftKey: stash.keyBack(), waitsForTyping: stash.isWaiting() };
+      },
+      send: (prompt, how) => stash.around(() => {
+        if (prompt === '/model') return openPicker(terminal);
+        // at work it waits in the queue as any other
+        const isRewind = rewindCommands.has(prompt) && status !== 'busy';
+        return isRewind ? openRewind(terminal, prompt, how) : sendPrompt(terminal, prompt, how);
+      }),
+      sendNow: (prompt, how) => stash.around(() => sendNow(terminal, prompt, how)),
+      takeOut: (prompt) => takeOut(terminal, prompt),
+      takeBackQueue: (asked) => stash.around(() => takeBackQueue(terminal, asked)),
+      clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, { draftOf, eraseAround: byLetters(terminal) }),
+      btw: (question) => stash.around(() => driveBtw(terminal, question)),
+      resumeBtw: (question) => stash.around(() => readBtw(terminal, question)),
+      answer: (answer, menu) => stash.around(() => answerClaude(terminal, answer, menu)),
+      interrupt: (sent, unanswered) => stash.around(() => driveStop(terminal, { sent, unanswered })),
+      async rewind(request) {
+        // the keys would interrupt a turn under way
+        if (status === 'busy') return { ok: false, error: 'busy' };
+        return stash.around(() => driveRewind(terminal, { ...request, now: Date.now() }));
+      },
+    };
   };
 }
 
@@ -98,12 +124,12 @@ export function claudeSession(pane, { status, statusSince }) {
  * A prompt into the box, then Enter: Claude Code queues it itself while it works.
  * @param {ClaudeTerminal} terminal
  * @param {string} prompt
- * @param {{ wasLeft: boolean }} how
+ * @param {HowToSend} how
  * @returns {Promise<Sent>}
  */
 async function sendPrompt(terminal, prompt, how) {
   const typed = await typePrompt(terminal, prompt, how);
-  return typed.ok ? sendTyped(terminal, prompt, 'enter') : typed;
+  return typed.ok ? sendTyped(terminal, prompt, 'enter', terminal.stash) : typed;
 }
 
 /**
@@ -112,12 +138,12 @@ async function sendPrompt(terminal, prompt, how) {
  * Claude reads the messages in the same turn; otherwise the turn is stopped and they go next.
  * @param {ClaudeTerminal} terminal
  * @param {string} prompt — none: the queue goes alone
- * @param {{ wasLeft: boolean }} how
+ * @param {HowToSend} how
  * @returns {Promise<Sent>}
  */
 async function sendNow(terminal, prompt, how) {
   // into the box without Enter: Enter would only queue it as well
-  const ready = prompt === '' ? await freeBox(terminal) : await typePrompt(terminal, prompt, how);
+  const ready = prompt === '' ? await emptyBoxFor(terminal) : await typePrompt(terminal, prompt, how);
   if (!ready.ok) return ready;
   return (await terminal.keys('ctrl+x')) && (await terminal.keys('ctrl+s')) ? { ok: true } : { ok: false, error: 'send-failed', isTyped: true };
 }
@@ -125,20 +151,26 @@ async function sendNow(terminal, prompt, how) {
 /**
  * A prompt typed into the box, not while Claude Code asks something: its keys would answer it. A screen with no box made
  * out on it is typed into all the same — Claude Code starting, or drawn in a way the viewer does not know — and the key that
- * sends follows only once the prompt stands there.
+ * sends follows only once the prompt stands there. Behind a draft that Claude Code cannot keep it goes along with that.
  * @param {ClaudeTerminal} terminal
  * @param {string} prompt
- * @param {{ wasLeft: boolean }} how
+ * @param {HowToSend} how
  * @returns {Promise<Sent>}
  */
-async function typePrompt(terminal, prompt, how) {
+async function typePrompt(terminal, prompt, { wasLeft, isOldThere }) {
   const free = await freeBox(terminal);
   if (!free.ok) return free;
-  if (isInBox(terminal.box, free.screen, prompt, how)) return { ok: true };
-  // one left there may be out of view, before somebody's words: it would go twice
-  const mayBeThere = how.wasLeft && isBoxInPart(free.screen);
-  // behind the ! of a shell command, alone in the box even, the prompt would run
-  if (mayBeThere || terminal.box.isForShell(free.screen)) return { ok: false, error: 'box-not-empty' };
+  if (holdsAlone(terminal.box, free.screen, prompt, { wasLeft })) return { ok: true };
+  // from behind somebody's words one that was left there goes out, and is typed anew
+  const mayBeThere = wasLeft && inputBox(free.screen) !== '';
+  const isPagesThere = isOldThere || (mayBeThere && !(await takeOut(terminal, prompt)));
+  if (!(await terminal.stash.makeRoom(mayBeThere ? {} : { seen: free.screen }))) {
+    const now = await freeBox(terminal);
+    if (!now.ok) return now;
+    // one of the page's would go twice, or an old one with the new one; and behind the ! of a shell command, alone in the box even, the
+    // prompt would run
+    if (isPagesThere || terminal.box.isForShell(now.screen)) return { ok: false, error: 'box-not-empty' };
+  }
   return typeIntoBox(terminal, prompt);
 }
 
@@ -178,8 +210,19 @@ async function freeBox(terminal) {
 }
 
 /**
- * The /model picker, for the page to answer (claude-model-picker.js): one open already is left as it is, and a draft or a
- * queue in the box keeps it closed — its command would run into them.
+ * The same, with nothing in the box that would go along.
+ * @param {ClaudeTerminal} terminal
+ * @returns {Promise<{ ok: true } | { ok: false, error: 'asking' | 'send-failed' | 'box-not-empty' }>}
+ */
+async function emptyBoxFor(terminal) {
+  const free = await freeBox(terminal);
+  if (!free.ok) return free;
+  return (await terminal.stash.makeRoom({ seen: free.screen })) ? { ok: true } : { ok: false, error: 'box-not-empty' };
+}
+
+/**
+ * The /model picker, for the page to answer (claude-model-picker.js): one open already is left as it is, and a queue in the box, or a
+ * draft that Claude Code cannot keep, leaves it closed — its command would run into them.
  * @param {ClaudeTerminal} terminal
  * @returns {Promise<Sent & { picker?: true }>}
  */
@@ -189,9 +232,28 @@ async function openPicker(terminal) {
   if (showsModelPicker(plainScreen(styled))) return { ok: true, picker: true };
   const draft = draftOf(styled);
   if (!draft.ok) return draft;
-  if (!isEmpty(draft) || holdsQueued(styled)) return { ok: false, error: 'box-not-empty' };
+  if (!isEmpty(draft) && !(await terminal.stash.makeRoom())) return { ok: false, error: 'box-not-empty' };
+  // the queue shows in the empty box alone
+  if (holdsQueued((isEmpty(draft) ? styled : await terminal.styled()) ?? '')) return { ok: false, error: 'box-not-empty' };
   const opened = await openModelPicker(terminal);
   return opened.ok ? { ok: true, picker: true } : opened;
+}
+
+/** The names of the command that opens the menu of a rewind. */
+const rewindCommands = new Set(['/rewind', '/checkpoint', '/undo']);
+
+/**
+ * That menu, for the page to answer: opened by its command unless there is a draft in the stash (openMenu).
+ * @param {ClaudeTerminal} terminal
+ * @param {string} command
+ * @param {HowToSend} how
+ * @returns {Promise<Sent>}
+ */
+async function openRewind(terminal, command, how) {
+  const free = await emptyBoxFor(terminal);
+  if (!free.ok) return free;
+  if (tellsOfStash((await terminal.read()) ?? '') !== true) return sendPrompt(terminal, command, how);
+  return (await openMenu(terminal)) ? { ok: true } : { ok: false, error: 'not-sent' };
 }
 
 /**
@@ -209,8 +271,8 @@ function draftOf(styled) {
 
 /**
  * What waits in the queue taken back out of the terminal: ↑ on the empty box puts every queued message into it — a command for
- * the shell only when there are no others — the turn under way going on. Nothing queued, or a draft in the box, and nothing is
- * pressed: ↑ would bring back an old prompt, or move in the draft.
+ * the shell only when there are no others — the turn under way going on. Nothing queued, or a draft in the box that Claude Code cannot
+ * keep, and ↑ is not pressed: it would bring back an old prompt, or move in the draft.
  * @param {ClaudeTerminal} terminal
  * @param {import('./composer.js').QueueAsked} asked
  * @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>}
@@ -220,8 +282,9 @@ async function takeBackQueue(terminal, { sent, queue }) {
   const { waiting, takenBack } = await queue().catch(() => ({ waiting: [], takenBack: async () => [] }));
   const screen = await terminal.read();
   if (screen === undefined || shownInBox(screen) === undefined) return { ok: false, error: 'asking' };
+  if (inputBox(screen) !== '' && !(await terminal.stash.makeRoom({ seen: screen }))) return { ok: false, error: 'box-not-empty' };
   // the hint shows in the empty box alone
-  if (!holdsQueued((await terminal.styled()) ?? '')) return { ok: false, error: inputBox(screen) === '' ? 'empty' : 'box-not-empty' };
+  if (!holdsQueued((await terminal.styled()) ?? '')) return { ok: false, error: 'empty' };
   if (!(await terminal.keys('up'))) return { ok: false, error: 'send-failed' };
   const styled = await settleOn({ ...terminal, read: terminal.styled }, (styled) => !holdsQueued(styled) && (shownInBox(plainScreen(styled)) ?? '') !== '');
   if (styled === undefined) return { ok: false, error: 'not-taken' };

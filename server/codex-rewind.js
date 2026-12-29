@@ -19,7 +19,7 @@ const browseStepMs = 150;
 const browseLooks = 10;
 
 /**
- * @param {import('./agent-terminal.js').AgentTerminal & import('./agent-terminal.js').StyledTerminal} terminal
+ * @param {import('./stash.js').StashingTerminal & import('./agent-terminal.js').StyledTerminal} terminal
  * @param {{ stepsUp: number, prompt: string }} options — stepsUp: how far from the newest prompt the one to rewind to is,
  *   the newest one 1
  * @returns {Promise<import('./rewind.js').RewindOutcome>}
@@ -28,6 +28,7 @@ export async function driveCodexRewind(terminal, { stepsUp, prompt }) {
   const screen = await terminal.read();
   if (screen === undefined || codexInputBox(screen) === undefined) return { ok: false, error: 'screen-unreadable' };
   // its backtrack starts from an empty box
+  if (codexDraft(screen) !== '' && !(await terminal.stash.makeRoom({ seen: screen }))) return { ok: false, error: 'box-not-cleared' };
   await terminal.keys('esc');
   if ((await settleOn(terminal, (next) => next.includes(primedMarker))) === undefined) return { ok: false, error: 'menu-not-shown' };
   await terminal.keys('esc');

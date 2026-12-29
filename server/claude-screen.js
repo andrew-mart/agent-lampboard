@@ -328,6 +328,26 @@ function lastRules(lines) {
   return rules.filter((index) => lines[index]?.search(/\S/) === indent).slice(-2);
 }
 
+/** What Claude Code tells, last of all that stands at the right edge over its box or under it, while a draft is in its stash. */
+const stashNotice = /(?:^|\s)draft stashed$/;
+/** The columns it leaves free there, beside the rules of the box. */
+const rightMargin = 2;
+/** Words in the box that may have a list open in the place of that: a command alone, the name of a file anywhere. */
+const mayHaveList = /^\/\S*$|(?:^|\s)@/;
+
+/**
+ * Whether Claude Code has a draft in its stash. In the conversation the same words do not end at the edge.
+ * @param {string} screen
+ * @returns {boolean | undefined} — none: the screen does not tell, for its box is not there, or has a list open, maybe
+ */
+export function tellsOfStash(screen) {
+  const lines = screen.split('\n').map((line) => line.trimEnd());
+  const widest = Math.max(...lines.map((line) => (line.startsWith('─') ? [...line].length : 0)));
+  if (widest > 0 && lines.some((line) => stashNotice.test(line) && [...line].length >= widest - rightMargin)) return true;
+  const shown = shownInBox(screen);
+  return shown === undefined || mayHaveList.test(shown) ? undefined : false;
+}
+
 /** A line that stands in a list for the rows the terminal has no room for, over those in view or under them. */
 const outOfViewRows = /^\s*([↑↓]) (\d+) more\s*$/;
 

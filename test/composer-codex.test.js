@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { composerOver as createComposer } from '../test-support/agents.js';
 import { parseOutcome } from '../public/model/composer.js';
 import { pressing } from '../test-support/dialogs.js';
+import { codexes, typeIn } from '../test-support/driven-agents.js';
 import { inPane } from '../test-support/session-place.js';
+import { simulatedCodex } from '../test-support/simulated-agents.js';
 
 const thread = '01a13a06-5376-7481-9aa7-ec19297d2f7c';
 const footer = ['', '  D:\\gits\\shop · main · No changes · GPT-6-Astra xhigh', '  ← for agents · ? for shortcuts'];
@@ -76,6 +78,22 @@ function fakeHerdr({ initial, picker, stuck, blank = 0, long } = {}) {
 /** The Codex session in its pane, at work, and at rest. */
 const atWork = inPane({ agent: 'codex', pane: 'w4:p1', status: 'busy' });
 const atRest = inPane({ agent: 'codex', pane: 'w4:p1', status: 'idle' });
+
+/**
+ * herdr over a Codex that has the beginning alone of a text the first time one is pasted.
+ * @param {import('../test-support/simulated-agents.js').SimulatedAgent} terminal
+ * @param {string} text
+ * @param {string} beginning
+ * @returns {import('../server/composer.js').RunHerdr}
+ */
+function stoppingOnce(terminal, text, beginning) {
+  let isStopped = false;
+  return async (args) => {
+    if (isStopped || args[1] !== 'paste-text' || args[3] !== text) return terminal.run(args);
+    isStopped = true;
+    return terminal.run([...args.slice(0, 3), beginning]);
+  };
+}
 
 /**
  * @param {import('../server/composer.js').Find} find
@@ -403,23 +421,6 @@ test('A look while a prompt goes in opens no question, and is not held up', { ti
   assert.deepEqual([live.state, meanwhile], ['live', []]);
 });
 
-test('Clearing a failed paste revokes permission to resume over the same words later typed in the CLI', async () => {
-  const terminal = queuedHerdr([]);
-  const prompt = 'Can you check this?';
-  const composer = createComposer({
-    find: atRest,
-    herdr: async (args) => args[1] === 'paste-text' && args[3] === prompt
-      ? terminal.run(['pane', 'send-text', 'w4:p1', 'Can you'])
-      : terminal.run(args),
-  });
-  assert.deepEqual(await composer.send(thread, prompt), { ok: false, error: 'partial-draft' });
-  assert.deepEqual(await composer.clearInput(thread), { ok: true, cleared: true });
-  terminal.state.box = 'Can you';
-  const before = terminal.changes.length;
-  assert.deepEqual(await composer.send(thread, prompt), { ok: false, error: 'box-not-empty' });
-  assert.equal(terminal.changes.length, before);
-});
-
 test('takeBackQueue_Should_ReturnOnlyTheLastCodexFollowUpForEditing', async () => {
   const terminal = queuedHerdr(['Earlier follow-up', 'Check this?\nhttps://example.org/item']);
   const composer = createComposer({ herdr: terminal.run, find: atWork });
@@ -498,18 +499,15 @@ test('takeBackQueue_Should_NotRemoveAPasteWhenCodexOnlyShowsAMarker', async () =
   assert.deepEqual(terminal.changes, []);
 });
 
-test('takeBackQueue_Should_NotTouchADraftOrAnotherCodexFollowUpIfTheQueueChanged', async () => {
+test('takeBackQueue_Should_NotTouchAnotherCodexFollowUpIfTheQueueChanged', async () => {
   const changed = queuedHerdr(['Another message']);
-  const drafting = queuedHerdr(['Original']);
-  drafting.state.box = 'My terminal draft';
   const empty = queuedHerdr([]);
   const edit = (/** @type {ReturnType<typeof queuedHerdr>} */ terminal) =>
     createComposer({ herdr: terminal.run, find: atWork }).takeBackQueue(thread, 'Original');
 
   assert.deepEqual(await edit(changed), { ok: false, error: 'queue-changed' });
-  assert.deepEqual(await edit(drafting), { ok: false, error: 'box-not-empty' });
   assert.deepEqual(await edit(empty), { ok: false, error: 'empty' });
-  assert.deepEqual([...changed.changes, ...drafting.changes, ...empty.changes], []);
+  assert.deepEqual([...changed.changes, ...empty.changes], []);
 });
 
 // Sent now with nothing in the box, the message Codex queued last goes into its turn under way, not waiting for the turn
@@ -634,13 +632,6 @@ for (const stage of ['during paste', 'before submit']) {
   });
 }
 
-test('A matching first line typed independently in Codex is left untouched', async () => {
-  const terminal = fakeHerdr({ initial: 'Can you check this?' });
-  const composer = composerOf(atRest, terminal);
-  const result = await composer.send(thread, 'Can you check this?\nhttps://example.org/item');
-  assert.deepEqual({ result, changes: terminal.changes }, { result: { ok: false, error: 'box-not-empty' }, changes: [] });
-});
-
 test('Retrying the same interrupted Codex paste completes its own prefix exactly once', async () => {
   const prompt = 'Can you check this?\nhttps://example.org/item';
   const terminal = fakeHerdr();
@@ -666,22 +657,39 @@ test('Retrying the same interrupted Codex paste completes its own prefix exactly
   });
 });
 
-// The beginning of a paste that stopped is gone on with for two minutes: the same words in the box later are someone's own
-test('An interrupted Codex paste is not gone on with after two minutes', async (t) => {
-  const terminal = fakeHerdr();
-  const prompt = 'Can you check this?\nhttps://example.org/item';
-  const composer = createComposer({
-    find: atRest,
-    herdr: (args) => terminal.run(args[1] === 'paste-text' ? ['pane', 'paste-text', 'w4:p1', 'Can you'] : args),
+// The beginning of a paste that stopped is gone on with for two minutes, and until the box is cleared: the same words there later are
+// someone's own, and no part of the prompt
+for (const [codex, codexIs] of codexes) for (const when of ['after two minutes', 'once the box was cleared']) {
+  test(`${codex}: an interrupted paste is not gone on with ${when}`, async (t) => {
+    const terminal = simulatedCodex();
+    const prompt = 'Can you check this?\nhttps://example.org/item';
+    const composer = codexIs('busy')({ ...terminal, run: stoppingOnce(terminal, prompt, 'Can you') });
+
+    const first = await composer.send(thread, prompt);
+    if (when === 'after two minutes') {
+      const now = Date.now();
+      t.mock.method(Date, 'now', () => now + 121_000);
+    } else {
+      await composer.clearInput(thread);
+      await typeIn(terminal, 'Can you');
+    }
+    const second = await composer.send(thread, prompt);
+
+    assert.deepEqual({ first, second, queued: terminal.queued(), box: terminal.box() }, { first: { ok: false, error: 'partial-draft' }, second: { ok: true, pane: 'w1:p1' }, queued: [prompt], box: 'Can you' });
   });
-  const first = await composer.send(thread, prompt);
-  const now = Date.now();
-  t.mock.method(Date, 'now', () => now + 121_000);
+}
 
-  const later = await composer.send(thread, prompt);
+// What a paste brought of it before it stopped is the page's own, too, and is taken out for the prompt in its place
+for (const [codex, codexIs] of codexes) {
+  test(`${codex}: a prompt goes without the beginning of the one it was changed from`, async () => {
+    const terminal = simulatedCodex();
+    const composer = codexIs('busy')({ ...terminal, run: stoppingOnce(terminal, 'Water the beds and the pots', 'Water the') });
 
-  assert.deepEqual({ first, later, submitted: terminal.submitted, box: terminal.box() }, { first: { ok: false, error: 'partial-draft' }, later: { ok: false, error: 'box-not-empty' }, submitted: [], box: 'Can you' });
-});
+    const outcomes = [await composer.send(thread, 'Water the beds and the pots'), await composer.send(thread, 'Rake the paths')];
+
+    assert.deepEqual([outcomes, terminal.queued(), terminal.box()], [[{ ok: false, error: 'partial-draft' }, { ok: true, pane: 'w1:p1' }], ['Rake the paths'], '']);
+  });
+}
 
 test('A failed Codex send that inserted a newline leaves no first letter for the next message', async () => {
   const terminal = fakeHerdr({ stuck: 'newline' });
@@ -724,15 +732,6 @@ test('send_Should_SendPromptLeftInCodexsBoxByAFailedSend_AsItIs', async () => {
   const result = await composer.send(thread, prompt);
 
   assert.deepEqual({ result, changes: terminal.changes, submitted: terminal.submitted }, { result: { ok: true, pane: 'w4:p1' }, changes: ['send-keys w4:p1 enter'], submitted: [prompt] });
-});
-
-test('WebView leaves a different terminal draft untouched instead of submitting a mixed Codex prompt', async () => {
-  const terminal = fakeHerdr({ initial: 'Draft from the terminal' });
-  const composer = composerOf(atRest, terminal);
-  const result = await composer.sendNow(thread, 'From the browser');
-  assert.deepEqual({ result: parseOutcome(result), changes: terminal.changes, box: terminal.box() }, {
-    result: { ok: false, error: 'box-not-empty' }, changes: [], box: 'Draft from the terminal',
-  });
 });
 
 test('A short message contained in the empty Codex placeholder is still a successful send', async () => {

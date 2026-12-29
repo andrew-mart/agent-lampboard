@@ -57,8 +57,8 @@ export const briefLooks = 8;
 /**
  * A pane's terminal through herdr: what an agent's is made of. Which of its screens is read, and whether a text is typed or
  * pasted, is up to the agent. styled — what is in view, with its styles; lastLines — its last lines in text, though the
- * pane is scrolled up in herdr; recent — what it showed lately, lines scrolled off the screen included; paste — a text that
- * comes in whole.
+ * pane is scrolled up in herdr; lastStyled — so many of them, with their styles; recent — what it showed lately, lines
+ * scrolled off the screen included; paste — a text that comes in whole.
  * @param {import('./composer.js').RunHerdr} herdr
  * @param {import('./pane-turns.js').HeldPane<import('./session-panes.js').PanePlace>} held — nothing is typed there once it is not; told
  *   to give up, nothing is read, either
@@ -87,6 +87,8 @@ export function paneTerminal(herdr, { place: { pane }, isHeld, signal }, status 
     status,
     styled: () => shown('visible', '--format', 'ansi'),
     lastLines: () => shown('detection', '--format', 'text'),
+    /** @param {number} rows */
+    lastStyled: (rows) => shown('recent', '--lines', String(rows), '--format', 'ansi'),
     recent: () => shown('recent', '--lines', String(recentLines), '--format', 'text'),
     /** @param {string[]} keys — those that herdr has no name for in a call of their own */
     keys(...keys) {
