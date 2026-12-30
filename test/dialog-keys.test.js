@@ -331,8 +331,23 @@ const memory = (start) => (sent) => {
 
 const modelKeys = '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel';
 const levels = ['Low', 'Medium', 'High', 'xHigh', 'Max'];
-/** Claude Code's /model: the arrows take its cursor along the models, and the effort set along its levels. @param {readonly string[]} sent */
-const claudeModels = (sent) => {
+/**
+ * The effort under Claude Code's models: each has one of its own by the settings, until ← or → choose one, which goes along with the cursor
+ * from then on.
+ * @param {readonly string[]} own — of each model
+ * @param {{ start: number, cursor: number }} at — the model that the cursor was on at first, and the one that it is on
+ * @param {readonly string[]} sent
+ */
+const effortOf = (own, { start, cursor }, sent) => {
+  const isChosen = sent.includes('left') || sent.includes('right');
+  return isChosen ? levels[levels.indexOf(own[start] ?? '') + moved(sent, 'right', 'left')] : own[cursor];
+};
+/**
+ * Claude Code's /model: the arrows take its cursor along the models, and the effort set along its levels.
+ * @param {readonly string[]} own — the effort of each model by the settings
+ * @returns {Drawn}
+ */
+const claudeModels = (own) => (sent) => {
   const cursor = 1 + moved(sent, 'down', 'up');
   const rows = ['1. Sonnet ✔', '2. Opus', '3. Haiku'].map((row, at) => `  ${at === cursor ? '❯' : ' '} ${row}`);
   return [
@@ -342,7 +357,7 @@ const claudeModels = (sent) => {
     '',
     ...rows,
     '',
-    `  ◐ ${levels[1 + moved(sent, 'right', 'left')]} effort (default) ←/→ to adjust`,
+    `  ◐ ${effortOf(own, { start: 1, cursor }, sent)} effort ←/→ to adjust`,
     '',
     modelKeys,
   ];
@@ -1075,11 +1090,12 @@ const questions = [
     ],
     keys: { 'Yes, switch to Opus': 'enter', 'No, go back': 'down enter', 'Cancel (Esc)': 'esc' },
   },
-  // the effort goes along with a model, and s applies both to this session: Enter would save them as the default
+  // the effort that the card shows goes along with a model, once it is chosen anew; and s applies both to this session: Enter would save
+  // them as the default
   {
     what: 'Claude Code: /model',
     agent: 'claude',
-    screen: claudeModels,
+    screen: claudeModels(['xHigh', 'Medium', 'Low']),
     keys: {
       Close: 'esc',
       low: 'left s',
@@ -1087,9 +1103,26 @@ const questions = [
       high: 'right s',
       xhigh: 'right right s',
       max: 'right right right s',
-      'Sonnet ✔': 'up s',
+      'Sonnet ✔': 'right left up s',
       Opus: 's',
-      Haiku: 'down s',
+      Haiku: 'right left down s',
+    },
+  },
+  // past the last level there is none to go to and come back from
+  {
+    what: 'Claude Code: /model at the last effort',
+    agent: 'claude',
+    screen: claudeModels(['xHigh', 'Max', 'Low']),
+    keys: {
+      Close: 'esc',
+      low: 'left left left left s',
+      medium: 'left left left s',
+      high: 'left left s',
+      xhigh: 'left s',
+      max: 's',
+      'Sonnet ✔': 'left right up s',
+      Opus: 's',
+      Haiku: 'left right down s',
     },
   },
   {
@@ -1119,7 +1152,7 @@ const questions = [
       high: 'right s',
       xhigh: 'right right s',
       max: 'right right right s',
-      'Default ✔': 'up s',
+      'Default ✔': 'right left up s',
       Opus: 's',
       '↑ Previous': 'up',
       '↓ Next': 'down',

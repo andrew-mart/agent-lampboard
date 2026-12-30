@@ -96,7 +96,7 @@ test('What the Claude picker does not come to is not applied', async () => {
     return [outcome.ok, ...typedInto(terminal.calls)];
   };
 
-  assert.deepEqual(await pressed('Opus', [at('  1. Sonnet ✔\n❯ 2. Another model', 'Medium')]), [false, 'down']);
+  assert.deepEqual(await pressed('Opus', [at(onSonnet, 'High'), at(onSonnet, 'Medium'), at('  1. Sonnet ✔\n❯ 2. Another model', 'Medium')]), [false, 'right', 'left', 'down']);
   assert.deepEqual(await pressed('xhigh', [at(onSonnet, 'High'), at(onSonnet, 'High')]), [false, 'right', 'right']);
 });
 

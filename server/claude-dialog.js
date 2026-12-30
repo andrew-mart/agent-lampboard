@@ -270,8 +270,8 @@ const thisSession = 's';
 const alongModels = [{ label: '↑ Previous', leaves: false, steps: ['up'] }, { label: '↓ Next', leaves: false, steps: ['down'] }];
 
 /**
- * The effort in the /model picker, told by a line of its own under the models: "◐ Medium effort (default) ←/→ to adjust". It
- * stays set as the cursor goes from model to model.
+ * The effort in the /model picker, told by a line of its own under the models: "◐ Medium effort (default) ←/→ to adjust". It is that of
+ * the model under the cursor, by the settings, until one is chosen.
  * @param {readonly string[]} lines
  * @returns {TerminalDialog['effort']} — none for a model whose effort is not set
  */
@@ -279,6 +279,16 @@ function effortIn(lines) {
   const set = lines.map((line) => /^\s*\S\s+(\w+) effort\b.*←\/→ to adjust/.exec(line)?.[1]?.toLowerCase()).find((level) => level !== undefined);
   const chosen = set === undefined ? -1 : claudeEfforts.indexOf(set);
   return chosen === -1 ? undefined : { levels: effortLevels(claudeEfforts, { chosen, pick: thisSession }) };
+}
+
+/**
+ * The keys that choose the effort set, for it to go along with the cursor to another model: a step along the levels, and back.
+ * @param {TerminalDialog['effort']} effort
+ * @returns {Steps}
+ */
+function choosingAgain(effort) {
+  if (effort === undefined) return [];
+  return effort.levels.at(-1)?.current ? ['left', 'right'] : ['right', 'left'];
 }
 
 /**
@@ -301,11 +311,12 @@ function modelDialog(screen) {
   const models = body.flatMap(modelOf);
   if (!models.some((model) => model.current)) return undefined;
   const isCut = above + below > 0 || models[0]?.number !== '1' || body.some((line) => /^\s*(?:[↑↓]\s*\d+\.|…\s*\+\d+)/.test(line));
+  const effort = effortIn(body);
   return {
     lines: ['Select model', 'Applies to this session only.'],
-    options: byArrows(models, { pick: () => [thisSession] }),
+    options: byArrows(models, { pick: () => [thisSession] }).map((model) => (model.current ? model : { ...model, steps: [...choosingAgain(effort), ...model.steps] })),
     rows: wholeList(models, { above: rowsOver(models), below: 0 }),
-    effort: effortIn(body),
+    effort,
     // the page has a tick beside the models, which holds however the list is left
     ways: [...(isCut ? alongModels : []), { ...cancelling, label: 'Close' }],
     sessionOnly: true,
