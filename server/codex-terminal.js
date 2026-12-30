@@ -135,8 +135,8 @@ function columnTerminal(pane, { column, ctrlKeys, lengthNow }) {
   };
   const columns = async () => (await look()).columns;
   /**
-   * The keys moved to a column's box where they go to the other — by Ctrl+/, or the key Codex names for it — and a wait for Codex to draw
-   * its rules about that box. With no side conversation the thread has the keys as it is.
+   * The keys moved to a column's box where they go to the other — by Ctrl+/, or the key Codex names for it — and a wait for Codex to show
+   * that they go there. With no side conversation the thread has the keys as it is.
    * @param {'main' | 'side'} to
    * @returns {Promise<string | undefined>} — the column that will receive the keys; none: they did not come over
    */

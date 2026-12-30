@@ -568,14 +568,39 @@ export function codexColumns(screen) {
 }
 
 /**
- * Whether the keys go to the side conversation: Codex draws rules about the box they go to; and what it asks — a list to pick
- * from as well — stands in the place of that box, which keeps the keys till it is answered, the other box in view without rules.
+ * What a column shows while the keys go to its box, the surest first: rules about the box; or, where Codex draws none, for it knows the
+ * colours of its terminal and tints the box instead, the hint of an empty box, or whose box it is, under it; or what Codex asks, a list to
+ * pick from as well, in the place of the box, which keeps the keys till it is answered. An empty box without its hint has no keys.
+ * @type {readonly ((column: string) => boolean)[]}
+ */
+const signsOfKeys = [
+  boxBetweenRules,
+  (column) => isCodexPlaceholder(codexInputBox(column)),
+  tellsWhoseBox,
+  (column) => codexInputBox(column) === undefined,
+  (column) => codexInputBox(column) !== '',
+];
+
+/**
+ * Whether the keys go to the side conversation: the first sign that one of the two columns shows and the other does not tells.
  * @param {string} main
  * @param {string} side
  */
 function sideHasKeys(main, side) {
-  if (boxBetweenRules(side)) return true;
-  return !boxBetweenRules(main) && codexInputBox(main) !== undefined && codexInputBox(side) === undefined;
+  const telling = signsOfKeys.find((isShown) => isShown(main) !== isShown(side));
+  return telling !== undefined && telling(side);
+}
+
+/** The end of the status under a box: the thread's, or a side conversation's. */
+const whoseBox = / · (?:Main \[default\]|Agent)$/;
+
+/**
+ * Whether the status under a column's box ends in whose box it is.
+ * @param {string} column
+ */
+function tellsWhoseBox(column) {
+  const { lines, top } = aroundBox(column);
+  return top !== -1 && lines.slice(top + 1).some((line) => whoseBox.test(line.trimEnd()));
 }
 
 /**

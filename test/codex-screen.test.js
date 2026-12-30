@@ -496,6 +496,30 @@ test('codexColumns tells which of the two takes the keys while that one asks som
   assert.deepEqual([sideAsks, threadAsks].map((screen) => codexColumns(screen).focus), ['side', 'main']);
 });
 
+// Where Codex knows the colours of its terminal, it tints the box that has the keys, and draws no rules. That box alone shows its hint
+// while it is empty, and the status under it alone ends in whose box it is, which a narrow column has no room for
+test('codexColumns tells which of the two takes the keys where Codex draws no rules about its box', () => {
+  /** @param {string} box @param {string} [whose] */
+  const column = (box, whose) => ['', `› ${box}`.trimEnd(), '', `  4.4K used${whose === undefined ? '' : ` · ${whose}`}`];
+  const [hint, sideHint] = ['Ask Codex to do anything', 'Ask a follow-up question'];
+  /** @type {[what: string, thread: string[], side: string[], keys: 'main' | 'side'][]} */
+  const screens = [
+    ['nothing typed, the keys at the side conversation', column(''), column(sideHint, 'Agent'), 'side'],
+    ['nothing typed, the keys at the thread', column(hint, 'Main [default]'), column(''), 'main'],
+    ['a draft in the side conversation, the keys there', column(''), column('And a cucumber', 'Agent'), 'side'],
+    ['a draft in the side conversation, the keys at the thread', column(hint, 'Main [default]'), column('And a cucumber'), 'main'],
+    ['a draft in the thread, the keys at the side conversation', column('Water the beans'), column(sideHint, 'Agent'), 'side'],
+    ['drafts in both, the keys at the side conversation', column('Water the beans'), column('And a cucumber', 'Agent'), 'side'],
+    ['drafts in both, the keys at the thread', column('Water the beans', 'Main [default]'), column('And a cucumber'), 'main'],
+    ['a narrow side conversation with a draft and the keys', column(''), column('And a cucumber'), 'side'],
+    ['a narrow thread with a draft and the keys', column('Water the beans'), column(''), 'main'],
+  ];
+
+  const told = screens.map(([what, main, side]) => [what, codexColumns(split([...thread, ...main], [...sideTalk, ...side])).focus]);
+
+  assert.deepEqual(told, screens.map(([what, , , keys]) => [what, keys]));
+});
+
 test('Codex reads only the draft between the rules, keeping a blank line inside it', () => {
   const box = (/** @type {string} */ text) => ['─────────', '› ' + text, '─────────', '  shop · GPT-6 high · Context 0% used', '  ⚠ 2 warnings · f2 to view'].join('\n');
   assert.equal(codexInputBox(box('$review-notes')), '$review-notes');
