@@ -80,6 +80,11 @@ class Fold extends WidgetType {
   ignoreEvent() {
     return true;
   }
+  /** Any line in it is found at its beginning: it ends where the longest line does, and the view would go as far to the side. @param {HTMLElement} fold */
+  coordsAt(fold) {
+    const { left, top, bottom } = fold.getBoundingClientRect();
+    return { left, right: left, top, bottom };
+  }
   get estimatedHeight() {
     return foldHeight;
   }

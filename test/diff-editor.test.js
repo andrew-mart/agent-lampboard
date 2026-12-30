@@ -19,6 +19,7 @@ Object.assign(globalThis, {
     disconnect() {}
   },
   requestAnimationFrame: (/** @type {() => void} */ draw) => setTimeout(draw, 0),
+  getComputedStyle: window.getComputedStyle,
 });
 /** Told that something was made wider or narrower. @type {Set<() => void>} */
 const sizes = new Set();
@@ -190,6 +191,21 @@ test('The difference told is the last one that has come in sight, as the reader 
   };
 
   assert.deepEqual([at(1), at(17), at(18), at(37), at(38), at(60)], [0, 0, 1, 1, 2, 2]);
+});
+
+test('Gone on with from a line that is folded, the lines are seen from their beginning, however long the longest is', async () => {
+  const lines = Array.from({ length: 40 }, (_, at) => `line ${at + 1}`);
+  const { host, shown } = await compared({ before: lines.join('\n'), after: lines.with(29, 'thirty').join('\n'), look: { isFolded: true } });
+  /** @param {number} top @param {number} width @param {number} height */
+  const standing = (top, width, height) => ({ clientWidth: { value: width }, clientHeight: { value: height }, getBoundingClientRect: { value: () => new window.DOMRect(0, top, width, height) } });
+  laidOut(host.querySelector('.diff-columns'), standing(0, 500, 140));
+  const text = laidOut(host.querySelector('.cm-after .cm-scroller'), { ...standing(0, 500, 140), scrollWidth: { value: 2000 } });
+  laidOut(host.querySelector('.cm-after .cm-fold'), standing(300, 2000, 26));
+  shown.showFrom(12);
+  // CodeMirror scrolls as it draws next
+  await new Promise((done) => window.requestAnimationFrame(done));
+
+  assert.deepEqual({ down: text.scrollTop, sideways: text.scrollLeft }, { down: 300, sideways: 0 });
 });
 
 test('Long lines go sideways on both sides as one, by a bar under each; a side that cannot go as far does not hold the other back', async () => {
