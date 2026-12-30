@@ -9,6 +9,7 @@ import { Decoration, EditorView, highlightSpecialChars, keymap, lineNumbers, pan
 import { languageOfPath } from '../model/code-language.js';
 import { nameAt, nameBetween } from '../model/code-name.js';
 import { codeLook } from './code-look.js';
+import { blameColumn, blameIs } from './diff-blame.js';
 import { differencesBetween } from './diff-changes.js';
 import { createColumns } from './diff-columns.js';
 import { foldedLines, foldsOf, unfold } from './diff-folds.js';
@@ -17,6 +18,7 @@ import { h } from './dom.js';
 import { languageSupport } from './language-support.js';
 
 /**
+ * @typedef {import('../model/blame.js').BlamedRun} BlamedRun
  * @typedef {import('../model/code-name.js').CodeName} CodeName
  * @typedef {import('../model/name-lookup.js').NameIntent} NameIntent
  * @typedef {import('./diff-changes.js').Difference} Difference
@@ -43,7 +45,17 @@ import { languageSupport } from './language-support.js';
  * @property {() => 'folded' | 'shown' | 'none'} alike — what is alike: all of it folded, or some shown; none where it is nowhere more than a few lines
  * @property {() => void} focus
  * @property {() => void} find — a word looked for in the version after
+ * @property {(blame: DiffBlame | 'waiting' | undefined) => void} showBlame — whose the lines are, beside them; waiting: git is at work on it;
+ *   none: that is gone
  * @property {() => void} dispose
+ */
+
+/**
+ * Whose the lines of the two are.
+ * @typedef {object} DiffBlame
+ * @property {readonly BlamedRun[]} before
+ * @property {readonly BlamedRun[]} after
+ * @property {(run: BlamedRun) => HTMLElement} draw — what stands beside the lines of a run
  */
 
 /**
@@ -227,6 +239,12 @@ export async function createDiffEditor(host, { before, after, path, only, look, 
     alike: () => (!isFoldable ? 'none' : look.isFolded && !hasOpened ? 'folded' : 'shown'),
     focus: () => view.main.focus(),
     find: () => void openSearchPanel(view.main),
+    showBlame(blame) {
+      /** @param {Side} side */
+      const of = (side) => blameIs.of(typeof blame === 'object' ? { own: blame[side], takenOut: blame.before, draw: blame.draw } : blame);
+      view.before?.dispatch({ effects: of('before') });
+      view.main.dispatch({ effects: of(only ?? 'after') });
+    },
     dispose() {
       scrolling.abort();
       resizes.disconnect();
@@ -243,7 +261,9 @@ export async function createDiffEditor(host, { before, after, path, only, look, 
  * @returns {Drawn}
  */
 function inOneEditor(parent, doc, extensions) {
-  const view = new EditorView({ parent, state: EditorState.create({ doc, extensions }) });
+  // it scrolls its text itself, and the column is to go with that
+  const blame = blameColumn((column, { scrollDOM }) => scrollDOM.prepend(column));
+  const view = new EditorView({ parent, state: EditorState.create({ doc, extensions: [extensions, blame] }) });
   return { scroller: view.scrollDOM, main: view, before: undefined, place: () => undefined, destroy: () => view.destroy() };
 }
 

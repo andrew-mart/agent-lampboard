@@ -9,11 +9,15 @@ import { samePath } from '../model/paths.js';
 import { recall, remember } from './remembered.js';
 
 /**
+ * @typedef {import('../model/blame.js').BlamedCommit} BlamedCommit
+ * @typedef {import('../model/blame.js').FileBlame} FileBlame
+ * @typedef {import('../model/blame.js').FileCommit} FileCommit
  * @typedef {import('../model/branch-changes.js').BranchChanges} BranchChanges
  * @typedef {import('../model/branch-changes.js').ChangedFile} ChangedFile
  * @typedef {import('../model/branch-changes.js').ChangesMode} ChangesMode
  * @typedef {import('../model/branch-changes.js').ChangesRefusal} ChangesRefusal
  * @typedef {import('../model/branch-changes.js').FileVersions} FileVersions
+ * @typedef {import('../model/branch-changes.js').VersionAsked} VersionAsked
  * @typedef {import('../model/work-trees.js').WorkTree} WorkTree
  */
 
@@ -38,6 +42,10 @@ import { recall, remember } from './remembered.js';
  *   the viewer did not say
  * @property {(asked: ChangesAsked) => Promise<BranchChanges | undefined>} load
  * @property {(asked: ChangesAsked, change: ChangeAsked) => Promise<FileVersions | undefined>} loadVersions
+ * @property {(asked: ChangesAsked, version: VersionAsked, signal: AbortSignal) => Promise<FileBlame | undefined>} loadBlame — whose the lines of
+ *   a version are; signal: aborted once nobody waits for it
+ * @property {(asked: ChangesAsked, commit: BlamedCommit) => Promise<FileCommit | undefined>} loadCommit — the whole of the commit behind one
+ *   of them
  * @property {(asked: ChangesAsked, marks: readonly string[], viewed: boolean) => Promise<boolean>} mark — whether the viewer keeps them so
  * @property {(asked: ChangesAsked, branch: string, parent: string | undefined) => Promise<boolean>} chooseParent — with none the branch
  *   finds it by itself
@@ -232,6 +240,10 @@ export function createBranchReview(source) {
     },
     /** @param {ChangeAsked} change */
     versions: (change) => source.loadVersions(asked, change),
+    /** @param {VersionAsked} version @param {AbortSignal} signal */
+    blame: (version, signal) => source.loadBlame(asked, version, signal),
+    /** @param {BlamedCommit} commit */
+    commit: (commit) => source.loadCommit(asked, commit),
     /** @param {() => void} watcher — called once the answer or a mark is another @returns {() => void} — it is called no more */
     watch(watcher) {
       watchers.add(watcher);

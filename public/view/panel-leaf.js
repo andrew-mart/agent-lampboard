@@ -145,6 +145,7 @@ export function createPanelLeaf(parts, presses, overlays) {
       if (step?.kind === 'change') presses.onChange({ of: step.change.of, path, line: undefined });
     },
     onFile: presses.onFile,
+    say,
   }, overlays);
   const outside = createFileElsewhere({ editor: parts.editor, vscode: parts.vscode, fileManager: parts.fileManager, say });
   /** What opens the file on the viewer's computer is for one that is there. @param {FileTarget | undefined} target */
@@ -238,6 +239,7 @@ export function createPanelLeaf(parts, presses, overlays) {
     if (step?.kind === 'file') presses.onLinks(step.target.path);
   });
   reload.addEventListener('click', () => {
+    note.hidden = true;
     drawComputer();
     if (step?.kind === 'file') file.reload();
     else if (step?.kind === 'change') void change.reload();

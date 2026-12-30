@@ -3386,6 +3386,25 @@ test('A changed file comes in both versions, by the change told of it', async (t
   assert.deepEqual({ versions, refused }, { versions: { ok: true, before: 'one\n', after: 'one\ntwo\n', isNow: true }, refused: [400, 400, 400] });
 });
 
+test('Of a version of a changed file it is told who had changed each line last by then, and the commit behind one; what names no version, or no commit, is refused', async (t) => {
+  const { ask } = await paneOnBranch(t);
+
+  const { files } = await ask('/api/changes', { mode: 'own' });
+  const { commit, path } = files[0].edits[0];
+  const blames = [await ask('/api/changes/blame', { path, commit, before: '1' }), await ask('/api/changes/blame', { path, commit }), await ask('/api/changes/blame', { path })];
+  const { message, rows } = await ask('/api/changes/commit', { path, commit });
+  const refused = [await ask('/api/changes/blame', { commit }), await ask('/api/changes/blame', { path, commit: '--output=x' }), await ask('/api/changes/commit', { path }), await ask('/api/changes/commit', { path, commit: '--output=x' })];
+
+  const subjects = new Map(blames[1].commits.map((/** @type {{ sha: string, subject: string }} */ one) => [one.sha, one.subject]));
+  const told = blames.map(({ runs }) => runs.map((/** @type {{ line: number, commit: string }} */ run) => `${run.line} ${subjects.get(run.commit)}`));
+  assert.deepEqual({ told, message, rows, refused }, {
+    told: [['1 Add the cart'], ['1 Add the cart', '2 Add two'], ['1 Add the cart', '2 Add two']],
+    message: 'Add two',
+    rows: [{ kind: 'ctx', oldNo: 1, newNo: 1, text: 'one' }, { kind: 'add', newNo: 2, text: 'two' }],
+    refused: [400, 400, 400, 400],
+  });
+});
+
 test('A session is offered the work trees that it works in and those pinned beside it, and the changes of one are told, marked and counted by its folder', async (t) => {
   const { file, base, port } = await withServer(t);
   const repo = await gitRepo();
@@ -5319,6 +5338,8 @@ test('What the page reads of a file on another computer is answered by the viewe
     `/api/branch?folder=${folder}`,
     `/api/changes?folder=${folder}&mode=own`,
     `/api/changes/versions?folder=${folder}&mode=own&path=src%2Fapp.ts&from=${'a'.repeat(40)}&to=${'b'.repeat(40)}`,
+    `/api/changes/blame?folder=${folder}&path=src%2Fapp.ts&commit=${'a'.repeat(40)}&before=1`,
+    `/api/changes/commit?folder=${folder}&path=src%2Fapp.ts&commit=${'a'.repeat(40)}`,
   ];
 
   const answers = await Promise.all(requests.map(async (address) => (await fetch(`${base}${address}`)).text()));

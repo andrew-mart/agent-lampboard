@@ -71,6 +71,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **start**: of a branch: the commit at which it left its parent. The parent has a start too, and so on, down to the main branch.
 - **edit**: what one commit changed in a file, or what is not committed there yet. All the edits of a branch in a file, one after another, are the file's **change**.
 - **versions**: a file's whole text before a change and after it. Lines that differ between the two, one after another, are a **difference**.
+- **blame**: git's answer whose each line is: which commit changed it last, by the time of the version asked about. Lines one after another of one commit are a **run**.
 - **viewed**: said of a changed file that its user has read and ticked, on any device. The viewer keeps a **mark** of what the change consists of, so one more edit
   has the file to be viewed again. _Avoid_: seen, which is said of an answer.
 
@@ -96,7 +97,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **Files**: `server/files.js` reads and saves a text, `server/project.js` lists and searches a folder, `server/transfer.js` has downloads and uploads, `server/language-servers.js` looks up names.
   Files of another computer go through `server/computers.js` and `server/other-viewer.js`; `server/api/where-it-is.js` passes on a request that names a path there.
 - **What a branch changed**: `server/branch-changes.js` (`branchChanges`) has its files with their edits, `server/branch-starts.js` (`startsOf`) finds the parent and the start,
-  `server/file-versions.js` (`fileVersions`) reads a file before and after. `server/changes-kept.js` keeps the marks of what was viewed, and the parents chosen by hand.
+  `server/file-versions.js` (`fileVersions`) reads a file before and after, `server/blame.js` (`versionBlame`) tells whose the lines of either were. `server/changes-kept.js` keeps the marks of what was viewed, and the parents chosen by hand.
   In which work trees a session works `server/work-trees.js` tells (`createWorkTrees`, `workTreesOffered`), by the paths in its transcript (`server/named-paths.js`).
 - **Voice calls and meetings with Codex**: `server/codex-voice.js`, `server/meeting-*.js`, and on the page `public/view/voice.js`, `public/view/meeting-*.js`.
 
@@ -131,6 +132,7 @@ The rest is in `public/view/`:
 - **The side panel**: `file-panel.js`, with `panel-trail.js` for what it shows, over what, and where Back leads. `panel-leaf.js` is what each step is shown on. `shown-file.js`, `project-view.js`, `changes-view.js`, `shown-change.js` and `note-panel.js` draw what is in it.
   A file linked over a fragment is shown at the line that `placeOfQuoted` of `public/model/quoted-place.js` finds.
   A file's change is compared by `diff-editor.js` (`createDiffEditor`), loaded with the first one: `diff-changes.js` finds the differences, `diff-columns.js` sets the versions side by side.
+  Whose the lines are `file-blame.js` puts beside a file, and `change-blame.js` beside both versions of a changed one, where `diff-blame.js` draws it. What stands there, and the commit behind it, is `blame-runs.js` for both.
 - **For all of them**: `overlays.js` (`open`, `close`), `page-address.js` (`go`, `willLead`), `settings.js`, `dom.js` (`h`, `byId`), `icons.js`, `remembered.js` (`recall`, `remember`).
 
 ### `test/` and `test-support/`

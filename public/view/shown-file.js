@@ -8,6 +8,7 @@ import { folderAddress } from '../model/folder-address.js';
 import { pressedAddressTold } from '../model/page-link.js';
 import { placeOfQuoted } from '../model/quoted-place.js';
 import { whyPartIsMissing } from './ask-viewer.js';
+import { whyNoBlame } from './blame-runs.js';
 import { createCodeNames } from './code-names.js';
 import { copyTicked } from './copy-ticked.js';
 import { h, isByTouch, isDark } from './dom.js';
@@ -55,19 +56,6 @@ import { createVideoPlayer } from './video-player.js';
  * @property {(() => void) | undefined} unwrap
  * @property {(() => void) | undefined} letGoOfPlace — the reader's place in a document is kept, however wide it is made, until then
  */
-
-/** Why there is no blame beside the code. */
-/** @type {Readonly<Record<Exclude<import('./file-blame.js').BlameOutcome, 'shown' | 'left'>, string>>} */
-const blameRefusals = {
-  'no-history': 'git has no history of this file: it is not committed yet.',
-  'not-a-repository': 'The file is not in a git repository.',
-  'no-git': "git is not installed on the viewer's computer.",
-  'too-slow': "git did not finish in a minute: the file's history is too long.",
-  'not-found': 'The file is no longer there.',
-  'not-a-file': 'This is a folder, not a file.',
-  'not-absolute': 'The path is not absolute — it is unclear which folder it is relative to.',
-  unanswered: 'Could not get the blame from the viewer.',
-};
 
 const wrapKey = 'viewer.panelWrap';
 /** Where it is kept whether files open with their blame beside the code. */
@@ -172,7 +160,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
     const outcome = await showBlame(file);
     // files opened after show it too, once it has shown
     if (outcome === 'shown') remember(blameKey, 'on');
-    else if (outcome !== 'left') say(blameRefusals[outcome]);
+    else if (outcome !== 'left') say(whyNoBlame[outcome]);
   });
 
   /** Whether each kind of document with colours of its own shows in them in the dark theme, as this browser keeps it. */

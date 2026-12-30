@@ -61,6 +61,8 @@ export function createMemoryComputer(disk) {
     'GET /api/work-trees': ofSession(() => ({ trees: [] })),
     'GET /api/changes': ofShown(({ query: { mode } }) => (mode === undefined || changesModes.has(mode) ? noRepository() : undefined)),
     'GET /api/changes/versions': ofShown(({ query }) => (['mode', 'path', 'from', 'to'].every((field) => field in query) ? noRepository() : undefined)),
+    'GET /api/changes/blame': ofShown(({ query }) => ('path' in query ? noRepository() : undefined)),
+    'GET /api/changes/commit': ofShown(({ query }) => ('path' in query && 'commit' in query ? noRepository() : undefined)),
     'POST /api/changes/viewed': ({ body: { marks, viewed } }) => (Array.isArray(marks) && marks.every((mark) => /^[\w-]{22}$/.test(String(mark))) && typeof viewed === 'boolean' ? done : undefined),
     'POST /api/changes/parent': ({ body: { session, pane, folder, branch } }) => ([session, pane, folder].some((place) => typeof place === 'string') && typeof branch === 'string' ? noRepository() : undefined),
     'GET /api/changes/file': ofShown(({ query }) => (['base', 'path', 'status'].every((field) => field in query) ? noRepository() : undefined)),

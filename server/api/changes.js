@@ -1,14 +1,15 @@
 // @ts-check
-// What a branch changed: its files, both versions of one, and what the viewer keeps of them for every device: which were viewed,
-// and the parents chosen by hand for branches. And beside a session, the work trees whose branches there are to look at.
+// What a branch changed: its files, both versions of one with whose their lines were, and what the viewer keeps of them for every device:
+// which were viewed, and the parents chosen by hand for branches. And beside a session, the work trees whose branches there are to look at.
 import { resolve } from 'node:path';
 import { isSessionId } from '../../public/model/ids.js';
 import { text } from '../../public/model/narrow.js';
+import { commitIn, versionBlame } from '../blame.js';
 import { branchChanges, branchFileDiff } from '../branch-changes.js';
 import { fileVersions } from '../file-versions.js';
 import { folderKey } from '../folders.js';
 import { isCommit, workTreeOf } from '../git.js';
-import { fieldsOf, refuse, sendJson, sendRevalidated, sendSoon } from '../http.js';
+import { fieldsOf, goneSignal, refuse, sendJson, sendRevalidated, sendSoon } from '../http.js';
 import { inTrouble } from '../state-file.js';
 import { createWorkTrees, workTreesOffered } from '../work-trees.js';
 import { repositoryKey } from '../worktrees.js';
@@ -86,6 +87,17 @@ export function changeAddresses({ sessions, herdrView, state, desks, computersOf
         if (asked === undefined) return refuse(response, 400, 'Bad change');
         return sendJson(response, folder === undefined ? noRepository : await fileVersions(folder, asked));
       }),
+      // who had changed each line of one of the versions last by then, and the commit behind one of them
+      '/api/changes/blame': inFolder(async ({ url, response }, folder) => {
+        const asked = blameAsked(url.searchParams);
+        if (asked === undefined) return refuse(response, 400, 'Bad version');
+        return sendJson(response, folder === undefined ? noRepository : await versionBlame(folder, { ...asked, signal: goneSignal(response) }));
+      }),
+      '/api/changes/commit': inFolder(async ({ url, response }, folder) => {
+        const asked = commitAsked(url.searchParams);
+        if (asked === undefined) return refuse(response, 400, 'Bad commit or file');
+        return sendJson(response, folder === undefined ? noRepository : await commitIn(folder, asked));
+      }),
       // a page from before both versions were shown asks for the lines that differ
       '/api/changes/file': inFolder(async ({ url, response }, folder) => {
         const file = changedFileIn(url);
@@ -139,6 +151,26 @@ function versionsAsked(params) {
   const [branch, commit, path, from, to] = ['branch', 'commit', 'path', 'from', 'to'].map((name) => params.get(name) || undefined);
   if (mode === undefined || path === undefined || from === undefined || to === undefined) return undefined;
   return { mode, branch, commit, path, from, to };
+}
+
+/**
+ * @param {URLSearchParams} params — ?path=<the file's in that version>&commit=<the one that left it so>&before=1 for what that one found, and
+ *   &branch= as the changes were asked for; with no commit it is what is not committed yet
+ * @returns {import('../../public/model/branch-changes.js').VersionAsked & { branch: string | undefined } | undefined}
+ */
+function blameAsked(params) {
+  const [branch, path, commit] = ['branch', 'path', 'commit'].map((name) => params.get(name) || undefined);
+  if (path === undefined || (commit !== undefined && !isCommit(commit))) return undefined;
+  return { branch, path, commit, isBefore: params.get('before') === '1' };
+}
+
+/**
+ * @param {URLSearchParams} params — ?commit=&path=<the file's in that commit>&old=<before it>, as the blame named them
+ * @returns {import('../blame.js').CommitAsked | undefined}
+ */
+function commitAsked(params) {
+  const [commit, path, oldPath] = ['commit', 'path', 'old'].map((name) => params.get(name) || undefined);
+  return commit === undefined || !isCommit(commit) || path === undefined ? undefined : { commit, path, oldPath };
 }
 
 /** @param {unknown} value @returns {value is readonly string[]} */

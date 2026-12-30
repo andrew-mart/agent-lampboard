@@ -28,6 +28,9 @@ const { pageAround } = await import('../test-support/around-view.js');
 /**
  * @typedef {import('../public/model/branch-changes.js').ChangedFile} ChangedFile
  * @typedef {import('../public/model/branch-changes.js').FileVersions} FileVersions
+ * @typedef {import('../public/model/branch-changes.js').VersionAsked} VersionAsked
+ * @typedef {import('../public/model/blame.js').FileBlame} FileBlame
+ * @typedef {import('../public/model/blame.js').FileCommit} FileCommit
  * @typedef {Extract<import('../public/model/branch-changes.js').BranchChanges, { ok: true }>} Changes
  * @typedef {Parameters<typeof import('../public/view/diff-editor.js').createDiffEditor>[1]} Compared
  */
@@ -61,15 +64,17 @@ const texts = { [none]: '', A: 'one\nlimit\n', B: 'one\nrate\n', C: 'zero\none\n
 let former;
 /**
  * The panel's leaf with a change on it, over the list that it is of.
- * @param {{ answer?: () => Changes, versions?: (from: string, to: string) => FileVersions | undefined | Promise<FileVersions | undefined>, width?: number, short?: readonly string[] }} [viewer] -
+ * @param {{ answer?: () => Changes, versions?: (from: string, to: string) => FileVersions | undefined | Promise<FileVersions | undefined>, blame?: (version: VersionAsked, signal: AbortSignal) => FileBlame | undefined | Promise<FileBlame | undefined>, commit?: (sha: string) => FileCommit | undefined, width?: number, short?: readonly string[] }} [viewer] -
  *   short: the files with too little alike for a fold
  */
-async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: true, before: texts[from] ?? '', after: texts[to] ?? '', isNow: to === 'C' || to === 'T' }), width = 1200, short = [] } = {}) {
+async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: true, before: texts[from] ?? '', after: texts[to] ?? '', isNow: to === 'C' || to === 'T' }), blame = () => undefined, commit = () => undefined, width = 1200, short = [] } = {}) {
   /** @type {Compared[]} */
   const compared = [];
   /** @type {unknown[][]} */
   const told = [];
   const place = { top: 1, at: 0 };
+  /** What stands beside the lines now. @type {Parameters<import('../public/view/diff-editor.js').DiffShown['showBlame']>[0]} */
+  let beside;
   /** @type {'folded' | 'shown' | 'none'} */
   let alike = 'none';
   /** A fold of what is alike opened, as by a press on it. */
@@ -83,6 +88,8 @@ async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: tr
       trees: async () => [],
       load: async () => answer(),
       loadVersions: async (_asked, { from, to }) => versions(from, to),
+      loadBlame: async (_asked, version, signal) => blame(version, signal),
+      loadCommit: async (_asked, { sha }) => commit(sha),
       mark: async () => true,
       chooseParent: async () => true,
     },
@@ -95,9 +102,11 @@ async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: tr
     onName: (intent, { path, line, column, name, text }) => told.push([intent, name, path, line, column, text]),
     onGo: (path) => told.push(['go', path]),
     onFile: ({ path, line }) => told.push(['file', path, line]),
+    say: (words) => told.push(['say', words]),
     loadDiff: async () => ({
       createDiffEditor: async (_host, given) => {
         compared.push(given);
+        beside = undefined;
         alike = short.includes(given.path) ? 'none' : given.look.isFolded ? 'folded' : 'shown';
         return {
           differences: 2,
@@ -109,6 +118,7 @@ async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: tr
           alike: () => alike,
           focus: () => undefined,
           find: () => told.push(['find']),
+          showBlame: (now) => (beside = now),
           dispose: () => undefined,
         };
       },
@@ -127,8 +137,30 @@ async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: tr
     shown.show({ of: list, path, line }, left);
     await settled();
   };
-  return { shown, show, list, compared, told, place, aside, openFold };
+  /** Whose the lines of each version are told to be. */
+  const blamed = () => (typeof beside === 'object' ? { before: beside.before.map(runNamed), after: beside.after.map(runNamed) } : beside);
+  /** The lines of a commit pressed: what stands beside them, as the comparison has it drawn. @param {string} sha */
+  const pressLines = (sha) => {
+    const run = typeof beside === 'object' ? beside.after.find((one) => one.commit === sha) : undefined;
+    assert.ok(typeof beside === 'object' && run !== undefined, `no lines of ${sha}`);
+    beside.draw(run).click();
+  };
+  /** What stands beside the lines of each version, as it is drawn. @template Seen @param {(drawn: HTMLElement) => Seen} see */
+  const drawn = (see) => {
+    assert.ok(typeof beside === 'object');
+    const { before, after, draw } = beside;
+    return { before: before.map((run) => see(draw(run))), after: after.map((run) => see(draw(run))) };
+  };
+  return { shown, show, list, compared, told, place, aside, openFold, blamed, pressLines, drawn };
 }
+/** @param {import('../public/model/blame.js').BlamedRun} run */
+const runNamed = ({ line, count, commit = 'not committed yet' }) => `${line}+${count} ${commit}`;
+/** A blame with a line for each of these: by a commit, or not committed yet. @param {...(string | undefined)} lines @returns {Extract<FileBlame, { ok: true }>} */
+const blameOf = (...lines) => ({
+  ok: true,
+  commits: [...new Set(lines)].flatMap((sha, at) => (sha === undefined ? [] : [{ sha, author: `Author of ${sha}`, time: Date.UTC(2026, 1, 20 + at), subject: `Subject of ${sha}`, path: 'src/rate.js', oldPath: undefined }])),
+  runs: lines.map((commit, at) => ({ line: at + 1, count: 1, commit })),
+});
 const settled = async () => {
   for (let turn = 0; turn < 6; turn++) await new Promise((done) => setTimeout(done, 0));
 };
@@ -321,9 +353,9 @@ test('Of a new file, and of a deleted one, the only version is shown, in one col
   window.localStorage.clear();
 
   assert.deepEqual(seen, {
-    'new.js': { only: 'after', look: 'column whole', ways: 2, isWrapOffered: true, sides: ['No file before', 'After c1c1c1c1c, as the file is now'] },
-    'gone.js': { only: 'before', look: 'column whole', ways: 2, isWrapOffered: true, sides: ['Before c1c1c1c1c', 'Deleted'] },
-    'src/rate.js': { only: undefined, look: 'columns folded', ways: 8, isWrapOffered: true, sides: ['Before c1c1c1c1c', 'After c1c1c1c1c'] },
+    'new.js': { only: 'after', look: 'column whole', ways: 3, isWrapOffered: true, sides: ['No file before', 'After c1c1c1c1c, as the file is now'] },
+    'gone.js': { only: 'before', look: 'column whole', ways: 3, isWrapOffered: true, sides: ['Before c1c1c1c1c', 'Deleted'] },
+    'src/rate.js': { only: undefined, look: 'columns folded', ways: 9, isWrapOffered: true, sides: ['Before c1c1c1c1c', 'After c1c1c1c1c'] },
   });
 });
 
@@ -408,4 +440,195 @@ test('Read again, the list has the file shown anew if it changed since, and says
   await settled();
 
   assert.deepEqual({ same, anew, said: textOf('.change-said') }, { same: 1, anew: ['s\n', 'zero\none\nrates\n'], said: 'The branch does not change this file any more.' });
+});
+
+test('Blame has whose the lines of both versions were beside them, each asked of its own time; pressed again it takes that away, and the next file is without it', async () => {
+  /** @type {VersionAsked[]} */
+  const asked = [];
+  const { show, blamed } = await leaf({
+    blame: (version) => {
+      asked.push(version);
+      return version.isBefore ? blameOf('b1', 'b2') : blameOf(undefined, 'b1', undefined);
+    },
+  });
+  await show('src/rate.js');
+  const seen = () => [button('Blame').getAttribute('aria-pressed'), blamed()];
+  const press = async () => {
+    button('Blame').click();
+    await settled();
+    return seen();
+  };
+
+  const [first, pressed, again] = [seen(), await press(), await press()];
+  await show('src/shop.js');
+
+  assert.deepEqual({ first, pressed, again, next: seen(), asked }, {
+    first: ['false', undefined],
+    pressed: ['true', { before: ['1+1 b1', '2+1 b2'], after: ['1+1 not committed yet', '2+1 b1', '3+1 not committed yet'] }],
+    again: ['false', undefined],
+    next: ['false', undefined],
+    asked: [{ path: 'src/rate.js', commit: 'c1'.repeat(20), isBefore: true }, { path: 'src/rate.js', commit: undefined, isBefore: false }],
+  });
+});
+
+test('Blame once shown is beside the files gone to after, too, and the same file shown otherwise has it with nothing asked anew, until it is read again', async () => {
+  let asked = 0;
+  const { show, shown, blamed } = await leaf({ blame: (version) => (asked++, version.isBefore ? blameOf('b1', 'b2') : blameOf('b1', 'b2', 'b3')) });
+  await show('src/rate.js');
+  button('Blame').click();
+  await settled();
+  const shownAt = asked;
+  folds().click();
+  await settled();
+  const folded = [asked - shownAt, typeof blamed()];
+  await shown.reload();
+  await settled();
+  const readAgain = asked - shownAt;
+  const next = await leaf({ blame: () => blameOf('t1') });
+  await next.show('src/shop.js');
+  const later = { pressed: button('Blame').getAttribute('aria-pressed'), blamed: next.blamed() };
+  window.localStorage.clear();
+
+  assert.deepEqual({ folded, readAgain, later }, { folded: [0, 'object'], readAgain: 2, later: { pressed: 'true', blamed: { before: ['1+1 t1'], after: ['1+1 t1'] } } });
+});
+
+test('Of a file that git has no history of yet none of the lines are committed; of a new file, and of a deleted one, the only version is asked about', async () => {
+  const c1 = 'c1'.repeat(20);
+  const files = [changed('draft.js', [edit(undefined, none, 'C', 'draft.js')], { status: 'untracked' }), changed('gone.js', [edit(c1, 'A', none, 'gone.js')], { status: 'deleted' })];
+  /** @type {VersionAsked[]} */
+  const asked = [];
+  const { show, blamed } = await leaf({
+    answer: () => ({ ...changes, files }),
+    blame: (version) => {
+      asked.push(version);
+      return version.commit === undefined ? { ok: false, error: 'no-history' } : blameOf('b1', 'b2');
+    },
+  });
+  await show('draft.js');
+  button('Blame').click();
+  await settled();
+  const draft = blamed();
+  await show('gone.js');
+  window.localStorage.clear();
+
+  assert.deepEqual({ draft, gone: blamed(), asked }, {
+    draft: { before: [], after: ['1+3 not committed yet'] },
+    gone: { before: ['1+1 b1', '2+1 b2'], after: [] },
+    asked: [{ path: 'draft.js', commit: undefined, isBefore: false }, { path: 'gone.js', commit: c1, isBefore: true }],
+  });
+});
+
+test('Of what git makes of a merge by itself nobody is asked whose it is: no commit has it. A file with that alone to show has no button for it', async () => {
+  const merge = 'd1'.repeat(20);
+  const files = [changed('src/rate.js', [edit(merge, 'A', 'B')]), changed('gone.js', [edit(merge, 'A', none, 'gone.js')], { status: 'deleted' })];
+  /** @type {VersionAsked[]} */
+  const asked = [];
+  const { show, blamed } = await leaf({ answer: () => ({ ...changes, mode: 'merges', files }), blame: (version) => (asked.push(version), blameOf('b1', 'd1')) });
+  await show('src/rate.js');
+  button('Blame').click();
+  await settled();
+  const seen = [button('Blame').hidden, blamed()];
+  await show('gone.js');
+  window.localStorage.clear();
+
+  assert.deepEqual({ seen, gone: button('Blame').hidden, asked }, { seen: [false, { before: [], after: ['1+1 b1', '2+1 d1'] }], gone: true, asked: [{ path: 'src/rate.js', commit: merge, isBefore: false }] });
+});
+
+test('Why a version has no blame is said when it is asked for by the button, the other one having its own; the files gone to after are without a word', async () => {
+  /** @param {(version: VersionAsked) => FileBlame | undefined} blame */
+  const pressed = async (blame) => {
+    const { show, told, blamed } = await leaf({ blame });
+    await show('src/rate.js');
+    button('Blame').click();
+    await settled();
+    const after = blamed();
+    return { said: told.flat(), blamed: typeof after === 'object' ? [after.before.length, after.after.length] : after, pressed: button('Blame').getAttribute('aria-pressed') };
+  };
+  const slow = await pressed(() => ({ ok: false, error: 'too-slow' }));
+  const away = await pressed(() => undefined);
+  // the agent has put in a line since the file was read
+  const changedSince = await pressed((version) => (version.isBefore ? blameOf('b1', 'b2') : blameOf('b1', 'b2', undefined, undefined)));
+  const { show, told } = await leaf({ blame: () => ({ ok: false, error: 'too-slow' }) });
+  await show('src/rate.js');
+  const wanted = window.localStorage.getItem('viewer.changeBlame');
+  window.localStorage.clear();
+
+  assert.deepEqual({ slow, away, changedSince, goneTo: [wanted, told, button('Blame').getAttribute('aria-pressed')] }, {
+    slow: { said: ['say', "git did not finish in a minute: the file's history is too long."], blamed: undefined, pressed: 'false' },
+    away: { said: ['say', 'Could not get the blame from the viewer.'], blamed: undefined, pressed: 'false' },
+    changedSince: { said: ['say', 'The file was changed since the list was read. ↻ reads it again.'], blamed: [2, 0], pressed: 'true' },
+    goneTo: ['on', [], 'false'],
+  });
+});
+
+test('A blame is waited for no more once its file is left, and is not put beside the next', async () => {
+  /** @type {((blame: FileBlame) => void)[]} */
+  const answers = [];
+  /** @type {AbortSignal[]} */
+  const waits = [];
+  const { show, told, blamed } = await leaf({ blame: (_version, signal) => (waits.push(signal), new Promise((answer) => answers.push(answer))) });
+  await show('src/rate.js');
+  button('Blame').click();
+  await settled();
+  const meanwhile = [blamed(), button('Blame').getAttribute('aria-pressed')];
+  await show('src/shop.js');
+  for (const answer of answers) answer(blameOf('late', 'late'));
+  await settled();
+  window.localStorage.clear();
+
+  assert.deepEqual({ meanwhile, after: [blamed(), button('Blame').getAttribute('aria-pressed')], told, givenUp: waits.every(({ aborted }) => aborted) }, { meanwhile: ['waiting', 'true'], after: [undefined, 'false'], told: [], givenUp: true });
+});
+
+test('The colour beside the lines is the stronger the later their commit is among those of both versions, one that both have lines of counted once', async () => {
+  const { show, drawn } = await leaf({ blame: (version) => (version.isBefore ? blameOf('b1', 'b2') : blameOf('b1', 'b2', 'b3')) });
+  await show('src/rate.js');
+  button('Blame').click();
+  await settled();
+  window.localStorage.clear();
+
+  assert.deepEqual(drawn(({ style }) => style.getPropertyValue('--fresh')), { before: ['0', '0.5'], after: ['0', '0.5', '1'] });
+});
+
+test('Lines are told by who changed them; where that is one and the same for both versions, by what the commit was for', async () => {
+  /** @param {FileBlame & { ok: true }} blame */
+  const byAnn = ({ commits, ...rest }) => ({ ...rest, commits: commits.map((commit) => ({ ...commit, author: 'Ann' })) });
+  /** @param {(version: VersionAsked) => FileBlame} blame */
+  const labels = async (blame) => {
+    const { show, drawn } = await leaf({ blame });
+    await show('src/rate.js');
+    button('Blame').click();
+    await settled();
+    window.localStorage.clear();
+    return drawn(({ firstElementChild }) => firstElementChild?.textContent);
+  };
+
+  assert.deepEqual(
+    {
+      several: await labels((version) => (version.isBefore ? byAnn(blameOf('b1', 'b2')) : blameOf('b3', 'b3', undefined))),
+      one: await labels((version) => byAnn(version.isBefore ? blameOf('b1', 'b2') : blameOf('b1', 'b3', undefined))),
+    },
+    {
+      several: { before: ['Ann', 'Ann'], after: ['Author of b3', 'Author of b3', 'Not committed yet'] },
+      one: { before: ['Subject of b1', 'Subject of b2'], after: ['Subject of b1', 'Subject of b3', 'Not committed yet'] },
+    },
+  );
+});
+
+test('Lines pressed show the commit behind them under the two versions: its whole message and what it changed in the file', async () => {
+  const { show, shown, pressLines } = await leaf({
+    blame: (version) => (version.isBefore ? blameOf('b1', 'b2') : blameOf('b1', 'b2', 'b3')),
+    commit: (sha) => ({ ok: true, message: `Subject of ${sha}\n\nWhy it was done.`, binary: false, rows: [{ kind: 'add', oldNo: undefined, newNo: 3, text: 'rates' }] }),
+  });
+  await show('src/rate.js');
+  button('Blame').click();
+  await settled();
+  pressLines('b3');
+  await settled();
+  const card = shown.element.querySelector('.blame-card');
+  assert.ok(card instanceof window.HTMLElement);
+  const seen = { isOpen: !card.hidden, author: card.querySelector('.blame-card-author')?.textContent, subject: card.querySelector('.blame-card-subject')?.textContent, rest: card.querySelector('.blame-card-rest')?.textContent, lines: [...card.querySelectorAll('table.diff .line')].map((line) => line.textContent) };
+  await show('src/shop.js');
+  window.localStorage.clear();
+
+  assert.deepEqual({ seen, isOpenAfter: !card.hidden }, { seen: { isOpen: true, author: 'Author of b3', subject: 'Subject of b3', rest: 'Why it was done.', lines: ['rates'] }, isOpenAfter: false });
 });

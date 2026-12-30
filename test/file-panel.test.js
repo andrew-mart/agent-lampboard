@@ -175,6 +175,8 @@ const changesIn = (own, others = {}) => ({
   trees: async () => [...Object.keys(others).map((branch) => treeOf(branch)), { ...treeOf('feat'), isOwn: true }],
   load: async ({ folder }) => changedIn(folder === undefined ? 'feat' : (folder.split('/').at(-1) ?? ''), folder === undefined ? own : (others[folder.split('/').at(-1) ?? ''] ?? [])),
   loadVersions: async (_asked, { path }) => ({ ok: true, before: `the end of ${path}\n`, after: `one\ntwo\nthe end of ${path}\n`, isNow: true }),
+  loadBlame: async () => undefined,
+  loadCommit: async () => undefined,
   mark: async () => true,
   chooseParent: async () => true,
 });
@@ -694,6 +696,17 @@ test('filePanel_Should_TellWhyThereIsNoBlame_WhenPressedOverSuchFile', async () 
 
   assert.match(saidIn(panel) ?? 'nothing said', /not committed/);
   assert.equal(blameButton(panel).getAttribute('aria-pressed'), 'false');
+});
+
+test('What was said of a button goes once the file is read again: it may be so no more', async () => {
+  serveBlamed({ 'D:/dev/x/draft.js': { content: 'one\n' } });
+  const panel = await openedAt('D:/dev/x/draft.js');
+  blameButton(panel).click();
+  await settled();
+  const said = saidIn(panel);
+  await press(panel, '.panel-reload');
+
+  assert.deepEqual([typeof said, saidIn(panel)], ['string', undefined]);
 });
 
 // git takes its time over a long history: once another file is open it is not waited for, and its answer that comes all the

@@ -2,9 +2,11 @@
 // What a branch changed in a file, on a leaf of the side panel: the file before and after, compared (diff-editor.js), with all its
 // edits as one or one of them, the way through the differences, and on to the next file of the list (changes-view.js). A new file, or a
 // deleted one, has one version alone to show. The comparison is loaded when the first change is shown.
-import { choicesOf } from '../model/change-parts.js';
+import { blamedVersions, choicesOf } from '../model/change-parts.js';
 import { changedLines, lineAfter } from '../model/line-diff.js';
 import { whyPartIsMissing } from './ask-viewer.js';
+import { whyNoBlame } from './blame-runs.js';
+import { createChangeBlame } from './change-blame.js';
 import { openNameMenu } from './code-names.js';
 import { h, isField } from './dom.js';
 import { icon } from './icons.js';
@@ -35,7 +37,7 @@ import { recall, remember } from './remembered.js';
 /** The files of a list have the two side by side from this width on. */
 const minColumnsWidth = 760;
 /** How the two are shown, each kept under its key; what stands there turns the default around. */
-const keys = { columns: 'viewer.changeColumns', folded: 'viewer.changeFolded', wrapped: 'viewer.changeWrapped', blanks: 'viewer.changeBlanks' };
+const keys = { columns: 'viewer.changeColumns', folded: 'viewer.changeFolded', wrapped: 'viewer.changeWrapped', blanks: 'viewer.changeBlanks', blame: 'viewer.changeBlame' };
 
 /** @type {Readonly<Record<Extract<FileVersions, { ok: false }>['error'], string>>} */
 const refusals = {
@@ -55,10 +57,11 @@ const alike = 'No line differs: the file was renamed, or the ends of its lines o
  * @param {import('./file-editor.js').OnName} parts.onName — a name in either version gone from
  * @param {(path: string) => void} parts.onGo — another file of the list
  * @param {(file: { path: string, line: number | undefined }) => void} parts.onFile — the file itself, at a line
+ * @param {(message: string) => void} parts.say — a word to the reader, over the two
  * @param {() => Promise<Pick<typeof import('./diff-editor.js'), 'createDiffEditor'>>} [parts.loadDiff]
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createShownChange({ onName, onGo, onFile, loadDiff = () => import('./diff-editor.js') }, overlays) {
+export function createShownChange({ onName, onGo, onFile, say, loadDiff = () => import('./diff-editor.js') }, overlays) {
   // through the files of the list
   const previous = panelButton('chevron', 'Previous file', 'change-previous');
   const place = h('span', { className: 'change-place' });
@@ -74,18 +77,21 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
   const blanks = toggle('eraser', 'Leave blanks out of account');
   const oneColumn = toggle('columns', 'Show the two in one column');
   const wrapped = toggle('wrap', 'Wrap long lines', 'in one column');
+  const blame = toggle('blame', 'Blame');
   const find = panelButton('search', 'Find in the file (Ctrl+F)', 'change-find');
   const back = panelButton('down', 'Previous difference (Shift+F7)', 'change-back');
   const at = h('span', { className: 'change-at' });
   const on = panelButton('down', 'Next difference (F7)', 'change-on');
-  const ways = h('span', { className: 'change-bar-ways' }, [folds, blanks, oneColumn, wrapped, find, back, at, on]);
+  const ways = h('span', { className: 'change-bar-ways' }, [folds, blanks, oneColumn, wrapped, blame, find, back, at, on]);
   const bar = h('div', { className: 'change-bar' }, [choiceField, onlyChoice, ways]);
   const before = h('span', { className: 'change-side change-side-before' });
   const after = h('span', { className: 'change-side change-side-after' });
   const sides = h('div', { className: 'change-sides' }, [before, after]);
   const said = h('div', { className: 'panel-message change-said', attrs: { hidden: '' } });
   const host = h('div', { className: 'change-host' });
-  const element = h('div', { className: 'change-shown' }, [bar, sides, said, host]);
+  /** Whose the lines are, beside both versions. */
+  const blameBeside = createChangeBlame(overlays);
+  const element = h('div', { className: 'change-shown' }, [bar, sides, said, host, blameBeside.card]);
 
   /** @type {ChangeTarget | undefined} */
   let target;
@@ -101,6 +107,8 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
   let only;
   /** @type {DiffShown | undefined} */
   let diff;
+  /** The versions drawn, as git is asked whose their lines are. @type {import('./change-blame.js').BlamedChange | undefined} */
+  let blamed;
   /** The drawings asked for: one that comes once another was is for nobody. */
   let turns = 0;
   /** @type {() => void} */
@@ -163,7 +171,29 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
     drawAt();
   };
 
+  /** @param {boolean} isOn */
+  const pressBlame = (isOn) => {
+    blame.setAttribute('aria-pressed', String(isOn));
+    blame.title = isOn ? 'Hide who last changed each line' : 'Blame: who last changed each line';
+  };
+  pressBlame(false);
+  /** @returns {Promise<import('./change-blame.js').ChangeBlameOutcome>} */
+  const showBlame = async () => {
+    if (diff === undefined || blamed === undefined) return { kind: 'left' };
+    pressBlame(true);
+    const outcome = await blameBeside.show(diff, blamed);
+    if (outcome.kind === 'none') pressBlame(false);
+    return outcome;
+  };
+  const hideBlame = () => {
+    blameBeside.leave();
+    diff?.showBlame(undefined);
+    pressBlame(false);
+  };
+
   const letGo = () => {
+    blameBeside.leave();
+    blamed = undefined;
     diff?.dispose();
     diff = undefined;
     versions = undefined;
@@ -178,9 +208,13 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
     sides.hidden = true;
     ways.hidden = true;
   };
-  /** @param {ChangesView} of @param {ChangeChoice} choice @returns {Promise<FileVersions | undefined>} */
-  const versionsOf = async (of, { change }) => {
-    const key = JSON.stringify([of.key, of.review.asked(), change]);
+  /**
+   * @param {ChangesView} of
+   * @param {ChangeChoice} choice
+   * @param {string} key — tells them from any other
+   * @returns {Promise<FileVersions | undefined>}
+   */
+  const versionsOf = async (of, { change }, key) => {
     if (known?.key === key) return known.versions;
     const read = await of.review.versions(change);
     known = read?.ok === true ? { key, versions: read } : undefined;
@@ -203,7 +237,8 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
     drawChoices(choices, choice, shownFile, changes);
     if (shownFile === undefined || changes === undefined || choice === undefined) return sayInstead('The branch does not change this file any more.');
     if (choice.isSubmodule) return sayInstead(`A repository of its own in this one: ${whereModuleWent(choice.change)}.`);
-    const read = await versionsOf(target.of, choice);
+    const key = JSON.stringify([target.of.key, target.of.review.asked(), choice.change]);
+    const read = await versionsOf(target.of, choice, key);
     if (turn !== turns) return;
     if (read === undefined) return sayInstead('Could not get the file from the viewer.');
     if (!read.ok) return sayInstead(refusals[read.error]);
@@ -225,7 +260,15 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
     if (turn !== turns) return made.dispose();
     diff = made;
     versions = read;
+    const asked = blamedVersions(choice, shownFile.edits, changes);
+    /** @param {Side} side */
+    const toBlame = (side) => (asked[side] === undefined ? [] : [{ side, text: read[side], version: asked[side] }]);
+    blamed = { key: JSON.stringify([key, asked]), versions: (only === undefined ? /** @type {const} */ (['before', 'after']) : [only]).flatMap(toBlame), review: target.of.review };
+    blame.hidden = blamed.versions.length === 0;
     drawFolds();
+    // the column is there before the lines are come to
+    if (recall(keys.blame) === 'on') void showBlame();
+    else pressBlame(false);
     if (line !== undefined) made.goTo(line, 'after');
     else if (from !== undefined) made.showFrom(from);
     else made.step(1);
@@ -303,6 +346,17 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
       void redraw();
     });
   }
+  blame.addEventListener('click', async () => {
+    if (blame.getAttribute('aria-pressed') === 'true') {
+      remember(keys.blame, '');
+      return hideBlame();
+    }
+    const outcome = await showBlame();
+    // the files gone to after show it too, once it has shown
+    if (outcome.kind === 'shown') remember(keys.blame, 'on');
+    const why = outcome.kind === 'shown' ? outcome.but : outcome.kind === 'none' ? outcome.why : undefined;
+    if (why !== undefined) say(why === 'changed' ? refusals.gone : whyNoBlame[why]);
+  });
   oneColumn.addEventListener('click', () => {
     remember(keys.columns, layout() === 'columns' ? 'one' : '');
     remember(keys.wrapped, '');
@@ -346,6 +400,7 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
     /** @returns {Promise<void>} */
     async reload() {
       known = undefined;
+      blameBeside.forget();
       await target?.of.reload();
       if (target !== undefined) await redraw();
     },

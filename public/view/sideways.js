@@ -3,24 +3,25 @@
 // sight: there is a bar for each at the bottom of the view instead.
 import { h } from './dom.js';
 
-/** @param {readonly HTMLElement[]} sides — each scrolls sideways by itself */
+/** @param {readonly { side: HTMLElement, lines: HTMLElement }[]} sides — lines: these scroll sideways, and what else is in the side does not */
 export function createSideways(sides) {
-  const ways = sides.map((side) => {
+  const ways = sides.map(({ side, lines }) => {
     const reach = h('div');
-    return { side, reach, bar: h('div', { className: 'diff-sideways-bar' }, [reach]) };
+    return { side, lines, reach, bar: h('div', { className: 'diff-sideways-bar' }, [reach]) };
   });
   const element = h('div', { className: 'diff-sideways', attrs: { 'aria-hidden': 'true' } }, ways.map(({ bar }) => bar));
-  scrollTogether(ways.flatMap(({ side, bar }) => [side, bar]));
+  scrollTogether(ways.flatMap(({ lines, bar }) => [lines, bar]));
 
   return {
     element,
     /** The bars are as long as the sides are wide now, and none are there with nothing out of sight. */
     place() {
-      element.hidden = sides.every((side) => side.scrollWidth <= side.clientWidth);
-      for (const { side, reach, bar } of ways) {
-        bar.style.width = `${side.clientWidth}px`;
-        reach.style.width = `${side.scrollWidth}px`;
-        bar.scrollLeft = side.scrollLeft;
+      element.hidden = ways.every(({ lines }) => lines.scrollWidth <= lines.clientWidth);
+      for (const { side, lines, reach, bar } of ways) {
+        bar.style.paddingLeft = `${side.clientWidth - lines.clientWidth}px`;
+        bar.style.width = `${lines.clientWidth}px`;
+        reach.style.width = `${lines.scrollWidth}px`;
+        bar.scrollLeft = lines.scrollLeft;
       }
     },
   };

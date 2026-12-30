@@ -36,6 +36,37 @@ export function parseFileBlame(json) {
   return whole ? { ok: true, commits, runs } : undefined;
 }
 
+/**
+ * The run that a line is in.
+ * @param {readonly BlamedRun[]} runs — in order
+ * @param {number} line
+ * @returns {BlamedRun | undefined} — none past the last one: after the break at its end a text has one more line, an empty one
+ */
+export function runAt(runs, line) {
+  let [first, past] = [0, runs.length];
+  while (first < past) {
+    const middle = (first + past) >> 1;
+    const run = runs[middle];
+    if (run === undefined || line < run.line) past = middle;
+    else if (line >= lineAfter(run)) first = middle + 1;
+    else return run;
+  }
+  return undefined;
+}
+
+/**
+ * The runs with none of them going on past the lines that something else stands before.
+ * @param {readonly BlamedRun[]} runs — in order
+ * @param {readonly number[]} starts — those lines, in order
+ * @returns {readonly BlamedRun[]}
+ */
+export function cutRuns(runs, starts) {
+  return runs.flatMap((run) => {
+    const lines = [run.line, ...starts.filter((line) => line > run.line && line < lineAfter(run)), lineAfter(run)];
+    return lines.slice(0, -1).map((line, at) => ({ ...run, line, count: (lines[at + 1] ?? line) - line }));
+  });
+}
+
 /** The line a run is to start at. @param {BlamedRun | undefined} before — the run before it, none before the first */
 function lineAfter(before) {
   return before === undefined ? 1 : before.line + before.count;

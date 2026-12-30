@@ -1,16 +1,19 @@
 // @ts-check
 // Who last changed each line of a file, from git blame.
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { fileAt } from './files.js';
 import { git, repositoryTop } from './git-command.js';
 import { readUnifiedDiff } from './unified-diff.js';
+import { fileInside } from './working-files.js';
+import { folderOfBranch, isFolder } from './worktrees.js';
 
 /**
  * @typedef {import('../public/model/blame.js').FileBlame} FileBlame
  * @typedef {import('../public/model/blame.js').FileCommit} FileCommit
  * @typedef {import('../public/model/blame.js').BlamedCommit} BlamedCommit
  * @typedef {import('../public/model/blame.js').BlamedRun} BlamedRun
+ * @typedef {import('../public/model/branch-changes.js').VersionAsked} VersionAsked
  */
 
 /** git's name for no commit: a line changed since the last one. */
@@ -28,9 +31,42 @@ export async function fileBlame(requested, { home, signal }) {
   if (!file.ok) return file;
   // by its own name: Windows opens it named in another case, git does not know it by that
   const path = await realpath(file.path);
-  const folder = dirname(path);
+  return blameIn(dirname(path), { path: basename(path), signal });
+}
+
+/**
+ * Who last changed each line of a version of a changed file, by then.
+ * @param {string} dir — a folder in the repository
+ * @param {VersionAsked & { branch?: string | undefined, signal?: AbortSignal }} asked - branch: the one that changed the file, unless that
+ *   is checked out in the folder; signal: aborted once nobody waits for the answer
+ * @returns {Promise<FileBlame>}
+ */
+export async function versionBlame(dir, { branch, path, commit, isBefore, signal }) {
+  if (!(await isFolder(dir))) return { ok: false, error: 'not-a-repository' };
+  const top = await repositoryTop(dir);
+  if (!top.ok) return top;
+  if (commit !== undefined) return blameIn(top.root, { path, at: isBefore ? `${commit}^` : commit, signal });
+  const folder = branch === undefined ? top.root : await folderOfBranch(top.root, branch);
+  if (folder === undefined) return { ok: false, error: 'not-found' };
+  if (isBefore) return blameIn(folder, { path, at: 'HEAD', signal });
+  return (await isThere(folder, path)) ? blameIn(folder, { path, signal }) : { ok: false, error: 'not-found' };
+}
+
+/** Whether the folder has something at a path from there: a link too, wherever it leads. @param {string} folder @param {string} path */
+async function isThere(folder, path) {
+  const file = fileInside(folder, path);
+  return file !== undefined && (await lstat(file).catch(() => undefined)) !== undefined;
+}
+
+/**
+ * @param {string} folder
+ * @param {{ path: string, at?: string | undefined, signal?: AbortSignal | undefined }} asked - path: from the folder; at: the commit whose
+ *   version of the file it is: the one that the folder has now, unless told
+ * @returns {Promise<FileBlame>}
+ */
+async function blameIn(folder, { path, at, signal }) {
   // by the file's own bytes: a filter that shows it as text otherwise would count other lines
-  const reply = await git(folder, ['blame', '--incremental', '--no-textconv', '--', basename(path)], { timeoutMs: blameTimeoutMs, ...(signal && { signal }) });
+  const reply = await git(folder, ['blame', '--incremental', '--no-textconv', ...(at === undefined ? [] : [at]), '--', path], { timeoutMs: blameTimeoutMs, ...(signal && { signal }) });
   if (reply.ok) return { ok: true, ...readBlame(reply.out) };
   if (reply.why === 'no-git') return { ok: false, error: 'no-git' };
   if (reply.why === 'stopped') return { ok: false, error: 'too-slow' };
@@ -110,17 +146,27 @@ function commitOf(sha, facts) {
   return { sha, author: fact('author'), time: Number(fact('author-time')) * 1000, subject: fact('summary'), path: fact('filename'), oldPath };
 }
 
+/** @typedef {{ commit: string, path: string, oldPath: string | undefined }} CommitAsked — path, oldPath: what the blame tells of the file in that commit */
+
 /**
- * The commit behind a line: its whole message, and what it changed in the file.
+ * The commit behind a line of a file that is there.
  * @param {string} requested — the file, by the path it has now
- * @param {{ home: string, commit: string, path: string, oldPath: string | undefined }} asked — path, oldPath: what the
- *   blame tells of the file in that commit
+ * @param {CommitAsked & { home: string }} asked
  * @returns {Promise<FileCommit>}
  */
 export async function fileCommit(requested, { home, commit, path, oldPath }) {
   const file = await fileAt(requested, home);
-  if (!file.ok) return file;
-  const top = await repositoryTop(dirname(file.path));
+  return file.ok ? commitIn(dirname(file.path), { commit, path, oldPath }) : file;
+}
+
+/**
+ * The commit behind a line: its whole message, and what it changed in the file, which may be gone since.
+ * @param {string} dir — a folder in the repository
+ * @param {CommitAsked} asked
+ * @returns {Promise<FileCommit>}
+ */
+export async function commitIn(dir, { commit, path, oldPath }) {
+  const top = await repositoryTop(dir);
   if (!top.ok) return top;
   // a merge — against the branch it was merged into; a file moved — by both its paths, or it would show whole as new
   const paths = oldPath === undefined ? [path] : [oldPath, path];

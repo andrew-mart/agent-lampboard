@@ -131,6 +131,17 @@ export async function sendSoon(response, coming) {
 }
 
 /**
+ * Aborted once the reply is over — sent, or not waited for any more: the page went on to another file.
+ * @param {ServerResponse} response
+ * @returns {AbortSignal}
+ */
+export function goneSignal(response) {
+  const gone = new AbortController();
+  response.once('close', () => gone.abort());
+  return gone.signal;
+}
+
+/**
  * JSON the browser keeps and asks about again: the same reply as last time comes back as 304 Not Modified.
  * @param {ServerResponse} response
  * @param {unknown} body

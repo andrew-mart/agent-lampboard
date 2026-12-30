@@ -9740,6 +9740,7 @@ button.blame-run:hover {
 
 /* the names stay in sight while any of their lines are */
 .blame-author,
+.blame-subject,
 .blame-date {
   position: sticky;
   top: 0;
@@ -9747,7 +9748,8 @@ button.blame-run:hover {
   white-space: nowrap;
 }
 
-.blame-author {
+.blame-author,
+.blame-subject {
   flex: 1;
   min-width: 0;
   text-overflow: ellipsis;
@@ -11076,7 +11078,9 @@ div.blame-run {
 
 .change-bar-ways {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 1px;
   margin-left: auto;
 }
@@ -11219,9 +11223,15 @@ div.blame-run {
 }
 
 .diff-column {
+  display: flex;
   flex: 1 1 0;
   min-width: 0;
   overflow: clip;
+}
+
+.diff-column > .cm-editor {
+  flex: 1;
+  min-width: 0;
 }
 
 .diff-column + .diff-column {
@@ -11293,6 +11303,73 @@ div.blame-run {
 
 .change-view .cm-editor {
   outline: none;
+}
+
+/* whose the lines are, left of their numbers (diff-blame.js): each piece stands where its lines do, the name on a level with the first */
+.change-view {
+  --blame-width: 188px;
+}
+
+.change-view .blame {
+  position: relative;
+  flex: none;
+  align-self: flex-start;
+  width: var(--blame-width);
+  background: var(--bg-code-bar);
+  line-height: calc(1.55 * 13px);
+}
+
+.change-view .blame-run {
+  position: absolute;
+  left: 0;
+  padding-right: 6px;
+}
+
+/* git answers at once mostly */
+.change-view .blame-wait {
+  animation: blame-waits 0s 0.3s both;
+}
+
+@keyframes blame-waits {
+  from {
+    visibility: hidden;
+  }
+}
+
+/* in one column the editor scrolls it along with the lines: it stays at the left with their numbers, which stand after it */
+.change-view .cm-scroller > .blame {
+  position: sticky;
+  left: 0;
+  z-index: 201;
+}
+
+.change-view .cm-scroller > .blame + .cm-gutters {
+  inset-inline-start: var(--blame-width);
+}
+
+.change-view .cm-scroller > .blame ~ .cm-content .cm-fold-said {
+  left: calc(var(--blame-width) + var(--diff-digits) * 1ch + 28px);
+}
+
+/* side by side there are two of them */
+@container change (max-width: 1200px) {
+  .diff-columns {
+    --blame-width: 92px;
+  }
+
+  .diff-columns .blame-date {
+    display: none;
+  }
+}
+
+@container change (max-width: 560px) {
+  .change-view {
+    --blame-width: 92px;
+  }
+
+  .change-view .blame-date {
+    display: none;
+  }
 }
 
 /* where the differences are in the whole file, over the edge that scrolls it: a press leads to one */

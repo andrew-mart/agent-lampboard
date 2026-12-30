@@ -19,7 +19,7 @@ import { createBrowse } from '../browse.js';
 import { filesNamedIn } from '../document-paths.js';
 import { createTextFile, fileAt, readImageFile, readTextFile, saveTextFile, wholePath } from '../files.js';
 import { isCommit } from '../git.js';
-import { fieldsOf, refuse, refuseStranger, sendJson, sendPicture } from '../http.js';
+import { fieldsOf, goneSignal, refuse, refuseStranger, sendJson, sendPicture } from '../http.js';
 import { fileLinks } from '../links.js';
 import { pageScript } from '../page-script.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from '../project.js';
@@ -257,17 +257,6 @@ async function sendVideo(asked, path) {
 /** Who last changed each line of a file. @param {Asked} asked @param {string} path */
 async function sendBlame({ response }, path) {
   return sendJson(response, await fileBlame(path, { home: homedir(), signal: goneSignal(response) }));
-}
-
-/**
- * Aborted once the reply is over — sent, or not waited for any more: the page went on to another file.
- * @param {import('../http.js').ServerResponse} response
- * @returns {AbortSignal}
- */
-function goneSignal(response) {
-  const gone = new AbortController();
-  response.once('close', () => gone.abort());
-  return gone.signal;
 }
 
 /**

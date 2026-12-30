@@ -78,6 +78,14 @@ import { count, isRecord, text } from './narrow.js';
  */
 
 /**
+ * One of the two, as it is asked for who last changed each line of it by then.
+ * @typedef {object} VersionAsked
+ * @property {string} path — the file's in that version, from the repository's top folder
+ * @property {string | undefined} commit — the one that left the file so; none: it is as the folder has it now
+ * @property {boolean} isBefore — it is as that commit found the file; with none, as the file was committed last
+ */
+
+/**
  * @typedef {FileVersionsFound | { ok: false, error: ChangesRefusal | 'binary' | 'too-large' | 'gone' }} FileVersions — gone: neither git
  *   nor the folder has it any more
  * @typedef {(BranchChangesFound & { viewed: readonly string[] }) | { ok: false, error: ChangesRefusal }} BranchChanges — viewed: the

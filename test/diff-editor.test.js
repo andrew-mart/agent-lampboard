@@ -246,6 +246,78 @@ test('Long lines go sideways on both sides as one, by a bar under each; a side t
   assert.deepEqual({ byLines: scrolled(now, 200), byBar: scrolled(bars[1], 300), back: scrolled(old, 10) }, { byLines: [30, 200, 200, 200], byBar: [30, 300, 300, 300], back: [10, 10, 10, 10] });
 });
 
+/** Runs of lines one after another: how many, and whose they are. @param {readonly (readonly [count: number, commit: string])[]} runs */
+const runsOf = (runs) => runs.map(([count, commit], at) => ({ line: 1 + runs.slice(0, at).reduce((sum, [lines]) => sum + lines, 0), count, commit }));
+/** @param {import('../public/model/blame.js').BlamedRun} run */
+const named = (run) => Object.assign(window.document.createElement('button'), { textContent: run.commit });
+/**
+ * Whose lines stand beside each editor: from which row on, and in how many. jsdom measures nothing: a row is as tall as CodeMirror takes it to
+ * be, and there are 4 px over the first.
+ * @param {HTMLElement} host
+ */
+async function besideCode(host) {
+  await new Promise((done) => window.requestAnimationFrame(done));
+  return [...host.querySelectorAll('.blame')].map((column) => [...column.querySelectorAll('button')].map(({ textContent, style: { top, height } }) => `${textContent} ${(parseFloat(top) - 4) / 14 + 1}+${parseFloat(height) / 14}`));
+}
+
+test('The bars that long lines go sideways by are each as wide as its side, what stands beside the lines included, and go as far as the lines do', async () => {
+  const { host } = await compared();
+  for (const [side, width] of /** @type {const} */ ([['.cm-before', 500], ['.cm-after', 480]])) {
+    const lines = laidOut(host.querySelector(`${side} .cm-scroller`), { clientWidth: { value: width }, scrollWidth: { value: 900 } });
+    laidOut(lines.closest('.diff-column'), { clientWidth: { value: 600 } });
+  }
+  for (const resized of sizes) resized();
+
+  assert.deepEqual([...host.querySelectorAll('.diff-sideways-bar')].map((bar) => bar instanceof window.HTMLElement && [bar.style.paddingLeft, bar.style.width]), [['100px', '500px'], ['120px', '480px']]);
+});
+
+test('Whose the lines are stands beside both versions: what one of them changed last is one piece as tall as its lines, the blank between them too', async () => {
+  const { host, shown } = await compared();
+  shown.showBlame({ before: runsOf([[3, 'Ben'], [4, 'Ann']]), after: runsOf([[2, 'Ben'], [1, 'Eve'], [1, 'Ben'], [4, 'Ann']]), draw: named });
+  const both = await besideCode(host);
+  shown.showBlame(undefined);
+
+  assert.deepEqual({ both, gone: await besideCode(host) }, { both: [['Ben 1+4', 'Ann 5+4'], ['Ben 1+2', 'Eve 3+1', 'Ben 4+1', 'Ann 5+4']], gone: [] });
+});
+
+test('A version by itself has whose its lines are beside it, that of a deleted file too', async () => {
+  const seen = [];
+  for (const only of /** @type {const} */ (['before', 'after'])) {
+    const { host, shown } = await compared({ before: only === 'before' ? 'a\nb\n' : '', after: only === 'after' ? 'a\nb\n' : '', only, look: { layout: 'column' } });
+    shown.showBlame({ before: runsOf([[2, 'Ben']]), after: runsOf([[1, 'Ann'], [1, 'Eve']]), draw: named });
+    seen.push(await besideCode(host));
+  }
+
+  assert.deepEqual(seen, [[['Ben 1+2']], [['Ann 1+1', 'Eve 2+1']]]);
+});
+
+test('A side with nothing known of its lines has no column', async () => {
+  const { host, shown } = await compared();
+  shown.showBlame('waiting');
+  shown.showBlame({ before: [], after: runsOf([[8, 'Ben']]), draw: named });
+
+  assert.deepEqual([await besideCode(host), host.querySelector('.blame')?.nextElementSibling?.classList.contains('cm-after')], [[['Ben 1+8']], true]);
+});
+
+test('As long as git is at work the column is there and says so, for the lines to be moved aside once', async () => {
+  const { host, shown } = await compared();
+  shown.showBlame('waiting');
+  const columns = () => [...host.querySelectorAll('.blame')].map(({ textContent }) => textContent);
+  const meanwhile = columns();
+  shown.showBlame({ before: runsOf([[7, 'Ben']]), after: runsOf([[8, 'Ben']]), draw: named });
+  await besideCode(host);
+
+  assert.deepEqual({ meanwhile, then: columns() }, { meanwhile: ['Reading…', 'Reading…'], then: ['Ben', 'Ben'] });
+});
+
+test('In one column the lines taken out are told whose they were, between the pieces of those that stand about them', async () => {
+  const { host, shown } = await compared({ before: 'a\nb\ngone\nc\nd', after: 'a\nb\nc\nd', look: { layout: 'column' } });
+  laidOut(host.querySelector('.cm-deletedLine'), { getBoundingClientRect: { value: () => new window.DOMRect(0, 4 + 2 * 14, 500, 14) } });
+  shown.showBlame({ before: runsOf([[2, 'Ben'], [1, 'Ann'], [2, 'Ben']]), after: runsOf([[4, 'Ben']]), draw: named });
+
+  assert.deepEqual(await besideCode(host), [['Ben 1+2', 'Ann 3+1', 'Ben 4+2']]);
+});
+
 test('A key asks for the name at the cursor, and tells which of the two versions it is in', async () => {
   const { host, shown, named } = await compared();
   shown.goTo(4, 'after');

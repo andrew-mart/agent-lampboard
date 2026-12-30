@@ -74,6 +74,8 @@ function viewOf(answer, { keeps = true, trees = () => [] } = {}) {
         return answer(how);
       },
       loadVersions: async () => undefined,
+      loadBlame: async () => undefined,
+      loadCommit: async () => undefined,
       mark: async (_asked, marks, viewed) => (told.push(['mark', marks, viewed]), keeps),
       chooseParent: async (_asked, branch, parent) => (told.push(['parent', branch, parent]), true),
     },

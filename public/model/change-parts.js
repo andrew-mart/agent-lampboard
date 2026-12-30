@@ -5,6 +5,7 @@
 
 /**
  * @typedef {import('./branch-changes.js').Edit} Edit
+ * @typedef {import('./branch-changes.js').VersionAsked} VersionAsked
  */
 
 /**
@@ -62,4 +63,29 @@ export function choicesOf(edits, mode) {
     const own = part.edits.toReversed().map((edit) => choice({ ...edit, edits: [edit] }, 'edit'));
     return own.length === 1 ? own : [choice(part, part.edits.length === edits.length ? 'all' : 'part'), ...own];
   });
+}
+
+/**
+ * The two versions that a choice shows, each as it is asked for whose its lines are.
+ * @param {ChangeChoice} choice
+ * @param {readonly Edit[]} edits — all of the file's, the earliest first
+ * @param {Pick<import('./branch-changes.js').BranchChangesFound, 'mode' | 'base' | 'commits' | 'isCheckedOut'>} changes
+ * @returns {Readonly<Record<'before' | 'after', VersionAsked | undefined>>}
+ */
+export function blamedVersions({ first, change: { commit, path, oldPath } }, edits, { mode, base, commits, isCheckedOut }) {
+  switch (mode) {
+    case 'own':
+      return { before: { path: oldPath, commit: edits[first - 1]?.commit, isBefore: true }, after: { path, commit, isBefore: false } };
+    case 'net':
+    case 'common':
+      return { before: { path: oldPath, commit: base.sha, isBefore: false }, after: { path, commit: isCheckedOut ? undefined : commits[0]?.sha, isBefore: false } };
+    case 'merges':
+      // what git makes of the merge by itself is in no commit
+      return { before: undefined, after: { path, commit, isBefore: false } };
+    default: {
+      /** @type {never} */
+      const unknown = mode;
+      throw new Error(`unknown mode ${String(unknown)}`);
+    }
+  }
 }

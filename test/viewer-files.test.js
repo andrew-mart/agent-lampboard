@@ -72,6 +72,21 @@ test("A branch's changes, and the work trees to begin with, are given up once no
   assert.deepEqual([meanwhile, viewer.waiting()], [['GET /api/changes', 'GET /api/work-trees'], []]);
 });
 
+test('Whose the lines of a version are is asked in the folder that the changes are of, and the commit behind one of them by what was told of it', async () => {
+  const source = changesOf({ kind: 'session', id: 'a1c2a10b-1111-4222-8333-000000000001' });
+  const way = { mode: /** @type {const} */ ('own'), folder: 'D:/dev/shop-feat', branch: 'feat', since: undefined, after: undefined };
+  const { signal } = new AbortController();
+  await source.loadBlame(way, { path: 'src/cart.js', commit: 'c1', isBefore: true }, signal);
+  await source.loadBlame(way, { path: 'src/cart.js', commit: undefined, isBefore: false }, signal);
+  await source.loadCommit(way, { sha: 'c1', author: 'Ann', time: 0, subject: 'Round the total', path: 'src/cart.js', oldPath: 'src/basket.js' });
+
+  assert.deepEqual(asked, [
+    '/api/changes/blame?folder=D:/dev/shop-feat&branch=feat&path=src/cart.js&commit=c1&before=1',
+    '/api/changes/blame?folder=D:/dev/shop-feat&branch=feat&path=src/cart.js',
+    '/api/changes/commit?folder=D:/dev/shop-feat&commit=c1&path=src/cart.js&old=src/basket.js',
+  ]);
+});
+
 // It gives its language server twenty-five seconds, and eight more to a computer that may be asleep
 test('A name is waited for as long as the viewer may take to look it up, longer than most of what it is told', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

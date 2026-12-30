@@ -1,9 +1,7 @@
 // @ts-check
 // The commit behind a line, under the file's code: why the line is as it is — who made the commit and when, its whole
 // message, and what it changed in the file.
-import { parseFileCommit } from '../model/blame.js';
 import { formatDate } from '../model/format.js';
-import { askViewer } from './ask-viewer.js';
 import { copyTicked } from './copy-ticked.js';
 import { diffTable } from './diff-table.js';
 import { h } from './dom.js';
@@ -12,6 +10,8 @@ import { languageOfPath } from './markdown.js';
 
 /**
  * @typedef {import('../model/blame.js').BlamedCommit} BlamedCommit
+ * @typedef {(commit: BlamedCommit) => Promise<import('../model/blame.js').FileCommit | undefined>} ReadCommit — its whole message and what it
+ *   changed in the file; none when the viewer did not answer
  */
 
 /** The file's diff drawn at most this many rows: a larger one is cut and says so. */
@@ -30,10 +30,10 @@ export function createBlameCard({ onClosed }, overlays) {
     element,
     hide,
     /**
-     * @param {string} path — of the file shown
      * @param {BlamedCommit} commit
+     * @param {ReadCommit} read
      */
-    async show(path, commit) {
+    async show(commit, read) {
       const now = ++asked;
       // what the blame told, at once; the whole message and the diff once they come
       const rest = h('div', { className: 'blame-card-rest', attrs: { hidden: '' } });
@@ -48,7 +48,7 @@ export function createBlameCard({ onClosed }, overlays) {
           onClosed();
         },
       });
-      const told = await readCommit(path, commit);
+      const told = await read(commit);
       if (now !== asked) return;
       if (told?.ok !== true) {
         change.replaceChildren(message('Could not get the commit from the viewer.'));
@@ -97,13 +97,4 @@ function changeOf({ rows, binary }, path) {
 /** @param {string} text */
 function message(text) {
   return h('div', { className: 'panel-message', text });
-}
-
-/**
- * @param {string} file — by the path it has now
- * @param {BlamedCommit} commit
- * @returns {Promise<import('../model/blame.js').FileCommit | undefined>} — none when the viewer did not answer
- */
-async function readCommit(file, { sha, path, oldPath }) {
-  return parseFileCommit(await askViewer('/api/file/commit', { path: file, commit: sha, file: path, old: oldPath }));
 }

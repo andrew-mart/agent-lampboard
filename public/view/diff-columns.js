@@ -3,6 +3,7 @@
 // line stands is counted, not measured: beside lines that the other side has not, that side has a blank of as many rows.
 import { EditorState, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
+import { blameColumn } from './diff-blame.js';
 import { h } from './dom.js';
 import { createSideways } from './sideways.js';
 
@@ -25,24 +26,25 @@ export function createColumns(parent, { before, after, differences, extensions }
   const editor = (side, doc) => {
     const place = h('div', { className: 'diff-column' });
     sides.append(place);
-    const view = new EditorView({ parent: place, state: EditorState.create({ doc, extensions: [extensions(side), blanksOf(doc, differences, side), inOneScroller] }) });
+    const blame = blameColumn((column, { dom }) => dom.before(column));
+    const view = new EditorView({ parent: place, state: EditorState.create({ doc, extensions: [extensions(side), blanksOf(doc, differences, side), inOneScroller, blame] }) });
     // it is measured as it is asked: the rows are as tall as they are from the beginning
     view.lineBlockAtHeight(0);
-    return view;
+    return { view, place };
   };
   const [old, now] = [editor('before', before), editor('after', after)];
-  const sideways = createSideways([old.scrollDOM, now.scrollDOM]);
+  const sideways = createSideways([old, now].map(({ view, place }) => ({ side: place, lines: view.scrollDOM })));
   parent.append(sideways.element);
 
   return {
     scroller,
-    before: old,
-    main: now,
+    before: old.view,
+    main: now.view,
     /** The view has another size. */
     place: sideways.place,
     destroy() {
-      old.destroy();
-      now.destroy();
+      old.view.destroy();
+      now.view.destroy();
     },
   };
 }

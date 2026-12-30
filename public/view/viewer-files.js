@@ -1,6 +1,7 @@
 // @ts-check
 // The files and folders of the viewer's computer, as the page asks its viewer for them: a project for the side panel, the
 // branch of a session's folder and its changes, and what is on the disk for a path that is typed.
+import { parseFileBlame, parseFileCommit } from '../model/blame.js';
 import { asListing, parseBrowsed } from '../model/browse.js';
 import { parseBranchChanges, parseFileVersions } from '../model/branch-changes.js';
 import { downloadAddress } from '../model/download-address.js';
@@ -97,6 +98,9 @@ export function changesOf(place) {
     // whoever comes to them meanwhile waits for this answer: a large branch takes long, and the viewer says so
     load: async ({ folder, ...asked }) => parseBranchChanges(await askViewer('/api/changes', { ...inside(folder), ...asked }, { withinMs: answerMs })),
     loadVersions: async ({ mode, folder, branch }, { commit, path, from, to }) => parseFileVersions(await askViewer('/api/changes/versions', { ...inside(folder), mode, branch, commit, path, from, to })),
+    loadBlame: async ({ folder, branch }, { path, commit, isBefore }, signal) =>
+      parseFileBlame(await askViewer('/api/changes/blame', { ...inside(folder), branch, path, commit, before: isBefore ? 1 : undefined }, { signal })),
+    loadCommit: async ({ folder }, { sha, path, oldPath }) => parseFileCommit(await askViewer('/api/changes/commit', { ...inside(folder), commit: sha, path, old: oldPath })),
     // they are kept where the folder is, which may be another computer
     mark: async ({ folder = place.kind === 'folder' ? place.id : undefined }, marks, viewed) =>
       refusalIn(await tellViewer('/api/changes/viewed', { ...(folder === undefined ? {} : { folder }), marks, viewed })) === undefined,

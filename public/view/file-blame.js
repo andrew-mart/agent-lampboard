@@ -1,10 +1,9 @@
 // @ts-check
 // Who last changed each line of the file shown, beside its code: git blame's answer as a column left of the lines'
 // numbers — for each run of lines one commit changed last, its author and when, as tall as those lines are.
-import { parseFileBlame } from '../model/blame.js';
-import { formatAgo, formatDate } from '../model/format.js';
+import { parseFileBlame, parseFileCommit } from '../model/blame.js';
 import { askViewer } from './ask-viewer.js';
-import { createBlameCard } from './blame-card.js';
+import { createBlameRuns } from './blame-runs.js';
 import { h } from './dom.js';
 import { keepLineInPlace, linePositions } from './file-wrap.js';
 
@@ -12,8 +11,8 @@ import { keepLineInPlace, linePositions } from './file-wrap.js';
  * @typedef {import('../model/blame.js').BlamedCommit} BlamedCommit
  * @typedef {import('../model/blame.js').BlamedRun} BlamedRun
  * @typedef {import('./file-links.js').FileTarget} FileTarget
- * @typedef {'shown' | 'left' | 'unanswered' | import('../model/blame.js').BlameRefusal} BlameOutcome — left: the file was
- *   left, or the blame turned off, before git answered; unanswered: the viewer did not tell; a refusal — why there is none
+ * @typedef {'shown' | 'left' | import('./blame-runs.js').NoBlame} BlameOutcome — left: the file was left, or the blame turned off,
+ *   before git answered; else why there is none
  */
 
 /** An answer that comes sooner is shown without a word that git is at work. */
@@ -30,19 +29,11 @@ export function createFileBlame({ body }, overlays) {
   let shown;
   /** The answer waited for: given up — git with it — once the file is left or the blame turned off. */
   let asking = new AbortController();
-  /** The lines whose commit is shown under the code. */
-  /** @type {HTMLElement | undefined} */
-  let chosen;
-  const card = createBlameCard({
-    onClosed: () => {
-      chosen?.classList.remove('chosen');
-      chosen = undefined;
-    },
-  }, overlays);
+  const blameRuns = createBlameRuns(overlays);
   /** The blame gone, with the file or before it. */
   const leave = () => {
     asking.abort();
-    card.hide();
+    blameRuns.hideCard();
     resizes.disconnect();
     shown?.column.remove();
     shown = undefined;
@@ -89,29 +80,9 @@ export function createFileBlame({ body }, overlays) {
   };
   /** The blame gone, the file staying: the line read keeps its place. */
   const hide = () => keepLineInPlace(body, shown?.line, leave);
-  /**
-   * Lines pressed show the commit behind them; pressed again, put it away.
-   * @param {HTMLElement} run
-   * @param {string} path
-   * @param {BlamedCommit} commit
-   */
-  const pressable = (run, path, commit) => {
-    run.addEventListener('click', () => {
-      const again = chosen === run;
-      card.hide();
-      if (again) return;
-      chosen = run;
-      run.classList.add('chosen');
-      // the commit takes the panel's bottom, where the lines may be: their author's name is always in sight with them
-      void card.show(path, commit).then(() => {
-        if (chosen === run) run.firstElementChild?.scrollIntoView({ block: 'nearest' });
-      });
-    });
-    return run;
-  };
   return {
     /** Under the code: the commit behind the lines pressed. */
-    card: card.element,
+    card: blameRuns.card,
     leave,
     hide,
     /**
@@ -130,42 +101,11 @@ export function createFileBlame({ body }, overlays) {
         hide();
         return blame === undefined ? 'unanswered' : blame.error;
       }
-      const commits = new Map(byFreshness(blame.commits).map((one) => [one.commit.sha, one]));
-      put(
-        line,
-        blame.runs.map((run) => {
-          const by = run.commit === undefined ? undefined : commits.get(run.commit);
-          return { run, element: by === undefined ? uncommittedRun(run) : pressable(committedRun(run, by), path, by.commit) };
-        }),
-      );
+      const drawn = blameRuns.drawing(blame.commits, (commit) => readCommit(path, commit));
+      put(line, blame.runs.map((run) => ({ run, element: drawn(run) })));
       return 'shown';
     },
   };
-}
-
-/**
- * How lately each commit was made among the file's: 1 for the latest, 0 for the first.
- * @param {readonly BlamedCommit[]} commits
- * @returns {{ commit: BlamedCommit, fresh: number }[]}
- */
-function byFreshness(commits) {
-  const earlier = commits.toSorted((a, b) => a.time - b.time);
-  return earlier.map((commit, index) => ({ commit, fresh: earlier.length === 1 ? 1 : index / (earlier.length - 1) }));
-}
-
-/**
- * As tall as its lines are, its colour as strong as its commit is fresh (style.css).
- * @param {BlamedRun} run
- * @param {{ commit: BlamedCommit, fresh: number }} by
- * @returns {HTMLButtonElement}
- */
-function committedRun(run, { commit, fresh }) {
-  return h('button', { className: 'blame-run', title: `${commit.subject}\n${commit.author}, ${formatDate(new Date(commit.time))}`, attrs: { type: 'button', style: `--lines: ${run.count}; --fresh: ${fresh}` } }, [h('span', { className: 'blame-author', text: commit.author }), h('span', { className: 'blame-date', text: formatAgo(commit.time, Date.now()) })]);
-}
-
-/** @param {BlamedRun} run @returns {HTMLElement} */
-function uncommittedRun(run) {
-  return h('div', { className: 'blame-run', attrs: { style: `--lines: ${run.count}` } }, [h('span', { className: 'blame-author', text: 'Not committed yet' })]);
 }
 
 /**
@@ -175,4 +115,13 @@ function uncommittedRun(run) {
  */
 async function readBlame(path, signal) {
   return parseFileBlame(await askViewer('/api/file/blame', { path }, { signal }));
+}
+
+/**
+ * @param {string} file — by the path it has now
+ * @param {BlamedCommit} commit
+ * @returns {Promise<import('../model/blame.js').FileCommit | undefined>} — none when the viewer did not answer
+ */
+async function readCommit(file, { sha, path, oldPath }) {
+  return parseFileCommit(await askViewer('/api/file/commit', { path: file, commit: sha, file: path, old: oldPath }));
 }
