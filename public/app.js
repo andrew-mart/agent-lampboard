@@ -25,6 +25,7 @@ import { createDocDock } from './view/doc-dock.js';
 import { byId, h, isByTouch, isNarrow } from './view/dom.js';
 import { createDrawers } from './view/drawers.js';
 import { watchCloseSwipe, watchEdgeSwipe, watchTableScroll } from './view/edge-swipe.js';
+import { stepEndlessAnimations } from './view/endless-animations.js';
 import { createFeedColumn } from './view/feed-column.js';
 import { createBrowserFeedHub } from './view/feed-hub.js';
 import { createFeedKeeper } from './view/feed-keeper.js';
@@ -81,6 +82,9 @@ const toldEveryMs = 60_000;
 const usageEveryMs = 60_000;
 
 // ---------- What the page stands on: its browser, its state, the viewer
+
+// before anything is drawn that blinks
+stepEndlessAnimations(window);
 
 const layout = byId('layout', HTMLElement);
 const main = byId('main', HTMLElement);
