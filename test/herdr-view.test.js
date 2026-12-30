@@ -629,6 +629,21 @@ test('A session gone on with is not given the model chosen for new ones, unless 
   ]);
 });
 
+// Claude Code takes up the model of a session it resumes, but not the effort, which would be that of its settings again
+test('A session of Claude Code is gone on with at the effort that it last answered with', async () => {
+  /** @param {import('../server/claude-model.js').LastAnswer} answer */
+  const reopenedAfter = async (answer) => {
+    const { view, typed } = await startingWithChoices({ claudeModelOf: async () => answer });
+    await view.carryOut('reopenSession', { session: closedOnes.claude });
+    return typed();
+  };
+
+  assert.deepEqual([await reopenedAfter({ model: 'claude-test', at: 1, effort: 'low' }), await reopenedAfter({ model: 'claude-test', at: 1 })], [
+    [`claude --resume ${closedOnes.claude} --effort low`],
+    [`claude --resume ${closedOnes.claude}`],
+  ]);
+});
+
 // Antigravity CLI starts in a new tab by its command, and an agy conversation goes on — reopened from the page in a tab
 // of its folder — by its id, as agy --conversation <id> does
 test('createTab_Should_StartAgy_AndReopenItsConversationByItsId', async () => {

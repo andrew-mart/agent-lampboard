@@ -856,6 +856,21 @@ test('codexPrompts_Should_TellTheLastPrompt_When_ItIsInAFileThatCameSinceTheSess
   assert.deepEqual([before, await last(id)], ['Prune the roses', 'Dig the bed']);
 });
 
+// It is typed into a shell as the session is gone on with, so what is no name of an effort is not told
+test('The last answer of a Claude Code session tells the effort that it was given at', async () => {
+  const root = tempDir('csv-effort-');
+  await mkdir(join(root, 'shop'));
+  /** @param {string} id @param {unknown} effort */
+  const answeredAt = async (id, effort) => {
+    await writeFile(join(root, 'shop', `${id}.jsonl`), `${line({ type: 'assistant', timestamp: '2026-10-31T10:00:00.000Z', effort, message: { model: 'claude-test' } })}\n`);
+    return id;
+  };
+  const ids = [await answeredAt('3f2c9a50-1111-4222-8333-944455556661', 'xhigh'), await answeredAt('3f2c9a50-1111-4222-8333-944455556662', '$(whoami)')];
+  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0 });
+
+  assert.deepEqual(await Promise.all(ids.map(async (id) => (await index.claudeModelOf(id))?.effort)), ['xhigh', undefined]);
+});
+
 // The model of a session's last answer is found however much follows the answer: service records, a screenshot of more than a
 // megabyte. It is read anew once the transcript grows. Another agent's session tells no model of Claude Code's
 test('claudeModelOf_Should_KeepLatestRealModel_WhenServiceRecordsFollow_AndRefreshWhenItChanges', async () => {

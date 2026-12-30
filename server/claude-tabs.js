@@ -142,10 +142,12 @@ export function claudeInTabs({ command, gptCommand, readRecords }, { state, sess
       if (program === undefined) return undefined;
       // quoted: zsh takes the brackets of gpt-6-sol[1m] for a pattern
       const model = throughGpt && answer !== undefined && isGptModel(answer.model) ? ['--model', `'${answer.model}'`] : [];
+      // Claude Code takes up the model of a session it resumes, but the effort is that of its settings again
+      const effort = answer?.effort === undefined ? [] : ['--effort', answer.effort];
       // its models are Claude's: through GPT there are others
       const chosen = from === undefined && !throughGpt ? startingWith(await state.startChoices.get('claude')) : [];
       return {
-        line: `${shellVariables(variables, restart.shell)}${[program, ...goingOn(from), ...model, ...chosen].join(' ')}`,
+        line: `${shellVariables(variables, restart.shell)}${[program, ...goingOn(from), ...model, ...effort, ...chosen].join(' ')}`,
         started(pane, at) {
           if (throughGpt) gptPanes.add(pane);
           if (from?.as === 'resume') launches.set(from.session, { launcher: throughGpt ? 'claude-gpt' : 'claude', at });
