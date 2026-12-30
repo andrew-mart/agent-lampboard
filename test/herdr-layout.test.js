@@ -212,6 +212,16 @@ test('parseHerdrLayout_Should_KeepWhatFitsContract_AndDropTheRest', () => {
   assert.deepEqual(parseHerdrLayout('a proxy error page'), { herdr: false, workspaces: [] });
 });
 
+// What herdr's plugins have for a tab is offered by its title and asked for by its ids: one without them is left out
+test('parseHerdrLayout_Should_KeepActionsOfPlugins', () => {
+  const sort = { plugin: 'tab-tools', action: 'sort', title: 'Sort its panes' };
+
+  assert.deepEqual([parseHerdrLayout({ herdr: true, tabActions: [{ ...sort, more: 1 }, { ...sort, title: undefined }, 7], workspaces: [] }), parseHerdrLayout({ herdr: true, tabActions: 'sort', workspaces: [] })], [
+    { herdr: true, tabActions: [sort], workspaces: [] },
+    { herdr: true, workspaces: [] },
+  ]);
+});
+
 // Whether a new tab may start agy, as the viewer tells it — agy has run on its computer; anything else is no
 test('parseHerdrLayout_Should_TellWhetherNewTabMayStartAgy', () => {
   assert.deepEqual([parseHerdrLayout({ herdr: true, agy: true, workspaces: [] }), parseHerdrLayout({ herdr: true, agy: 'yes', workspaces: [] })], [

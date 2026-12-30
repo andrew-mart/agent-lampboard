@@ -85,6 +85,9 @@ test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints',
     await run(['tab', 'create', '--workspace', 'w2', '--cwd', 'D:/dev/shop']),
     await run(['workspace', 'create', '--label', 'shop', '--cwd', 'D:/dev/shop']),
     await run(['workspace', 'move', 'w2', '3']),
+    await run(['plugin', 'actions']),
+    await run(['plugin', 'invoke', 'tab-tools', 'sort', 'w2:t3']),
+    await run(['plugin', 'logs', 'tab-tools']),
   ];
 
   assert.deepEqual(herdr.requests, [
@@ -103,6 +106,9 @@ test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints',
     { method: 'tab.create', params: { workspace_id: 'w2', cwd: 'D:/dev/shop', focus: false } },
     { method: 'workspace.create', params: { label: 'shop', cwd: 'D:/dev/shop', focus: false } },
     { method: 'workspace.move', params: { workspace_id: 'w2', insert_index: 3 } },
+    { method: 'plugin.action.list', params: {} },
+    { method: 'plugin.action.invoke', params: { plugin_id: 'tab-tools', action_id: 'sort', context: { tab_id: 'w2:t3' } } },
+    { method: 'plugin.log.list', params: { plugin_id: 'tab-tools' } },
   ]);
   assert.deepEqual(replies, [
     { ok: true, json: { result: { type: 'ok', asked: 'session.snapshot' } }, text: '' },
@@ -119,6 +125,9 @@ test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints',
     { ok: true, json: { result: { type: 'ok', asked: 'tab.create' } }, text: '' },
     { ok: true, json: { result: { type: 'ok', asked: 'workspace.create' } }, text: '' },
     { ok: true, json: { result: { type: 'ok', asked: 'workspace.move' } }, text: '' },
+    { ok: true, json: { result: { type: 'ok', asked: 'plugin.action.list' } }, text: '' },
+    { ok: true, json: { result: { type: 'ok', asked: 'plugin.action.invoke' } }, text: '' },
+    { ok: true, json: { result: { type: 'ok', asked: 'plugin.log.list' } }, text: '' },
   ]);
 });
 

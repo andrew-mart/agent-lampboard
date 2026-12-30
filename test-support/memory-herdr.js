@@ -203,6 +203,8 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
       return done;
     }),
     focusTab: onTab(() => done),
+    // no plugins in it
+    runTabAction: onTab(() => failed),
     moveTab: onTab(({ workspace: { tabs }, tab }, { place }) => moveTo(tabs, tab, place)),
     // its pane has a new id there
     moveTabToWorkspace: onTab(({ workspace: { tabs }, tab }, { workspace }) => {

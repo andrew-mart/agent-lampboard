@@ -2006,6 +2006,12 @@ button {
   outline: none;
 }
 
+.herdr-tab-item:disabled {
+  background: transparent;
+  color: var(--text-3);
+  cursor: default;
+}
+
 .herdr-tab-item .icon,
 .herdr-tab-item svg {
   width: 16px;

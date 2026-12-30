@@ -257,6 +257,8 @@ const questions = [
   ['POST /api/herdr/closeTab', { tab: 'w1:t2' }],
   ['POST /api/herdr/closeTab', { tab: 'w1:t2' }],
   ['POST /api/herdr/continueTab', { tab: 'w1:t1' }],
+  ['POST /api/herdr/runTabAction', { tab: 'w1:t1', plugin: 'tab-tools', action: 'sort' }],
+  ['POST /api/herdr/runTabAction', { tab: 'w1:t1', plugin: 'tab-tools' }],
   ['POST /api/herdr/createWorkspace', { label: 'blog', folder: '/home/ann/blog', start: 'shell', create: false }],
   ['POST /api/herdr/createWorkspace', { label: ' ', folder: '/home/ann/shop', start: 'shell', create: false }],
   ['POST /api/herdr/createWorkspace', { label: 'blog', folder: '/home/ann/blog', start: 'shell', create: true }],

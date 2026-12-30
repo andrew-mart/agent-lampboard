@@ -144,13 +144,14 @@ export const moved = {
  * The tab bar above a session of web — s1, in the tab nobody named, unless told — and what it asks of the page.
  * @param {string} [session]
  * @param {import('../public/model/herdr.js').HerdrWorkspace} [workspace]
- * @param {Told & { corner?: HTMLElement }} [told] - corner: what stands at the bar's end
+ * @param {Told & { corner?: HTMLElement, tabActions?: readonly import('../public/model/herdr.js').TabAction[] }} [told] - corner: what
+ *   stands at the bar's end; tabActions: what herdr's plugins have for a tab, nothing unless told
  */
-export function barAboveSession(session = 's1', workspace = web, { corner = document.createElement('div'), ...told } = {}) {
+export function barAboveSession(session = 's1', workspace = web, { corner = document.createElement('div'), tabActions = [], ...told } = {}) {
   const { asked, ...parts } = partsOfViews(told);
   const bar = createTabBar({ ...parts, corner }, page.overlays);
   window.document.body.append(bar.element);
-  bar.show(drawnFrom({ herdr: true, workspaces: [workspace] }, { opened: { kind: 'session', id: session } }));
+  bar.show(drawnFrom({ herdr: true, ...(tabActions.length === 0 ? {} : { tabActions }), workspaces: [workspace] }, { opened: { kind: 'session', id: session } }));
   /** @param {string} selector */
   const click = (selector) => {
     const button = bar.element.querySelector(selector);

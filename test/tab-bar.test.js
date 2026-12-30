@@ -122,6 +122,40 @@ test('tabBar_Should_DuplicateOpenTab_And_GoToItsCopy', async () => {
   );
 });
 
+// What herdr's plugins have to be done on a tab stands among the open tab's buttons, by its title. It may take the plugin
+// seconds: the button tells that it is at it, and is not pressed again. Done, the buttons are put away; why it was not done
+// is told under them in the plugin's words, or in the page's when it has none
+test('tabBar_Should_OfferActionsOfPlugins_And_TellHowTheyWent', async () => {
+  const tabActions = [{ plugin: 'tab-tools', action: 'sort', title: 'Sort its panes' }, { plugin: 'tab-tools', action: 'stamp', title: 'Stamp it' }];
+  /** @param {unknown} reply */
+  const pressed = async (reply) => {
+    /** @type {(reply: unknown) => void} */
+    let answer = () => undefined;
+    const { bar, asked, click } = barAboveSession('s3', web, { tabActions, replies: { runTabAction: () => new Promise((resolve) => (answer = resolve)) } });
+    const offered = [...bar.element.querySelectorAll('.herdr-tab-plugin')].map((button) => button.textContent);
+    click('.herdr-chip.selected');
+    click('.herdr-tab-plugin');
+    click('.herdr-tab-plugin');
+    await settled();
+    const meanwhile = bar.element.querySelector('.herdr-tab-plugin')?.textContent;
+    answer(reply);
+    await settled();
+    const after = { shown: shownIn(bar.element, '.herdr-tab-actions'), told: bar.element.querySelector('.herdr-tab-failed')?.textContent, button: bar.element.querySelector('.herdr-tab-plugin')?.textContent };
+    return { offered, asked, meanwhile, after };
+  };
+
+  const asked = [['runTabAction', { tab: 'w2:t3', plugin: 'tab-tools', action: 'sort' }]];
+  const before = { offered: ['Sort its panes', 'Stamp it'], asked, meanwhile: 'Sort its panes…' };
+  assert.deepEqual(
+    [await pressed({ ok: true }), await pressed({ ...failed, why: 'It has one pane' }), await pressed(failed)],
+    [
+      { ...before, after: { shown: false, told: undefined, button: 'Sort its panes' } },
+      { ...before, after: { shown: true, told: 'It has one pane', button: 'Sort its panes' } },
+      { ...before, after: { shown: true, told: 'Sort its panes: it was not done.', button: 'Sort its panes' } },
+    ],
+  );
+});
+
 // herdr takes a moment over what a button asks of it — a copy of the tab, its icon changed, the tab closed: a press
 // elsewhere and news of herdr's meanwhile leave the buttons, which tell when it came to nothing. The bar follows herdr
 // again then

@@ -49,7 +49,7 @@ function tabContent(tab) {
 /**
  * The tabs of the open session's or terminal's herdr workspace, above it. A second click on the open tab shows its
  * buttons: its agent's lamp can be kept lit to come back to, all its lamps turned off, its icon picked at once; it can be
- * named, duplicated, a new tab opened beside it, as "+" opens one, and closed, which stops what runs in it, so closing asks
+ * named, given to a plugin of herdr's that has something to do on a tab, duplicated, a new tab opened beside it, as "+" opens one, and closed, which stops what runs in it, so closing asks
  * first: the page then stays in the workspace, on the tab after the closed one, or before it when it was the last. The page
  * goes to a new tab, and to a copy.
  * @param {TabBarParts} parts
@@ -321,6 +321,28 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
   };
 
   /**
+   * A plugin of herdr's does on the tab what it offers, which may take it seconds: its button tells that it is at it. Not
+   * done, it is told beside the tab's buttons why, in the plugin's words when it has any.
+   * @param {HTMLButtonElement} button
+   * @param {import('../model/herdr.js').HerdrTab} tab
+   * @param {import('../model/herdr.js').TabAction} what
+   */
+  const startAction = (button, tab, { plugin, action, title }) => {
+    if (busy) return;
+    busy = true;
+    const name = button.querySelector('.herdr-tab-item-name') ?? button;
+    button.disabled = true;
+    name.textContent = `${title}…`;
+    waitInMenu(carryOut('runTabAction', { tab: tab.id, plugin, action }), (outcome) => {
+      if (outcome.ok) return finish();
+      busy = false;
+      button.disabled = false;
+      name.textContent = title;
+      tellFailed(button, whyNotDone(outcome, outcome.why ?? `${title}: it was not done.`));
+    });
+  };
+
+  /**
    * The tab's icon picked from its buttons, no naming first: the icons open under it — the emoji only, which its name in
    * herdr holds — the one picked goes ahead of the tab's name, the name kept, ✕ takes it off; one herdr does not take is
    * told beside the buttons.
@@ -403,6 +425,14 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
         key: 'F2',
         onPress: () => startNaming(workspace, tab),
       }),
+      ...(given?.lit.tabActions ?? []).map((what) => menuItem({
+        className: 'herdr-tab-plugin',
+        glyph: icon('wand'),
+        name: what.title,
+        label: what.title,
+        title: `${what.title}: ${what.plugin}, a plugin of herdr's`,
+        onPress: (item) => startAction(item, tab, what),
+      })),
       menuItem({
         className: 'herdr-tab-duplicate',
         glyph: icon('duplicate'),
@@ -453,7 +483,7 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
       if (busy) return;
       const { lit, opened, seen } = now;
       const place = opened === undefined ? undefined : placeOf(lit, opened);
-      const look = JSON.stringify([place?.workspace, place?.tab.id, [...seen]]);
+      const look = JSON.stringify([place?.workspace, place?.tab.id, [...seen], lit.tabActions]);
       if (look === shown) return showAges(now);
       shown = look;
       element.hidden = place === undefined;

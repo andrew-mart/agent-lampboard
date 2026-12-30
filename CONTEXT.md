@@ -84,7 +84,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
   For the page it is a line in each `Record<Agent, …>` of `public/`, such as `public/model/box-offers.js` and `public/model/feed-traits.js`.
   Once its name is in `Agent` of `public/model/composer.js`, the type check asks for all of this but the files. No check asks for the two places
   where the page reads the name: `agentOfSession` in `public/model/herdr.js`, `sessionOf` in `public/model/session-list.js`.
-- **herdr**: `server/herdr-view.js` tells what herdr shows (`layout`) and carries out the page's commands to it (`carryOut`). `server/terminal.js` has a pane's terminal for the page.
+- **herdr**: `server/herdr-view.js` tells what herdr shows (`layout`) and carries out the page's commands to it (`carryOut`). `server/plugin-actions.js` has what its plugins do on a tab. `server/terminal.js` has a pane's terminal for the page.
 - **Transcripts**: `server/sessions.js` (`createSessionIndex`) finds sessions and their files, `server/transcripts.js` (`createTranscripts`) reads what is in one.
   `server/stream.js` (`streamTranscript`) sends a feed and what is added to it, `server/branch.js` tells what was rewound.
 - **What is kept**: `server/state-file.js` (`createStateFile`) keeps a value in a JSON file: `read`, `change`. `server/viewer-state.js` (`openViewerState`) lists all that is kept.

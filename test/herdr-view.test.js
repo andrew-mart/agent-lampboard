@@ -871,6 +871,61 @@ test('focusTab_Should_TakeHerdrToTab_And_TellWhatWasNotDone', async () => {
   assert.deepEqual({ outcomes, changes: herdr.changes }, { outcomes: [{ ok: true }, { ok: false, error: 'failed' }], changes: ['tab focus w2:t2'] });
 });
 
+/**
+ * herdr whose plugins have these actions; what is run of them is recorded, and is over at the second look at its log.
+ * @param {readonly object[]} actions
+ * @param {{ exit?: number, stderr?: string }} [ends]
+ */
+function herdrWithPlugins(actions, { exit = 0, stderr = '' } = {}) {
+  const tabs = tabsHerdr();
+  /** @type {string[]} */
+  const ran = [];
+  let looks = 0;
+  /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
+  const run = async (args) => {
+    if (args[0] !== 'plugin') return tabs.run(args);
+    /** @param {object} result @returns {import('../server/composer.js').HerdrReply} */
+    const told = (result) => ({ ok: true, json: { result }, text: '' });
+    if (args[1] === 'actions') return told({ type: 'plugin_action_list', actions });
+    if (args[1] === 'logs') return told({ logs: [{ log_id: 'log-1', status: 'failed', exit_code: 9 }, { log_id: 'log-2', ...(looks++ === 0 ? { status: 'running' } : { status: exit === 0 ? 'succeeded' : 'failed', exit_code: exit, stderr }) }] });
+    ran.push(args.slice(2).join(' '));
+    return told({ type: 'plugin_action_invoked', log: { log_id: 'log-2', status: 'running' } });
+  };
+  return { herdr: { run, changes: tabs.changes }, ran };
+}
+
+const sortTabs = { plugin_id: 'tab-tools', action_id: 'sort', title: 'Sort its panes', contexts: ['pane', 'tab'], platforms: ['windows', 'linux', 'macos'] };
+
+// herdr's plugins may have actions for a tab: the page is told those that run on this computer, for the tab's menu
+test('layout_Should_TellActionsPluginsHaveForTab', async () => {
+  const { herdr } = herdrWithPlugins([
+    sortTabs,
+    { plugin_id: 'tab-tools', action_id: 'stamp', title: 'Stamp it', contexts: ['tab'], platforms: null },
+    { plugin_id: 'tab-tools', action_id: 'sort-amiga', title: 'Sort its panes', contexts: ['tab'], platforms: ['amiga'] },
+    { plugin_id: 'viewer', action_id: 'open', title: 'Open the viewer', contexts: ['workspace'] },
+    { plugin_id: 'viewer', action_id: 'ping', title: 'Ping' },
+  ]);
+
+  assert.deepEqual((await (await tabsView(herdr)).layout()).tabActions, [{ plugin: 'tab-tools', action: 'sort', title: 'Sort its panes' }, { plugin: 'tab-tools', action: 'stamp', title: 'Stamp it' }]);
+  assert.equal((await (await tabsView(tabsHerdr())).layout()).tabActions, undefined);
+});
+
+// herdr runs an action beside, and tells in its log how that ended: the page hears once it is over, and why it failed in the
+// plugin's own words. What is not an action for a tab is not run
+test('runTabAction_Should_WaitForItsEnd_AndTellWhyItFailed', async () => {
+  const done = herdrWithPlugins([sortTabs]);
+  const failing = herdrWithPlugins([sortTabs], { exit: 1, stderr: 'Nothing to sort:\n  it has one pane\n' });
+  const asked = { tab: 'w2:t2', plugin: 'tab-tools', action: 'sort' };
+
+  const outcomes = [
+    await (await tabsView(done.herdr)).carryOut('runTabAction', asked),
+    await (await tabsView(failing.herdr)).carryOut('runTabAction', asked),
+    await (await tabsView(done.herdr)).carryOut('runTabAction', { ...asked, action: 'wipe' }),
+  ];
+
+  assert.deepEqual({ outcomes, ran: done.ran }, { outcomes: [{ ok: true }, { ok: false, error: 'failed', why: 'Nothing to sort: it has one pane' }, { ok: false, error: 'failed' }], ran: ['tab-tools sort w2:t2'] });
+});
+
 // A name of nothing but spaces is not sent; what herdr refuses is told, and the page keeps the tabs as they are
 test('renameTab_And_closeTab_Should_TellWhatWasNotDone', async () => {
   const quiet = tabsHerdr();

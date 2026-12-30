@@ -35,6 +35,7 @@ const launchers = /** @type {const} */ (['as-it-ran', 'claude', 'claude-gpt']);
  * @typedef {{ ok: true, target: string } | NotDone<'empty' | 'no-folder' | 'not-created'>} NewWorkspace — target: its first
  *   pane's page address; not-created: its folder could not be made
  * @typedef {{ from: string, to: string }} PaneMoved — a pane's id before, and the new one herdr gave it
+ * @typedef {{ ok: true } | (NotDone & { why?: string })} TabActed — why: what the plugin says of its failure
  * @typedef {{ ok: true, panes: readonly PaneMoved[] } | NotDone} TabMoved — panes: the tab's, but for those herdr told no new
  *   id of
  */
@@ -122,6 +123,8 @@ const commands = {
   duplicateTab: command({ tab: tabId }, newTab),
   // one with nothing running in it goes on with its conversation
   continueTab: command({ tab: tabId }, done),
+  // what a plugin of herdr's has to be done on it: over once that has ended
+  runTabAction: command({ tab: tabId, plugin: text, action: text }, tabActed),
 
   // create: its folder too, when it is not there
   createWorkspace: command({ label: text, folder: text, start: oneOf(tabStarts), create: flag }, newWorkspace),
@@ -236,6 +239,13 @@ function tabMoved(json) {
   const panes = [];
   for (const { from, to } of json.panes.filter(isRecord)) if (typeof from === 'string' && typeof to === 'string') panes.push({ from, to });
   return { ok: true, panes };
+}
+
+/** @param {unknown} json @returns {TabActed} */
+function tabActed(json) {
+  if (isRecord(json) && json.ok === true) return { ok: true };
+  const why = isRecord(json) ? textOf(json.why) : undefined;
+  return { ...notDone(json, []), ...(why === undefined ? {} : { why }) };
 }
 
 /**

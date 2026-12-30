@@ -186,6 +186,7 @@ function socketCall(args) {
   if (subject === 'tab') return tabCall(command, rest);
   if (subject === 'workspace' && command === 'create') return workspaceCreateCall(rest);
   if (subject === 'workspace' && command === 'move') return workspaceMoveCall(rest);
+  if (subject === 'plugin') return pluginCall(command, rest);
   if (subject !== 'pane') return undefined;
   const [pane, ...more] = rest;
   switch (command) {
@@ -225,6 +226,21 @@ function tabCall(command, rest) {
   // herdr's program has no move: the socket alone moves a tab
   if (command === 'move' && label !== undefined && /^\d+$/.test(label)) return { method: 'tab.move', params: { tab_id: tab, insert_index: Number(label) } };
   if (command === 'close' && label === undefined) return { method: 'tab.close', params: { tab_id: tab } };
+  return undefined;
+}
+
+/**
+ * What plugins have to be done, one of those done on a tab, and how that went: the viewer's own commands. herdr's program
+ * runs an action where its user is, not on a tab told to it.
+ * @param {string | undefined} command
+ * @param {readonly string[]} rest — for invoke, the plugin, its action and the tab; for logs, the plugin
+ * @returns {{ method: string, params: Record<string, unknown> } | undefined}
+ */
+function pluginCall(command, rest) {
+  const [plugin, action, tab, ...more] = rest;
+  if (command === 'actions' && plugin === undefined) return { method: 'plugin.action.list', params: {} };
+  if (command === 'invoke' && tab !== undefined && more.length === 0) return { method: 'plugin.action.invoke', params: { plugin_id: plugin, action_id: action, context: { tab_id: tab } } };
+  if (command === 'logs' && plugin !== undefined && action === undefined) return { method: 'plugin.log.list', params: { plugin_id: plugin } };
   return undefined;
 }
 

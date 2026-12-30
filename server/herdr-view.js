@@ -15,6 +15,7 @@ import { folderKey } from './folders.js';
 import { movedTo, openedWith, succeeded } from './herdr.js';
 import { paneShell } from './pane-shell.js';
 import { createPaneTurns } from './pane-turns.js';
+import { createPluginActions } from './plugin-actions.js';
 import { createSessionPanes } from './session-panes.js';
 import { acceptTrust } from './trust.js';
 import { tabToContinue } from '../public/model/history.js';
@@ -129,6 +130,7 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
   const isOffered = (start) => agents.some(({ launchers }) => launchers.includes(start));
   const sessionPanes = createSessionPanes({ herdr, agents, refreshMs });
   const panes = createPaneTurns(sessionPanes);
+  const pluginActions = createPluginActions(herdr);
   /** @param {string | undefined} name — as herdr names it; none for a shell, or an agent the viewer knows nothing of */
   const agentNamed = (name) => agents.find((agent) => agent.name === name);
 
@@ -376,6 +378,8 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
     async closeTab({ tab }) {
       return changed(await herdr(['tab', 'close', tab]));
     },
+    /** Has a plugin of herdr's do on a tab what it offers for one. */
+    runTabAction: pluginActions.run,
     /** Takes herdr to a tab — its workspace with it — as a click on it in herdr would. */
     async focusTab({ tab }) {
       return changed(await herdr(['tab', 'focus', tab]));
@@ -692,6 +696,7 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       if (view === undefined) return { herdr: false, workspaces: [] };
       const titles = await titlesOf(view, readSessions);
       const recent = await state.recentIcons.all();
+      const tabActions = await pluginActions.forTabs();
       return {
         herdr: true,
         ...(isOffered('claude-gpt') ? { claudeGpt: true } : {}),
@@ -699,6 +704,7 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
         ...(restart.env.length === 0 ? {} : { restartEnv: restart.env.map(({ name, value }) => `${name}=${value}`) }),
         ...(recent.length === 0 ? {} : { recentIcons: recent }),
         ...(view.groups.length === 0 ? {} : { groups: view.groups.map((group) => group.name) }),
+        ...(tabActions.length === 0 ? {} : { tabActions }),
         workspaces: layoutOf(view, titles),
       };
     },

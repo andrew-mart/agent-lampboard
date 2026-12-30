@@ -29,11 +29,12 @@ import { splitTabIcon } from './tab-icon.js';
  *   keep it open out of the way (server/viewer-state.js); group: the name of the group it is listed in
  *   (workspace-groups.js), none: in no group; groupHidden: of a group the lists leave out now, the page's own mark
  *   (group-filter.js: markHiddenGroups)
- * @typedef {{ herdr: boolean, claudeGpt?: true, agy?: true, restartEnv?: readonly string[], recentIcons?: readonly string[], groups?: readonly string[], workspaces: readonly HerdrWorkspace[] }} HerdrLayout — herdr: whether it answers;
+ * @typedef {{ herdr: boolean, claudeGpt?: true, agy?: true, restartEnv?: readonly string[], recentIcons?: readonly string[], groups?: readonly string[], tabActions?: readonly TabAction[], workspaces: readonly HerdrWorkspace[] }} HerdrLayout — herdr: whether it answers;
  *   agy: a new tab may start Antigravity CLI — it has run on the viewer's computer; restartEnv: the variables a session
  *   restarted from the page starts with, each NAME=VALUE, none when there are none; recentIcons: the icons put on tabs
  *   and workspaces last, the latest first (model/recent-icons.js), none before any; groups: the workspaces' groups by
- *   name, in their order, none before any
+ *   name, in their order, none before any; tabActions: what herdr's plugins have to be done on a tab, none when nothing
+ * @typedef {{ plugin: string, action: string, title: string }} TabAction — by their ids in herdr (server/plugin-actions.js)
  * @typedef {'lamps' | 'activity'} SessionOrder — the sessions with their lamp lit first, or by the latest change alone
  * @typedef {{ kind: 'session', id: string } | { kind: 'pane', id: string }} Opened — what the page shows: a session's
  *   feed, or a pane's terminal
@@ -164,9 +165,15 @@ export function parseHerdrLayout(json) {
   const restartEnv = Array.isArray(json.restartEnv) ? json.restartEnv.filter((variable) => typeof variable === 'string') : [];
   const recentIcons = Array.isArray(json.recentIcons) ? json.recentIcons.filter((icon) => typeof icon === 'string' && parseIcon(icon) !== undefined) : [];
   const groups = Array.isArray(json.groups) ? json.groups.filter((name) => typeof name === 'string') : [];
+  const tabActions = Array.isArray(json.tabActions) ? json.tabActions.filter(isRecord).flatMap(parseTabAction) : [];
   /** @type {{ agy?: true }} */
   const agy = json.agy === true ? { agy: true } : {};
-  return { herdr: true, ...(json.claudeGpt === true ? { claudeGpt: /** @type {const} */ (true) } : {}), ...agy, ...(restartEnv.length === 0 ? {} : { restartEnv }), ...(recentIcons.length === 0 ? {} : { recentIcons }), ...(groups.length === 0 ? {} : { groups }), workspaces: json.workspaces.filter(isRecord).flatMap((raw) => parseWorkspace(raw, groups)) };
+  return { herdr: true, ...(json.claudeGpt === true ? { claudeGpt: /** @type {const} */ (true) } : {}), ...agy, ...(restartEnv.length === 0 ? {} : { restartEnv }), ...(recentIcons.length === 0 ? {} : { recentIcons }), ...(groups.length === 0 ? {} : { groups }), ...(tabActions.length === 0 ? {} : { tabActions }), workspaces: json.workspaces.filter(isRecord).flatMap((raw) => parseWorkspace(raw, groups)) };
+}
+
+/** @param {Record<string, unknown>} raw @returns {TabAction[]} — none when it does not fit the contract */
+function parseTabAction({ plugin, action, title }) {
+  return typeof plugin === 'string' && typeof action === 'string' && typeof title === 'string' ? [{ plugin, action, title }] : [];
 }
 
 const statuses = /** @type {const} */ (['idle', 'working', 'blocked', 'done', 'unknown']);

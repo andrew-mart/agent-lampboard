@@ -15,6 +15,7 @@ const commands = {
   createTab: { tab: 'w1:t2', start: 'claude-gpt' },
   duplicateTab: { tab: 'w1:t2' },
   continueTab: { tab: 'w1:t2' },
+  runTabAction: { tab: 'w1:t2', plugin: 'tab-tools', action: 'sort' },
   createWorkspace: { label: 'notes', folder: '~/notes', start: 'shell', create: false },
   renameWorkspace: { workspace: 'w1', label: 'shop' },
   setWorkspaceIcon: { workspace: 'w1', icon: 'lucide:wallet@green' },
@@ -162,6 +163,13 @@ test('A command is done or not, a name left blank told apart; one that nothing i
 
   assert.deepEqual([...told, { ok: true, more: 'x' }].map((json) => readReply('renameTab', json)), [...told, { ok: true }]);
   assert.deepEqual(toldByOthers('renameTab'), notDoneOrUnheardOf);
+});
+
+test('What a plugin did on a tab is done, or not for a reason that the plugin tells', () => {
+  const told = [{ ok: true }, { ok: false, error: 'failed', why: 'It has one pane' }];
+
+  assert.deepEqual([...told, { ok: false, error: 'failed', why: 7 }].map((json) => readReply('runTabAction', json)), [...told, failed]);
+  assert.deepEqual(toldByOthers('runTabAction'), notDoneOrUnheardOf);
 });
 
 for (const name of /** @type {const} */ (['createTab', 'duplicateTab', 'reopenSession']))
