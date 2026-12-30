@@ -35,6 +35,14 @@ test('fileBlame_Should_TellWhichCommitChangedEachLineLast', async () => {
   ]);
 });
 
+test('Lines of one commit are one run though a line that stood between them was taken out since: git tells them apart', async () => {
+  const repo = await gitRepo();
+  await repo.commit({ 'cart.js': 'one\ntwo\nthree\nfour\n' }, 'Add the cart', { at: '2026-03-01T10:00:00Z' });
+  await repo.commit({ 'cart.js': 'one\nthree\nfour\n' }, 'Drop two');
+
+  assert.deepEqual(told(await fileBlame(join(repo.dir, 'cart.js'), { home })), ['1+3 Ann, 2026-03-01T10:00:00.000Z: Add the cart']);
+});
+
 // What was changed since the last commit is nobody's yet: its lines name no commit
 test('fileBlame_Should_NameNoCommit_ForLinesNotCommittedYet', async () => {
   const repo = await gitRepo();

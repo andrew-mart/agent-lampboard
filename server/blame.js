@@ -53,7 +53,22 @@ function readBlame(out) {
     if (made && !commits.has(sha)) commits.set(sha, commitOf(sha, facts));
   }
   // git tells the runs as it finds their commits
-  return { commits: [...commits.values()], runs: runs.toSorted((a, b) => a.line - b.line) };
+  return { commits: [...commits.values()], runs: joined(runs.toSorted((a, b) => a.line - b.line)) };
+}
+
+/**
+ * Neighbours of one commit made one run: git tells them as two where a line between them was taken out since.
+ * @param {readonly BlamedRun[]} runs — all lines of the file, in order
+ */
+function joined(runs) {
+  /** @type {BlamedRun[]} */
+  const joint = [];
+  for (const run of runs) {
+    const last = joint.at(-1);
+    if (last !== undefined && last.commit === run.commit) joint[joint.length - 1] = { ...last, count: last.count + run.count };
+    else joint.push(run);
+  }
+  return joint;
 }
 
 /**
