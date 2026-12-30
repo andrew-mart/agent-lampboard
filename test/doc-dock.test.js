@@ -13,8 +13,8 @@ const { createDocDock } = await import('../public/view/doc-dock.js');
 test('docDock_Should_ShowDocumentsPutAway_ButTheOneShown_AsCardsToOpenOrClose', () => {
   /** @type {import('../public/view/file-panel.js').DocShown[]} */
   let kept = [
-    { key: 'file:D:/dev/shop/src/limits.ts', kind: 'file', name: 'limits.ts' },
-    { key: 'note:n3', kind: 'note', name: 'Plan for the week' },
+    { key: 'file:D:/dev/shop/src/limits.ts', kind: 'file', name: 'limits.ts', isReading: false },
+    { key: 'note:n3', kind: 'note', name: 'Plan for the week', isReading: false },
   ];
   /** @type {string[][]} */
   const asked = [];
@@ -34,7 +34,7 @@ test('docDock_Should_ShowDocumentsPutAway_ButTheOneShown_AsCardsToOpenOrClose', 
   press('.doc-card-close', 0);
   dock.show(['note:n3']);
   const besideShown = { shown: !dock.element.hidden, cards: cards() };
-  kept = [{ key: 'note:n3', kind: 'note', name: 'Plan for the week' }];
+  kept = [{ key: 'note:n3', kind: 'note', name: 'Plan for the week', isReading: false }];
   dock.show(['note:n3']);
   const onlyShown = dock.element.hidden;
   kept = [];
@@ -55,17 +55,24 @@ test('docDock_Should_ShowDocumentsPutAway_ButTheOneShown_AsCardsToOpenOrClose', 
   );
 });
 
-test("The card of a branch's changes has the sign of a branch, whatever file the branch's name is like", () => {
+test("The card of a branch's changes says that they are being read, and then has the branch's name with the sign of a branch, whatever file the name is like", () => {
+  let changes = { name: 'Branch changes', isReading: true };
   const dock = createDocDock({
-    docs: () => [{ key: 'changes:session:s1', kind: 'changes', name: 'fix/limits.ts' }],
+    docs: () => [{ key: 'changes:session:s1', kind: 'changes', ...changes }],
     open: () => undefined,
     close: () => undefined,
     iconOf: () => Object.assign(window.document.createElement('span'), { className: 'file-icon' }),
   });
-  dock.show([]);
-  const card = dock.element.querySelector('.doc-card');
+  /** What the card says, and by which sign. */
+  const card = () => {
+    dock.show([]);
+    const signs = ['.doc-card-reading', '.file-icon', '.doc-card-open .icon'].filter((sign) => dock.element.querySelector(sign) !== null);
+    return [dock.element.querySelector('.doc-card')?.textContent, ...signs];
+  };
+  const meanwhile = card();
+  changes = { name: 'fix/limits.ts', isReading: false };
 
-  assert.deepEqual([card?.textContent, card?.querySelector('.file-icon') === null, card?.querySelector('.doc-card-open .icon') !== null], ['fix/limits.ts', true, true]);
+  assert.deepEqual({ meanwhile, read: card() }, { meanwhile: ['Reading the branch…', '.doc-card-reading'], read: ['fix/limits.ts', '.doc-card-open .icon'] });
 });
 
 // Cards that do not fit scroll sideways under the mouse wheel — their scrollbar is hidden; cards that fit leave the wheel
@@ -74,7 +81,7 @@ test('docDock_Should_ScrollCardsSideways_WithMouseWheel_WhenTheyDoNotFit', () =>
   /** @param {number} scrollWidth */
   const wheelOver = (scrollWidth) => {
     const dock = createDocDock({
-      docs: () => [{ key: 'file:D:/dev/shop/src/limits.ts', kind: 'file', name: 'limits.ts' }],
+      docs: () => [{ key: 'file:D:/dev/shop/src/limits.ts', kind: 'file', name: 'limits.ts', isReading: false }],
       open: () => undefined,
       close: () => undefined,
       iconOf: () => window.document.createElement('span'),

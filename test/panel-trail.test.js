@@ -196,7 +196,8 @@ test("A branch's changes put away open again with the change that was shown, whe
   trail.putAway();
   const [doc] = trail.docs();
   assert.ok(doc?.kind === 'changes' && doc.list !== undefined && doc.picked !== undefined);
-  trail.open({ kind: 'list', list: doc.list }, { kind: 'change', change: doc.picked, place: doc.place });
+  trail.open({ kind: 'list', list: doc.list });
+  trail.pick({ kind: 'change', change: doc.picked, place: doc.place });
   const opened = [path(), place(trail)];
   trail.back();
 
@@ -707,6 +708,31 @@ test('The browser keeps the changes of a branch with the file and the place they
 
   const doc = { key: 'changes:s1', kind: 'changes', name: 'feat', of: 's1', path: 'a.js', place: { view: 'document', scrollTop: 120 } };
   assert.deepEqual({ kept, read, later: Array.isArray(after.store.docs) && after.store.docs[1] }, { kept: [doc], read: [['changes:s1', 'feat', 'a.js', 120]], later: doc });
+});
+
+// Each page of one browser writes them in the same place, and the browser is to open them as they are on the page used last
+test('A document shown again is written down, though it is as it was before: another page may have written others since', () => {
+  const { trail, store } = trailOf();
+  trail.open(file('a.md'));
+  trail.putAway();
+  store.docs = [];
+  trail.open(file('a.md'));
+
+  assert.deepEqual(trailOf(store.docs).trail.docs().map((doc) => doc.key), ['file:a.md']);
+});
+
+test('A document that has another name by now is kept by the browser under that, as soon as it is told, and only then', () => {
+  let name = 'Branch changes';
+  const { trail, store } = trailOf();
+  trail.open({ kind: 'list', list: { name: () => 'Branch changes', beside: true, asDocument: { of: 's1', name: () => name } } });
+  trail.putAway();
+  const before = store.writes;
+  trail.noteNames();
+  name = 'feat';
+  trail.noteNames();
+  trail.noteNames();
+
+  assert.deepEqual([trailOf(store.docs).trail.docs().map((doc) => doc.name), store.writes - before], [['feat'], 1]);
 });
 
 test('What the browser kept that is no document is left out, and a place that is none with it', () => {

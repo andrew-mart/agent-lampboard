@@ -135,6 +135,7 @@ export function createChangesView({ source, openChange, openTree, iconOf }) {
     key: source.key,
     review,
     reload: review.reload,
+    read: review.read,
     /** The branch and what its changes are counted from, for the panel's head. */
     summary: () => {
       const changes = found();

@@ -105,8 +105,8 @@ import { createResizer, restoreWidth } from './resizer.js';
  * @typedef {{ path?: string | undefined, place?: ReadingPlace | undefined }} ChangesLeft — at which file a branch's changes were left, and
  *   where in it; with no file, where in their list
  * @typedef {import('./panel-trail.js').ReadingPlace} ReadingPlace
- * @typedef {{ key: string, kind: 'file' | 'note' | 'changes', name: string }} DocShown — a document the panel holds: a file, by its
- *   path; a note, by its id; a branch's changes, by what they are of
+ * @typedef {{ key: string, kind: 'file' | 'note' | 'changes', name: string, isReading: boolean }} DocShown — a document the panel
+ *   holds: a file, by its path; a note, by its id; a branch's changes, by what they are of. isReading: there is nothing of these yet
  * @typedef {import('./file-links.js').FileTarget} FileTarget
  * @typedef {import('../model/name-lookup.js').NameIntent} NameIntent
  * @typedef {import('../model/name-lookup.js').NamePlace} NamePlace
@@ -189,7 +189,8 @@ const folderOrderKey = 'viewer.folderOrder';
  * @property {HTMLElement} panel
  * @property {HTMLElement} layout
  * @property {() => void} onOpen — something is opened in it from outside: what covers it on a phone makes way
- * @property {() => void} onDocs — its documents changed, or it was opened or put away: the dock under the feed drawn anew
+ * @property {() => void} onDocs — its documents changed, one of them by itself too, or it was opened or put away: the dock under the
+ *   feed drawn anew
  * @property {(id: string, session: string) => void} openKeptNote — a note kept, opened again by the page: it shows it in
  *   the panel
  * @property {(of: string) => import('./changes-view.js').ChangesSource | undefined} changes — a branch's changes kept over a reload,
@@ -419,15 +420,17 @@ export function createFilePanel(parts, overlays) {
   /**
    * A list read again; its title and summary with it, if it is one shown.
    * @param {ShownList} list
+   * @param {() => Promise<void>} [how]
    */
-  const read = async (list) => {
-    await list.reload();
+  const read = async (list, how = list.reload) => {
+    await how();
     for (const leaf of leaves) leaf.listRead(list);
   };
   /** Whether a list is shown, put away as a note is, or one Back leads to. @param {ShownList} list */
   const holds = ({ element }) => trail.lists().some((list) => list.element === element);
   /**
-   * Takes one of the trail's ways to a step. A list come to so is read anew; gone back to, it is as it was left.
+   * Takes one of the trail's ways to a step. A list come to so is read anew, though a branch's changes only if they are not being read
+   * already: that takes seconds. Gone back to, it is as it was left.
    * @template {Step} S
    * @param {(step: S) => void} way
    * @param {S} step
@@ -435,7 +438,7 @@ export function createFilePanel(parts, overlays) {
    */
   const go = async (way, step) => {
     way(step);
-    if (step.kind === 'list' || step.kind === 'note') await read(step.list);
+    if (step.kind === 'list' || step.kind === 'note') await read(step.list, step.list.changes?.read);
   };
   const goBack = () => {
     const { shown } = trail.now();
@@ -567,10 +570,10 @@ export function createFilePanel(parts, overlays) {
     trail.jump({ kind: 'list', list: { ...filesListing(files, 'Back to what was found'), onBack } }, gone);
   };
 
-  /** Shows something opened from outside the panel. @param {Step} step @param {ChangeStep} [picked] - the one that a list of changes opens with */
-  const open = (step, picked) => {
+  /** Shows something opened from outside the panel. @param {Step} step */
+  const open = (step) => {
     onOpen();
-    return go((/** @type {Step} */ opened) => trail.open(opened, picked), step);
+    return go(trail.open, step);
   };
   /** What a branch changed, as it was left if it was shown last or is kept. @param {import('./changes-view.js').ChangesSource} source */
   const changesOf = (source) => {
@@ -583,6 +586,11 @@ export function createFilePanel(parts, overlays) {
       openTree: (tree) => showTree(source, tree),
       iconOf,
     });
+    // put away, they are read on: their card tells when they are there, and has the branch's name then
+    view.review.watch(() => {
+      trail.noteNames();
+      onDocs();
+    });
     return view;
   };
   /** @param {import('./changes-view.js').ChangesView} of @param {string} path @param {ReadingPlace} [place] @returns {ChangeStep} */
@@ -593,7 +601,8 @@ export function createFilePanel(parts, overlays) {
     return { kind: 'list', list: { ...list, beside: true, changes, asDocument: { of: changes.key, name: () => changes.changes()?.branch ?? list.name() } }, place };
   };
   /**
-   * A branch's changes: their list read anew, and then what was changed in one of the files.
+   * A branch's changes: their list, read anew unless it is being read, and what was changed in one of the files as soon as the list has
+   * that: at once, if it was read before, or while the panel was put away.
    * @param {(step: Step) => Promise<void>} way — to the list, once it is read
    * @param {import('./changes-view.js').ChangesView} changes
    * @param {ChangesLeft} [left]
@@ -601,15 +610,17 @@ export function createFilePanel(parts, overlays) {
   const goToChanges = (way, changes, { path, place } = {}) => {
     changesShown = changes;
     const read = way(changesStep(changes, path === undefined ? place : undefined));
-    const { shown } = trail.now();
-    void read.then(() => {
-      // the reader went on meanwhile
-      if (trail.now().shown?.visit !== shown?.visit) return;
+    const { shown: list } = trail.now();
+    const goOn = () => {
+      // a file is there already, or the reader went on to something else
+      if (trail.now().shown?.visit !== list?.visit) return;
       if (path !== undefined && changes.file(path) !== undefined) return trail.pick(changeStep(changes, path, place));
       // where there is room beside the list, with one of the files to begin with
       const first = panel.getBoundingClientRect().width >= widthForChange ? changes.begin() : undefined;
       if (first !== undefined) trail.pick(changeStep(changes, first));
-    });
+    };
+    goOn();
+    void read.then(goOn);
   };
   /** @param {import('./changes-view.js').ChangesSource} source @param {import('../model/work-trees.js').WorkTree} tree — of those that are worked in there */
   const showTree = (source, tree) => {
@@ -617,19 +628,8 @@ export function createFilePanel(parts, overlays) {
     changes.review.choose(tree);
     goToChanges(open, changes);
   };
-  /**
-   * A branch's changes put away, shown as they were left, and read anew: the branch may have gone on.
-   * @param {ChangesPutAway} doc
-   * @param {import('./changes-view.js').ChangesView} changes — those
-   */
-  const reopenChanges = (doc, changes) => {
-    const { place } = doc;
-    const path = doc.list === undefined ? doc.path : doc.picked?.path;
-    // on a page opened anew the list has nothing yet: the file is shown once it is read
-    if (path === undefined || changes.file(path) === undefined) return goToChanges(open, changes, { path, place });
-    changesShown = changes;
-    void open(changesStep(changes), changeStep(changes, path, place));
-  };
+  /** Where a branch's changes were when they were put away. @param {ChangesPutAway} doc @returns {ChangesLeft} */
+  const leftAt = (doc) => ({ path: doc.list === undefined ? doc.path : doc.picked?.path, place: doc.place });
   /** @type {FilePanel} */
   const api = {
     open: (target) => void open(stepTo(target)),
@@ -641,8 +641,8 @@ export function createFilePanel(parts, overlays) {
       if (tree !== undefined) return showTree(source, tree);
       const changes = changesOf(source);
       const kept = trail.docs().find((doc) => doc.kind === 'changes' && doc.of === source.key);
-      if (kept?.kind === 'changes' && kept.key !== trail.now().doc) reopenChanges(kept, changes);
-      else goToChanges(open, changes);
+      const isPutAway = kept?.kind === 'changes' && kept.key !== trail.now().doc;
+      goToChanges(open, changes, isPutAway ? leftAt(kept) : undefined);
     },
     showHistory: (history) => void open(listStep(history, { name: 'History', icon: 'history', back: 'Back to the history' })),
     showNotesHistory: (history) => void open(listStep(history, { name: 'Notes history', icon: 'history', back: 'Back to the notes history' })),
@@ -667,7 +667,7 @@ export function createFilePanel(parts, overlays) {
       api.showDoc(latest.key);
       return true;
     },
-    docs: trail.docs,
+    docs: () => trail.docs().map((doc) => ({ key: doc.key, kind: doc.kind, name: doc.name, isReading: doc.kind === 'changes' && doc.list?.changes?.review.answer() === 'unread' })),
     shownDocs: () => trail.now().docs,
     showDoc(key) {
       const doc = trail.docs().find((one) => one.key === key);
@@ -678,7 +678,7 @@ export function createFilePanel(parts, overlays) {
         // kept from before a reload: they are asked for again
         const source = doc.list === undefined ? parts.changes(doc.of) : undefined;
         const changes = doc.list?.changes ?? (source && changesOf(source));
-        return changes === undefined ? trail.forget(key) : reopenChanges(doc, changes);
+        return changes === undefined ? trail.forget(key) : goToChanges(open, changes, leftAt(doc));
       }
       if (doc.kind !== 'note' || doc.list !== undefined) return void open(doc);
       // kept from before a reload: the page opens it, in the session it was opened from, and shows it here once it is read

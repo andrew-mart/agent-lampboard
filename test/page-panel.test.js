@@ -232,6 +232,26 @@ test("A review is put away as a window is: it stands under the feed by the branc
   assert.deepEqual({ away, anew, opened, closed: where() }, { away: put, anew: put, opened: { panel: ['rate.ts'], isWhole: true, cards: [] }, closed: { ...put, cards: [] } });
 });
 
+test('A review put away as the branch is being read is read on, and asked for once: its card says so, and then has the name of the branch, on a page opened anew too', async (t) => {
+  const page = await openPage(t, { sessions: [limits] }, { at: `#/${limits.id}` });
+  page.viewer.answers('GET /api/changes', { ok: true, root: limits.cwd, branch: 'feat/limits', isCheckedOut: true, mode: 'own', starts: [], base: { name: 'main', sha: 'a'.repeat(40), how: 'made-from' }, commits: [], files: [], branches: [], viewed: [] });
+  page.viewer.hold('GET /api/changes');
+  const cards = () => page.texts('.doc-card');
+  const putAway = () => page.press('Put away (Esc): kept under the feed, to open again');
+
+  await page.press("The branch's changes");
+  await putAway();
+  const reading = cards();
+  await page.press('Open Branch changes');
+  await putAway();
+  const asked = page.viewer.asked('GET /api/changes').length;
+  await page.viewer.release('GET /api/changes');
+  const read = cards();
+  await page.reload();
+
+  assert.deepEqual({ reading, asked, read, anew: cards() }, { reading: ['Reading the branch…'], asked: 1, read: ['feat/limits'], anew: ['feat/limits'] });
+});
+
 test('The branches that a session works on, whichever folder it runs in, stand beside it, and the review is of the one it worked on last, or of the one pressed', async (t) => {
   const another = { ...limits, id: 'b1c2a10b-1111-4222-8333-000000000002', title: 'Another' };
   const page = await openPage(t, { sessions: [limits, another] });

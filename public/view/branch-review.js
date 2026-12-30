@@ -72,6 +72,18 @@ export function createBranchReview(source) {
   let viewed = new Set();
   /** The answers waited for: an earlier one that comes later is dropped. */
   let turns = 0;
+  /** What is asked of the viewer now, over once the answer is shown, or dropped for that of what was asked since. @type {Promise<void> | undefined} */
+  let underWay;
+  /** @param {Promise<void>} work */
+  const isUnderWay = (work) => {
+    underWay = work;
+    const isOver = () => {
+      if (underWay === work) underWay = undefined;
+    };
+    // broken off, it is over too: the next one to come has it begun anew
+    work.then(isOver, isOver);
+    return work;
+  };
   /** @type {Set<() => void>} */
   const watchers = new Set();
   const tell = () => {
@@ -110,7 +122,7 @@ export function createBranchReview(source) {
   /** @param {BranchChanges | undefined} found */
   const troubleIn = (found) => (found === undefined ? 'unanswered' : found.ok ? undefined : found.error);
 
-  const reload = async () => {
+  const readAnew = async () => {
     const turn = ++turns;
     const told = source.trees().then((now) => {
       if (turn === turns && now !== undefined) trees = withWanted(now);
@@ -138,6 +150,27 @@ export function createBranchReview(source) {
     wanted = asked;
     tell();
   };
+  const reload = () => isUnderWay(readAnew());
+  /** @param {Partial<ChangesAsked>} how */
+  const askAnew = async (how) => {
+    const turn = ++turns;
+    isPlaced = true;
+    const before = wanted;
+    let way = { ...before, ...how };
+    wanted = way;
+    let found = await source.load(way);
+    if (turn !== turns) return;
+    trouble = troubleIn(found);
+    // that choice alone is taken back: one made before it, and not answered yet, holds
+    if (trouble !== undefined && before !== asked) {
+      way = before;
+      found = await source.load(way);
+      if (turn !== turns) return;
+    }
+    if (found?.ok === true || !areShown()) show(way, found);
+    wanted = asked;
+    tell();
+  };
   /** @param {readonly string[]} marks @param {boolean} isViewed */
   const put = (marks, isViewed) => {
     for (const mark of marks) {
@@ -156,36 +189,26 @@ export function createBranchReview(source) {
     tree: () => treeOf(trees, asked),
     /** From now on the changes are those of this work tree, and the next time too: none until they are read. @param {WorkTree} tree */
     choose(tree) {
+      const before = wanted;
       remember(treeKey, tree.folder);
       isPlaced = true;
       wanted = allOf(tree);
       if (treeOf(trees, wanted) === undefined) trees = [...trees, tree];
+      // what is under way was asked for otherwise
+      if (JSON.stringify(wanted) !== JSON.stringify(before)) {
+        turns++;
+        underWay = undefined;
+      }
       if (wanted.folder === asked.folder) return;
       answer = 'unread';
       tell();
     },
     reload,
+    /** Reads them, unless that is under way: then it is waited for, and not begun again. */
+    read: () => underWay ?? reload(),
     trouble: () => trouble,
     /** Counts anew. What is not told stays as it was. @param {Partial<ChangesAsked>} how */
-    async ask(how) {
-      const turn = ++turns;
-      isPlaced = true;
-      const before = wanted;
-      let way = { ...before, ...how };
-      wanted = way;
-      let found = await source.load(way);
-      if (turn !== turns) return;
-      trouble = troubleIn(found);
-      // that choice alone is taken back: one made before it, and not answered yet, holds
-      if (trouble !== undefined && before !== asked) {
-        way = before;
-        found = await source.load(way);
-        if (turn !== turns) return;
-      }
-      if (found?.ok === true || !areShown()) show(way, found);
-      wanted = asked;
-      tell();
-    },
+    ask: (how) => isUnderWay(askAnew(how)),
     /** @param {string} branch @param {string | undefined} parent @returns {Promise<boolean>} — whether the viewer keeps it */
     async chooseParent(branch, parent) {
       const isKept = await source.chooseParent(asked, branch, parent);

@@ -442,6 +442,90 @@ test('Of two answers the one asked for last is shown, whichever comes first', as
   assert.deepEqual(rows(element), ['M logo.png']);
 });
 
+test('Come to while they are being read, the changes are waited for, not read from the beginning; come to once they are there, they are read anew', async () => {
+  /** @type {((changes: Changes) => void)[]} */
+  const answers = [];
+  const { view, asked, element } = viewOf(() => new Promise((answer) => answers.push(answer)));
+  const first = view.read();
+  await settled();
+  const again = view.read();
+  await settled();
+  const meanwhile = asked.length;
+  for (const answer of answers) answer(changes);
+  await Promise.all([first, again]);
+  const shown = rows(element).length;
+  void view.read();
+  await settled();
+
+  assert.deepEqual({ meanwhile, shown, later: asked.length }, { meanwhile: 1, shown: 6, later: 2 });
+});
+
+test('A reading that broke off is not waited for: come to after that, the changes are read anew', async () => {
+  let isBroken = true;
+  const { view, element } = viewOf(async () => {
+    if (isBroken) throw new Error('nothing of this can be read');
+    return changes;
+  });
+  const broken = await view.read().then(() => 'read', () => 'broke off');
+  isBroken = false;
+  await view.read().catch(() => undefined);
+
+  assert.deepEqual([broken, rows(element).length], ['broke off', 6]);
+});
+
+test('Come to while another choice is being read, the changes are waited for as chosen: counted another way, or of another work tree, and not as they were before', async () => {
+  /** @type {((changes: Changes) => void)[]} */
+  const answers = [];
+  const { view, asked } = viewOf(() => new Promise((answer) => answers.push(answer)), { trees: () => [tree('feat', { isOwn: true }), tree('old')] });
+  /** What is asked for next, each of its answers a branch of its own. @param {(() => unknown)[]} steps */
+  const after = async (...steps) => {
+    for (const step of steps) {
+      void step();
+      await settled();
+    }
+    return asked.map(({ folder, mode }) => [folder, mode]);
+  };
+  await after(view.read);
+  answers[0]?.(changes);
+  const counted = await after(() => view.review.ask({ mode: 'net' }), view.read);
+  const elsewhere = await after(() => view.review.choose(tree('old')), view.read);
+  // the answer that was waited for before comes last
+  answers[2]?.({ ...changes, branch: 'old', mode: 'net' });
+  await settled();
+  answers[1]?.({ ...changes, mode: 'net' });
+  await settled();
+  window.localStorage.clear();
+
+  const [own, net, old] = [[undefined, 'own'], [undefined, 'net'], ['/trees/old', 'net']];
+  assert.deepEqual({ counted, elsewhere, shown: view.summary() }, { counted: [own, net], elsewhere: [own, net, old], shown: 'old since epic' });
+});
+
+test('Once another work tree is chosen, an answer about the one before is not shown, though it comes first', async () => {
+  /** @type {((changes: Changes) => void)[]} */
+  const answers = [];
+  const { view, element } = viewOf(() => new Promise((answer) => answers.push(answer)), { trees: () => [tree('feat', { isOwn: true }), tree('old')] });
+  void view.read();
+  await settled();
+  view.review.choose(tree('old'));
+  answers[0]?.(changes);
+  await settled();
+  window.localStorage.clear();
+
+  assert.deepEqual([rows(element), element.querySelector('.changes-none:not([hidden])')?.textContent], [[], 'Reading the branch…']);
+});
+
+test('A work tree chosen as its changes after a commit are being read has all of them read', async () => {
+  const feat = tree('feat', { isOwn: true });
+  const { view, asked } = viewOf(() => new Promise(() => undefined), { trees: () => [feat] });
+  for (const step of [view.read, () => view.review.ask({ after: first }), () => view.review.choose(feat), view.read]) {
+    void step();
+    await settled();
+  }
+  window.localStorage.clear();
+
+  assert.deepEqual(asked.map(({ after }) => after), [undefined, first, undefined]);
+});
+
 test('Why there are no changes to show is said in words', async () => {
   /** @param {BranchChanges | undefined} reply */
   const said = async (reply) => (await read(() => reply)).element.querySelector('.changes-none')?.textContent;

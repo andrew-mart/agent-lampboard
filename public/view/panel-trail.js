@@ -120,9 +120,8 @@ import { count, isRecord, text } from '../model/narrow.js';
  * @template List
  * @template [Change=ChangeTarget]
  * @typedef {object} PanelTrail
- * @property {(step: Step<List, Change>, picked?: ChangeStep<Change>) => void} open — Shows something opened from outside the panel. The
- *   way back starts over, but a list that stands beside the file shown stays there for another file. A note opens where it was last
- *   read. picked: a list opens with this picked in it already, as it was left.
+ * @property {(step: Step<List, Change>) => void} open — Shows something opened from outside the panel. The way back starts over,
+ *   but a list that stands beside the file shown stays there for another file. A note opens where it was last read.
  * @property {(step: Step<List, Change>, from?: number) => void} follow — Follows a link: what it leads to lies over what the link is
  *   in, and Back returns there. A link to the very file it is in is no step: that file is shown again.
  * @property {(step: Step<List, Change>, how?: { from?: number | undefined, line?: number | undefined }) => void} jump — Goes on from a
@@ -141,6 +140,8 @@ import { count, isRecord, text } from '../model/narrow.js';
  *   document with it.
  * @property {() => void} clear — Shows nothing, whatever lies over what. The documents are kept.
  * @property {(key: string) => void} forget — Forgets a document. If it is the one shown, it is left as by putAway.
+ * @property {() => void} noteNames — A document may have another name by now, a branch's changes once they are read: the browser keeps
+ *   it under that.
  * @property {() => PanelNow<List, Change>} now
  * @property {() => readonly (Doc<List, Change> & { key: string, name: string })[]} docs — The documents, the latest first. A key is
  *   "file:" and a path, "note:" and an id, or "changes:" and what they are of.
@@ -171,6 +172,13 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
   let steps = [];
   /** @type {readonly Doc<List, Change>[]} */
   let docs = docsKept(kept.read());
+  const namesNow = () => JSON.stringify(docs.map(docName));
+  /** The names that the browser has the documents under. */
+  let namesKept = namesNow();
+  const writeDown = () => {
+    namesKept = namesNow();
+    kept.write(docs.map(toKeep));
+  };
   let visits = 0;
   /** @param {Step<List, Change>} step @param {{ isOver?: boolean | undefined }} [how] @returns {StepTaken<List, Change>} */
   const taken = (step, { isOver = false } = {}) => ({ ...step, visit: ++visits, isOver });
@@ -230,17 +238,16 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
       const keys = here.map(keyOf);
       docs = [...here, ...docs.filter((doc) => !keys.includes(keyOf(doc)))].slice(0, mostDocs);
     }
-    if (docs !== before) kept.write(docs.map(toKeep));
+    if (docs !== before) writeDown();
     tell();
   };
   /** The one gone from: the one shown, unless another is told. @param {number} [visit] */
   const leaving = (visit) => steps.find((step) => step.visit === visit) ?? steps.at(-1);
 
   return {
-    open: (step, picked) =>
+    open: (step) =>
       go((left) => {
         if (step.kind === 'note') return [taken({ ...step, place: placeKept(keyOf(step)) })];
-        if (picked !== undefined) return [taken(step), taken(picked)];
         const beside = step.kind === 'file' ? listBeside(left) : undefined;
         return beside === undefined ? [taken(step)] : [beside, taken(step)];
       }),
@@ -292,6 +299,9 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
     },
     now() {
       return { shown: steps.at(-1), under: underLast(steps), doc: keyShown(), docs: docsOf([steps.at(-1), underLast(steps), listBeside(steps)]).map(keyOf), beside: listBeside(steps)?.list, behind: steps.slice(0, -1) };
+    },
+    noteNames() {
+      if (namesNow() !== namesKept) writeDown();
     },
     docs: () => docs.map((doc) => ({ ...doc, key: keyOf(doc), name: docName(doc) })),
     lists,

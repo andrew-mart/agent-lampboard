@@ -178,6 +178,18 @@ const changesIn = (own, others = {}) => ({
   mark: async () => true,
   chooseParent: async () => true,
 });
+/** Such changes over a viewer slow to answer: each of its answers comes once it is let go. @param {readonly string[]} own */
+const slowChangesIn = (own) => {
+  const source = changesIn(own);
+  /** @type {(() => void)[]} */
+  const answers = [];
+  /** @type {typeof source.load} */
+  const load = async (asked) => {
+    await new Promise((done) => answers.push(() => done(undefined)));
+    return source.load(asked);
+  };
+  return { source: { ...source, load }, answers };
+};
 /** The work tree of a branch. @param {string} branch */
 const treeOf = (branch) => ({ folder: `D:/dev/${branch}`, branch, repository: 'shop', isOwn: false, at: undefined });
 /** @param {string} branch @param {readonly string[]} paths @returns {Extract<import('../public/model/branch-changes.js').BranchChanges, { ok: true }>} */
@@ -1658,6 +1670,40 @@ test("The changes put away come back as they were left by the button they are op
   window.localStorage.clear();
 
   assert.deepEqual({ back, tree: reviewed(panel).title, cards: files.docs().map(({ name }) => name) }, { back: 'rate.ts', tree: ['Branch changes', 'fix since main'], cards: ['fix', 'feat'] });
+});
+
+test('Put away as the branch is being read, the changes are read on: come back to meanwhile they are waited for, and after that they are there at once, with a file to begin with', async (t) => {
+  const { panel, files } = filePanel();
+  t.mock.method(panel, 'getBoundingClientRect', () => new window.DOMRect(0, 0, 1400, 900));
+  const { source, answers } = slowChangesIn(['src/limits.ts', 'src/rate.ts']);
+  const comeBack = () => files.showDoc(files.docs()[0]?.key ?? '');
+  files.showChanges(source);
+  await settled();
+  await press(panel, '.panel-put-away');
+  comeBack();
+  await settled();
+  const meanwhile = [answers.length, panel.querySelector('.changes-none')?.textContent];
+  await press(panel, '.panel-put-away');
+  answers[0]?.();
+  await settled();
+  comeBack();
+
+  assert.deepEqual({ meanwhile, after: reviewed(panel).title[0] }, { meanwhile: [1, 'Reading the branch…'], after: 'limits.ts' });
+});
+
+test('The card of changes put away as they are being read tells that they are, and has the name of the branch as soon as they are read', async () => {
+  /** What the dock was told of the cards, the latest last. @type {unknown[]} */
+  const told = [];
+  const { panel, files } = filePanel({ onDocs: () => void told.push(files.docs().map(({ name, isReading }) => [name, isReading])) });
+  const { source, answers } = slowChangesIn(['src/limits.ts']);
+  files.showChanges(source);
+  await settled();
+  await press(panel, '.panel-put-away');
+  const meanwhile = told.at(-1);
+  answers[0]?.();
+  await settled();
+
+  assert.deepEqual({ meanwhile, read: told.at(-1) }, { meanwhile: [['Branch changes', true]], read: [['feat', false]] });
 });
 
 test('The list of the changes, put away before a file was picked in it, comes back at the place it was gone through to', async () => {

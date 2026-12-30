@@ -2,7 +2,8 @@
 // The documents the side panel showed — files, notes, a branch's changes — put away under the feed, over the box, as cards, the
 // latest first, in whichever session is open: a card opens its document again, its × closes it for good. Those the side panel has
 // now, the one shown, one under it and the changes whose list stands beside it, have no card, the others stay to switch to; with
-// none other kept there is no dock. Cards that do not fit are leafed through sideways — by the mouse wheel too; on a phone by a finger.
+// none other kept there is no dock. Changes put away as they are being read are read on, and their card says so until they are there.
+// Cards that do not fit are leafed through sideways — by the mouse wheel too; on a phone by a finger.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -27,9 +28,14 @@ export function createDocDock({ docs, open, close, iconOf }) {
     { passive: false },
   );
   /** @param {import('./file-panel.js').DocShown} doc */
+  const signOf = ({ kind, name, isReading }) => {
+    if (isReading) return h('span', { className: 'doc-card-reading', attrs: { 'aria-hidden': 'true' } });
+    return kind === 'file' ? iconOf(name) : icon(kind === 'note' ? 'note' : 'branch');
+  };
+  /** @param {import('./file-panel.js').DocShown} doc */
   const card = (doc) => {
-    const sign = doc.kind === 'file' ? iconOf(doc.name) : icon(doc.kind === 'note' ? 'note' : 'branch');
-    const opening = h('button', { className: 'doc-card-open', title: `Open ${doc.name}`, attrs: { type: 'button' } }, [sign, h('span', { text: doc.name })]);
+    const name = h('span', { text: doc.isReading ? 'Reading the branch…' : doc.name });
+    const opening = h('button', { className: 'doc-card-open', title: `Open ${doc.name}`, attrs: { type: 'button' } }, [signOf(doc), name]);
     const closing = h('button', { className: 'icon-button doc-card-close', title: 'Close it', attrs: { type: 'button', 'aria-label': `Close ${doc.name}` } }, [icon('cross')]);
     opening.addEventListener('click', () => open(doc.key));
     closing.addEventListener('click', () => close(doc.key));
