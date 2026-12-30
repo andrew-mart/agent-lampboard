@@ -40,6 +40,8 @@ async function compared({ before: old = before, after: now = after, only, look =
   window.document.body.replaceChildren(host);
   /** @type {unknown[][]} */
   const named = [];
+  /** What is told of the folds, each time that one is opened. @type {string[]} */
+  const opened = [];
   const shown = await createDiffEditor(host, {
     before: old,
     after: now,
@@ -49,6 +51,7 @@ async function compared({ before: old = before, after: now = after, only, look =
     onName: (intent, side, { name, line, column }) => named.push([intent, side, name, line, column]),
     onMenu: () => undefined,
     onMoved: () => undefined,
+    onUnfolded: () => opened.push(shown.alike()),
   });
   /** The lines of one side, those that differ marked. @param {string} side */
   const lines = (side) => [...host.querySelectorAll(`${side} .cm-line`)].map((line) => `${line.classList.contains('cm-changedLine') ? '*' : ' '}${line.textContent}`);
@@ -66,7 +69,7 @@ async function compared({ before: old = before, after: now = after, only, look =
     assert.ok(line);
     return Math.round(line.bottom / view.defaultLineHeight);
   };
-  return { host, shown, named, lines, words, rowOf };
+  return { host, shown, named, opened, lines, words, rowOf };
 }
 
 test('Both versions stand side by side, whole, the lines that differ marked, and in them the words', async () => {
@@ -152,6 +155,22 @@ test('What is alike is folded but for a few lines around each difference, when a
   shown.goTo(35, 'after');
 
   assert.deepEqual({ all, opened, atLine: folds() }, { all: [['16 unchanged lines', '17 unchanged lines'], ['16 unchanged lines', '17 unchanged lines']], opened: { folds: [['17 unchanged lines'], ['17 unchanged lines']], lines: [23, 23] }, atLine: [[], []] });
+});
+
+test('What is alike is told as folded until a fold of it is opened, by a press or by the cursor; where it is but a few lines, there is nothing to fold', async () => {
+  const many = Array.from({ length: 40 }, (_, at) => `line ${at + 1}`);
+  const long = { before: many.join('\n'), after: many.with(19, 'twenty').join('\n') };
+  const whole = (await compared(long)).shown.alike();
+  const short = (await compared({ look: { isFolded: true } })).shown.alike();
+  const pressed = await compared({ ...long, look: { isFolded: true } });
+  const folded = pressed.shown.alike();
+  const fold = pressed.host.querySelector('.cm-after .cm-fold');
+  assert.ok(fold instanceof window.HTMLElement);
+  fold.click();
+  const gone = await compared({ ...long, look: { isFolded: true } });
+  gone.shown.goTo(35, 'after');
+
+  assert.deepEqual({ whole, short, folded, pressed: pressed.opened, gone: gone.opened }, { whole: 'shown', short: 'none', folded: 'folded', pressed: ['shown'], gone: ['shown'] });
 });
 
 test('What differs in blanks alone is no difference when these are left out of account, and in a line that differs in a word they are not marked', async () => {

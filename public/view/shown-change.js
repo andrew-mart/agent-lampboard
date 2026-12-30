@@ -70,15 +70,15 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
   // which edits, how the two are shown, and through the differences
   const choiceField = h('select', { className: 'change-choice', attrs: { 'aria-label': 'Edits to show' } });
   const onlyChoice = h('span', { className: 'change-only' });
+  const folds = h('button', { className: 'change-folds', attrs: { type: 'button' } });
   const blanks = toggle('eraser', 'Leave blanks out of account');
-  const folded = toggle('fold', 'Show only what differs');
   const oneColumn = toggle('columns', 'Show the two in one column');
   const wrapped = toggle('wrap', 'Wrap long lines', 'in one column');
   const find = panelButton('search', 'Find in the file (Ctrl+F)', 'change-find');
   const back = panelButton('down', 'Previous difference (Shift+F7)', 'change-back');
   const at = h('span', { className: 'change-at' });
   const on = panelButton('down', 'Next difference (F7)', 'change-on');
-  const ways = h('span', { className: 'change-bar-ways' }, [blanks, folded, oneColumn, wrapped, find, back, at, on]);
+  const ways = h('span', { className: 'change-bar-ways' }, [folds, blanks, oneColumn, wrapped, find, back, at, on]);
   const bar = h('div', { className: 'change-bar' }, [choiceField, onlyChoice, ways]);
   const before = h('span', { className: 'change-side change-side-before' });
   const after = h('span', { className: 'change-side change-side-after' });
@@ -112,11 +112,22 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
   /** @returns {import('./diff-editor.js').DiffLook} — of one version nothing is alike, to be folded or left out */
   const look = () => ({ layout: layout(), isFolded: only === undefined && recall(keys.folded) === 'on', ignoresBlanks: only === undefined && recall(keys.blanks) === 'ignored' });
   const drawLook = () => {
-    const { layout: now, isFolded, ignoresBlanks } = look();
-    for (const [button, isOn] of /** @type {const} */ ([[folded, isFolded], [wrapped, now === 'wrapped'], [blanks, ignoresBlanks], [oneColumn, now !== 'columns']])) button.setAttribute('aria-pressed', String(isOn));
-    for (const forTwo of [blanks, folded, oneColumn, back, at, on]) forTwo.hidden = only !== undefined;
+    const { layout: now, ignoresBlanks } = look();
+    for (const [button, isOn] of /** @type {const} */ ([[wrapped, now === 'wrapped'], [blanks, ignoresBlanks], [oneColumn, now !== 'columns']])) button.setAttribute('aria-pressed', String(isOn));
+    for (const forTwo of [folds, blanks, oneColumn, back, at, on]) forTwo.hidden = only !== undefined;
     if (!isWide()) oneColumn.hidden = true;
   };
+  /** Whether a press folds what is alike: as long as some of it is shown, though the rest is folded. */
+  const isToFold = () => (diff === undefined ? !look().isFolded : diff.alike() !== 'folded');
+  const drawFolds = () => {
+    const press = isToFold()
+      ? { icon: 'fold', says: 'Fold', does: 'Show only what differs, and a few lines around it' }
+      : { icon: 'unfold', says: 'Unfold', does: 'Show the whole file again' };
+    folds.replaceChildren(icon(press.icon), h('span', {}, [press.says, h('span', { className: 'change-folds-what', text: ' unchanged' })]));
+    folds.title = press.does;
+    folds.disabled = diff?.alike() === 'none';
+  };
+  drawFolds();
 
   /** The file as the list has it now. */
   const file = () => target?.of.file(target.path);
@@ -210,10 +221,11 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
     sides.classList.toggle('in-one', look().layout !== 'columns');
     const view = h('div', { className: 'change-view' });
     host.replaceChildren(view);
-    const made = await loaded.createDiffEditor(view, { before: read.before, after: read.after, path: shownFile.path, only, look: look(), onName: goFrom, onMenu: offerWays, onMoved: drawAt });
+    const made = await loaded.createDiffEditor(view, { before: read.before, after: read.after, path: shownFile.path, only, look: look(), onName: goFrom, onMenu: offerWays, onMoved: drawAt, onUnfolded: drawFolds });
     if (turn !== turns) return made.dispose();
     diff = made;
     versions = read;
+    drawFolds();
     if (line !== undefined) made.goTo(line, 'after');
     else if (from !== undefined) made.showFrom(from);
     else made.step(1);
@@ -281,7 +293,11 @@ export function createShownChange({ onName, onGo, onFile, loadDiff = () => impor
   find.addEventListener('click', () => diff?.find());
   back.addEventListener('click', () => step(-1));
   on.addEventListener('click', () => step(1));
-  for (const [button, key, turned] of /** @type {const} */ ([[blanks, keys.blanks, 'ignored'], [folded, keys.folded, 'on'], [wrapped, keys.wrapped, 'on']])) {
+  folds.addEventListener('click', () => {
+    remember(keys.folded, isToFold() ? 'on' : '');
+    void redraw();
+  });
+  for (const [button, key, turned] of /** @type {const} */ ([[blanks, keys.blanks, 'ignored'], [wrapped, keys.wrapped, 'on']])) {
     button.addEventListener('click', () => {
       remember(key, recall(key) === turned ? '' : turned);
       void redraw();

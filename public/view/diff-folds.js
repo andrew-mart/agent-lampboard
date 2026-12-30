@@ -3,6 +3,8 @@
 // comes into it, by a search or a name gone to.
 import { StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
+import { h } from './dom.js';
+import { icon } from './icons.js';
 
 /**
  * @typedef {import('@codemirror/state').Text} Text
@@ -49,7 +51,7 @@ export function foldsOf(doc, differences, side, onOpen) {
  * @param {readonly Difference[]} differences
  * @param {Side} side
  */
-function foldedLines(lines, differences, side) {
+export function foldedLines(lines, differences, side) {
   const ends = [...differences.map((difference) => difference[side]), { from: lines + margin, to: lines }];
   return ends.flatMap(({ from }, at) => {
     const [first, last] = [at === 0 ? 1 : (ends[at - 1]?.to ?? 0) + margin + 1, from - margin];
@@ -70,10 +72,7 @@ class Fold extends WidgetType {
     return this.at === other.at;
   }
   toDOM() {
-    const fold = document.createElement('div');
-    fold.className = 'cm-fold';
-    fold.textContent = `${this.lines} unchanged lines`;
-    fold.title = 'Show them';
+    const fold = h('div', { className: 'cm-fold', title: 'Show them' }, [h('span', { className: 'cm-fold-said' }, [icon('unfold'), `${this.lines} unchanged lines`])]);
     fold.addEventListener('click', () => this.onOpen(this.at));
     return fold;
   }

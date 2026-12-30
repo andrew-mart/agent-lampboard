@@ -11,7 +11,7 @@ import { nameAt, nameBetween } from '../model/code-name.js';
 import { codeLook } from './code-look.js';
 import { differencesBetween } from './diff-changes.js';
 import { createColumns } from './diff-columns.js';
-import { foldsOf, unfold } from './diff-folds.js';
+import { foldedLines, foldsOf, unfold } from './diff-folds.js';
 import { diffColours, marksOf, wholeLinesOf } from './diff-marks.js';
 import { h } from './dom.js';
 import { languageSupport } from './language-support.js';
@@ -40,6 +40,7 @@ import { languageSupport } from './language-support.js';
  * @property {(line: number, side: Side) => void} goTo — a line come to: the cursor there, the line marked, in the middle of the view
  * @property {(line: number) => void} showFrom — scrolled so that this line, of the version after, is at the top
  * @property {() => number} lineAtTop
+ * @property {() => 'folded' | 'shown' | 'none'} alike — what is alike: all of it folded, or some shown; none where it is nowhere more than a few lines
  * @property {() => void} focus
  * @property {() => void} find — a word looked for in the version after
  * @property {() => void} dispose
@@ -71,9 +72,10 @@ const aside = 100;
  * @param {(intent: NameIntent, side: Side, name: CodeName, text: string) => void} compared.onName — text: the version's
  * @param {(at: { x: number, y: number }, side: Side, name: CodeName, text: string) => void} compared.onMenu — the right button on a name
  * @param {() => void} compared.onMoved — the reader came to another difference
+ * @param {() => void} compared.onUnfolded — a fold of what is alike was opened
  * @returns {Promise<DiffShown>}
  */
-export async function createDiffEditor(host, { before, after, path, only, look, onName, onMenu, onMoved }) {
+export async function createDiffEditor(host, { before, after, path, only, look, onName, onMenu, onMoved, onUnfolded }) {
   const language = languageOfPath(path);
   // colours that do not come, the viewer updated meanwhile, leave the text plain
   const support = language === undefined ? [] : await languageSupport(language).then((one) => [one], () => []);
@@ -91,9 +93,13 @@ export async function createDiffEditor(host, { before, after, path, only, look, 
 
   /** @type {Drawn | undefined} */
   let drawn;
+  const isFoldable = only === undefined && foldedLines(now.lines, differences, 'after').length > 0;
+  let hasOpened = false;
   /** @param {number} fold */
   const openFold = (fold) => {
     for (const view of [drawn?.before, drawn?.main]) view?.dispatch({ effects: unfold.of(fold) });
+    hasOpened = true;
+    onUnfolded();
   };
   /** @param {Side} side */
   const extensions = (side) => [
@@ -218,6 +224,7 @@ export async function createDiffEditor(host, { before, after, path, only, look, 
       if (line > 1) scrollTo(view.main, doc.line(Math.min(line, doc.lines)).from, 0);
     },
     lineAtTop: () => lineAt(0),
+    alike: () => (!isFoldable ? 'none' : look.isFolded && !hasOpened ? 'folded' : 'shown'),
     focus: () => view.main.focus(),
     find: () => void openSearchPanel(view.main),
     dispose() {

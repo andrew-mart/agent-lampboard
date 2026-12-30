@@ -61,14 +61,22 @@ const texts = { [none]: '', A: 'one\nlimit\n', B: 'one\nrate\n', C: 'zero\none\n
 let former;
 /**
  * The panel's leaf with a change on it, over the list that it is of.
- * @param {{ answer?: () => Changes, versions?: (from: string, to: string) => FileVersions | undefined | Promise<FileVersions | undefined>, width?: number }} [viewer]
+ * @param {{ answer?: () => Changes, versions?: (from: string, to: string) => FileVersions | undefined | Promise<FileVersions | undefined>, width?: number, short?: readonly string[] }} [viewer] -
+ *   short: the files with too little alike for a fold
  */
-async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: true, before: texts[from] ?? '', after: texts[to] ?? '', isNow: to === 'C' || to === 'T' }), width = 1200 } = {}) {
+async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: true, before: texts[from] ?? '', after: texts[to] ?? '', isNow: to === 'C' || to === 'T' }), width = 1200, short = [] } = {}) {
   /** @type {Compared[]} */
   const compared = [];
   /** @type {unknown[][]} */
   const told = [];
   const place = { top: 1, at: 0 };
+  /** @type {'folded' | 'shown' | 'none'} */
+  let alike = 'none';
+  /** A fold of what is alike opened, as by a press on it. */
+  const openFold = () => {
+    alike = 'shown';
+    compared.at(-1)?.onUnfolded();
+  };
   const list = createChangesView({
     source: {
       key: 'session:s1',
@@ -90,6 +98,7 @@ async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: tr
     loadDiff: async () => ({
       createDiffEditor: async (_host, given) => {
         compared.push(given);
+        alike = short.includes(given.path) ? 'none' : given.look.isFolded ? 'folded' : 'shown';
         return {
           differences: 2,
           at: () => place.at,
@@ -97,6 +106,7 @@ async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: tr
           goTo: (line, side) => told.push(['line', line, side]),
           showFrom: (line) => told.push(['from', line]),
           lineAtTop: () => place.top,
+          alike: () => alike,
           focus: () => undefined,
           find: () => told.push(['find']),
           dispose: () => undefined,
@@ -117,7 +127,7 @@ async function leaf({ answer = () => changes, versions = (from, to) => ({ ok: tr
     shown.show({ of: list, path, line }, left);
     await settled();
   };
-  return { shown, show, list, compared, told, place, aside };
+  return { shown, show, list, compared, told, place, aside, openFold };
 }
 const settled = async () => {
   for (let turn = 0; turn < 6; turn++) await new Promise((done) => setTimeout(done, 0));
@@ -129,6 +139,12 @@ const textOf = (selector) => window.document.querySelector(selector)?.textConten
 function button(name) {
   const found = [...window.document.querySelectorAll('button')].find((one) => (one.getAttribute('aria-label') ?? one.title) === name);
   assert.ok(found, `no button “${name}” among: ${[...window.document.querySelectorAll('button')].map((one) => one.getAttribute('aria-label') ?? one.title).join(', ')}`);
+  return found;
+}
+/** The button for what is alike in the two: its words tell what a press does. */
+function folds() {
+  const found = window.document.querySelector('.change-folds');
+  assert.ok(found instanceof window.HTMLButtonElement);
   return found;
 }
 /** @param {readonly Compared[]} compared */
@@ -233,7 +249,7 @@ test('Of two files asked for the one shown last stays, though the other comes la
 test('How the two are shown is chosen by buttons and remembered; long lines are wrapped in one column, and a narrow panel has no other', async () => {
   const { show, compared } = await leaf();
   await show('src/rate.js');
-  button('Show only what differs').click();
+  folds().click();
   await settled();
   button('Show the two in one column').click();
   await settled();
@@ -255,12 +271,44 @@ test('How the two are shown is chosen by buttons and remembered; long lines are 
   );
 });
 
+test('What is alike in the two is folded by a button that says so, and by the same one shown again; a fold opened by hand is folded back by it', async () => {
+  const { show, compared, openFold } = await leaf();
+  await show('src/rate.js');
+  const seen = () => [folds().textContent, compared.at(-1)?.look.isFolded === true ? 'folded' : 'whole', compared.length];
+  const press = async () => {
+    folds().click();
+    await settled();
+    return seen();
+  };
+  const [whole, folded] = [seen(), await press()];
+  openFold();
+
+  assert.deepEqual({ whole, folded, opened: seen(), foldedBack: await press(), shownAgain: await press() }, {
+    whole: ['Fold unchanged', 'whole', 1],
+    folded: ['Unfold unchanged', 'folded', 2],
+    opened: ['Fold unchanged', 'folded', 2],
+    foldedBack: ['Unfold unchanged', 'folded', 3],
+    shownAgain: ['Fold unchanged', 'whole', 4],
+  });
+});
+
+test('Of a file with too little alike for a fold there is nothing to press, and in the next one there is', async () => {
+  const { show } = await leaf({ short: ['src/shop.js'] });
+  const seen = [];
+  for (const path of ['src/shop.js', 'src/rate.js']) {
+    await show(path);
+    seen.push([folds().textContent, folds().disabled]);
+  }
+
+  assert.deepEqual(seen, [['Fold unchanged', true], ['Fold unchanged', false]]);
+});
+
 test('Of a new file, and of a deleted one, the only version is shown, in one column however wide the panel is, and no button that is for two', async () => {
   const c1 = 'c1'.repeat(20);
   const files = [changed('new.js', [edit(c1, none, 'T', 'new.js')], { status: 'added' }), changed('gone.js', [edit(c1, 'S', none, 'gone.js')], { status: 'deleted' }), changed('src/rate.js', [edit(c1, 'A', 'B')])];
   const { show, compared } = await leaf({ answer: () => ({ ...changes, files }) });
   await show('src/rate.js');
-  button('Show only what differs').click();
+  folds().click();
   await settled();
   /** @type {Record<string, unknown>} */
   const seen = {};

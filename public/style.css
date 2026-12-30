@@ -11074,6 +11074,39 @@ div.blame-run {
   height: 26px;
 }
 
+.change-folds {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin-right: 5px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.change-folds:hover {
+  background: var(--bg-hover);
+}
+
+.change-folds[disabled] {
+  background: none;
+  opacity: 0.45;
+  cursor: default;
+}
+
+.change-folds .icon {
+  width: 14px;
+  height: 14px;
+}
+
 .change-toggle[aria-pressed="true"] {
   background: var(--bg-selected);
   color: var(--accent);
@@ -11221,7 +11254,7 @@ div.blame-run {
   box-sizing: border-box;
   height: 26px;
   padding: 0 12px;
-  overflow: hidden;
+  overflow: clip;
   background: var(--bg-code-bar);
   color: var(--text-3);
   font: 12px/26px var(--font-ui);
@@ -11230,6 +11263,20 @@ div.blame-run {
 
 .cm-fold:hover {
   color: var(--text);
+}
+
+/* in sight however far the lines are scrolled sideways: beside their numbers, which stay where they are as well */
+.cm-fold-said {
+  position: sticky;
+  left: calc(var(--diff-digits) * 1ch + 28px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cm-fold-said .icon {
+  width: 13px;
+  height: 13px;
 }
 
 .change-view .cm-editor {
@@ -11276,6 +11323,13 @@ div.blame-run {
 
   .change-toggle.icon-button {
     width: 34px;
+  }
+}
+
+/* on most phones there is room for one word on it */
+@container change (max-width: 420px) {
+  .change-folds-what {
+    display: none;
   }
 }
 
