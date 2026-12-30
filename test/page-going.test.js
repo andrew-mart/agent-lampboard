@@ -67,9 +67,9 @@ const ahead = [
   },
   { what: 'the side conversation that Codex answers a question in', from: thread, ask: (/** @type {Page} */ page) => asksAside(page), request: 'POST /api/btw' },
   {
-    what: 'the thread of a side conversation archived',
+    what: 'the thread of a side conversation closed',
     from: aside,
-    ask: pressing(['Archive this side conversation, as Codex does: press again', 'Press again to archive it']),
+    ask: pressing(['Close this side conversation: Codex archives it']),
     request: 'POST /api/side/archive',
   },
 ];

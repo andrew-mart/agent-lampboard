@@ -129,7 +129,7 @@ The sidebar shows five-hour and weekly usage when available. Click the CPU, RAM 
 
 Expand a group of tool calls to inspect a command, edit or subagent report. Click a question marked with 👉 to quote it, paste a screenshot or answer a terminal prompt using the buttons above the input box.
 
-Type `/` to see commands for the current agent, such as `/model`, `/rewind` and `/mcp`. In Codex, `/btw` opens a separate conversation. Follow up there, return to the original thread or archive the side conversation.
+Type `/` to see commands for the current agent, such as `/model`, `/rewind` and `/mcp`. In Codex, `/btw` opens a separate conversation. Follow up there, return to the original thread, or press **×** beside the thread’s name to close the side conversation. Codex archives it.
 
 Click the model above a conversation to change the model or the effort of that session. **New sessions** in the same place sets what Claude Code, Codex and Antigravity CLI start with when you open them from the page. The agents’ own settings stay as they are.
 

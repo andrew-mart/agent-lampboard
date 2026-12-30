@@ -71,7 +71,7 @@ test('A question asked of Codex aside opens the side conversation it is answered
   assert.equal(page.title(), aside.title);
 });
 
-test('A side conversation of Codex is gone to from its thread and back, and put away returns to the thread', async (t) => {
+test('A side conversation of Codex is gone to from its thread and back, and closed by its cross returns to the thread', async (t) => {
   const beside = { shop: { codex: { session: thread, side: aside.id } } };
   const page = await openPage(t, { sessions: [thread, aside], herdr: beside }, { at: `#/${thread.id}` });
   const titles = [];
@@ -82,8 +82,7 @@ test('A side conversation of Codex is gone to from its thread and back, and put 
     titles.push(page.title());
     tabs.push(page.tabs().join());
   }
-  await page.press('Archive this side conversation, as Codex does: press again');
-  await page.press('Press again to archive it');
+  await page.press('Close this side conversation: Codex archives it');
 
   assert.deepEqual(titles, [aside.title, thread.title, aside.title]);
   assert.deepEqual(tabs, ['codex', 'codex', 'codex'], 'the tab of the thread it is open beside');

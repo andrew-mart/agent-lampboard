@@ -173,6 +173,20 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
     };
   };
 
+  /**
+   * What the viewer does in herdr, or in a pane, shows at the next look, though pages share one for a while.
+   * @template T
+   * @param {() => Promise<T>} act
+   * @returns {Promise<T>}
+   */
+  const changedBy = async (act) => {
+    try {
+      return await act();
+    } finally {
+      latest = undefined;
+    }
+  };
+
   /** @param {import('./composer.js').HerdrReply} reply @returns {import('../public/model/herdr-commands.js').Done} */
   const changed = (reply) => (succeeded(reply) ? { ok: true } : { ok: false, error: 'failed' });
 
@@ -661,13 +675,8 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
      * Carries out a command of the page's. Whatever came of it, the next look at herdr is a fresh one: the page looks at once.
      * @type {import('../public/model/herdr-commands.js').CarryOut}
      */
-    async carryOut(name, parts) {
-      try {
-        return await commands[name](parts);
-      } finally {
-        latest = undefined;
-      }
-    },
+    carryOut: (name, parts) => changedBy(() => commands[name](parts)),
+    changedBy,
     /**
      * Where the sessions ran in herdr, the ones closed since included. An open session's place leaves out when it was
      * last seen — it is seen now: the reply stays the same while nothing changes, and the page's poll of it comes back

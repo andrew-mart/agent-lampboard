@@ -157,7 +157,7 @@ for (const what of /** @type {const} */ (['a session', 'a terminal'])) {
     const folded = ["The tab's conversations, and the tabs closed", "The branch's changes", what === 'a session' ? "Open the session's tab in herdr" : 'Open the tab in herdr', "Open the session's folder in the computer's file manager"];
     assert.deepEqual([wide.names('.head-folded button'), narrow.names('.head-folded button')], [[], folded]);
     assert.deepEqual([...narrow.element.querySelectorAll('.head-folded .head-tool-label')].map((words) => words.textContent), folded);
-    assert.deepEqual(narrow.names('.head-actions > .head-group button').map((name) => name?.split(',')[0]), [...(what === 'a session' ? ['Outline'] : []), "The project's files", 'Keep its lamp lit', ...(what === 'a session' ? ['Archive this side conversation'] : [])]);
+    assert.deepEqual(narrow.names('.head-actions > .head-group button').map((name) => name?.split(',')[0]), [...(what === 'a session' ? ['Outline'] : []), "The project's files", 'Keep its lamp lit']);
   });
 
   test(`A head let go of asks for nothing over ${what}, and follows nothing`, async (t) => {

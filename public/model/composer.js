@@ -388,7 +388,7 @@ export function btwMessage(error, agent) {
     case 'panel-closed':
       return 'The connection to the viewer was lost, and the side panel is no longer open in the terminal — its answer, if it came, is there.';
     case 'side-open':
-      return 'Codex has a side conversation open already — ask in it, or archive it to open another.';
+      return 'Codex has a side conversation open already — ask in it, or close it to open another.';
     default:
       return outcomeMessage({ ok: false, error });
   }

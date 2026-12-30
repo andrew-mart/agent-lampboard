@@ -14,10 +14,10 @@ const titleOf = (/** @type {string} */ id) => titles.get(id);
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // Over a Codex thread with a side conversation open beside it, a chip named by the side conversation goes to it; over
-// the side conversation, a chip named by the thread goes back to it, and a button archives it — once pressed again,
-// Codex dropping it from its side chats — the page going back to the thread then. Chips and buttons with nowhere to go
-// are hidden: a phone shows no title on hover, so the chips say where they go
-test('sideButtons_Should_GoBetweenThreadAndSideConversation_ByNamedChips_AndArchiveOnSecondPress', async () => {
+// the side conversation, a chip named by the thread goes back to it, and the cross on that chip closes the side
+// conversation at once — Codex archives it — the page going back to the thread then. What has nowhere to go, or nothing to
+// close, is hidden: a phone shows no title on hover, so the chips say where they go
+test('sideButtons_Should_GoBetweenThreadAndSideConversation_ByNamedChips_AndCloseItByTheCrossOnItsChip', async () => {
   /** @type {string[]} */
   const done = [];
   const go = (/** @type {string} */ hash) => void done.push(`go ${hash}`);
@@ -28,26 +28,30 @@ test('sideButtons_Should_GoBetweenThreadAndSideConversation_ByNamedChips_AndArch
   };
   const overThread = sideButtons('garden', actions);
   const overSide = sideButtons('tomato', actions);
-  /** @param {ReturnType<typeof sideButtons>} buttons */
-  const shown = (buttons) => [...buttons.chips, buttons.archive].filter((one) => !one.hidden).map((one) => one.textContent || one.className.split(' ').at(-1));
+  /** What is in view to press on the chips. @param {ReturnType<typeof sideButtons>} buttons */
+  const pressable = ({ chips }) => chips.flatMap((chip) => [...chip.querySelectorAll('button')]).filter((button) => button.closest('[hidden]') === null);
+  /** By the words on it, or its name on hover. @param {ReturnType<typeof sideButtons>} buttons */
+  const names = (buttons) => pressable(buttons).map((button) => button.textContent || button.title);
+  /** @param {ReturnType<typeof sideButtons>} buttons @param {string} name */
+  const press = (buttons, name) => pressable(buttons)[names(buttons).indexOf(name)]?.click();
+  const cross = 'Close this side conversation: Codex archives it';
 
   overThread.show(garden({ side: 'tomato' }), undefined);
   overSide.show(garden({ side: 'tomato' }), undefined);
-  const visible = { thread: shown(overThread), side: shown(overSide) };
-  for (const chip of overThread.chips) if (!chip.hidden) chip.click();
-  for (const chip of overSide.chips) if (!chip.hidden) chip.click();
-  overSide.archive.click();
-  const afterOnePress = [...done];
-  overSide.archive.click();
+  const visible = { thread: names(overThread), side: names(overSide) };
+  press(overThread, 'Side · What colour is a ripe tomato?');
+  press(overSide, 'Thread · Name the vegetable');
+  press(overSide, cross);
+  // pressed again before it is done
+  press(overSide, cross);
   await settled();
   overSide.show(garden({}), 'garden');
-  const closed = shown(overSide);
+  const closed = names(overSide);
 
   assert.deepEqual(
-    { visible, afterOnePress, done, closed },
+    { visible, done, closed },
     {
-      visible: { thread: ['Side · What colour is a ripe tomato?'], side: ['Thread · Name the vegetable', 'head-side-archive'] },
-      afterOnePress: ['go #/tomato', 'go #/garden'],
+      visible: { thread: ['Side · What colour is a ripe tomato?'], side: ['Thread · Name the vegetable', cross] },
       done: ['go #/tomato', 'go #/garden', 'archive', 'go #/garden'],
       closed: ['Thread · Name the vegetable'],
     },

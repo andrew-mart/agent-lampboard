@@ -338,6 +338,11 @@ async function withServer(
       carriedOut.push([name, parts]);
       return readReply(name, await carryOut());
     },
+    changedBy: async (act) => {
+      const outcome = await act();
+      calls.push(['herdr looked at anew']);
+      return outcome;
+    },
   };
   // A pane's terminal shows one screen and closes; the keys typed into a pane are recorded
   /** @type {Parameters<ReturnType<typeof import('../server/terminal.js').createTerminals>['type']>[]} */
@@ -3126,13 +3131,14 @@ test('The messages taken back out of the queue are told by the transcript', asyn
   assert.deepEqual(JSON.parse(response.body), { ok: true, text: 'Mind the frost|Look:\none\ntwo /  / Mind the frost|Look:\none\ntwo' });
 });
 
-// A Codex side conversation is archived from the page, as Codex archives it in its terminal
-test('sideArchive_Should_ArchiveSideConversationFromThePage', async (t) => {
+// A Codex side conversation is archived from the page, as Codex archives it in its terminal; the page that asks about herdr next is told
+// that it is gone
+test('sideArchive_Should_ArchiveSideConversationFromThePage_AndHaveHerdrLookedAtAnew', async (t) => {
   const { port, calls } = await withServer(t);
 
   const response = await post(port, '/api/side/archive', pageHeaders(port), JSON.stringify({ session: sessionId }));
 
-  assert.deepEqual({ reply: JSON.parse(response.body), asked: calls.filter(([name]) => name === 'archiveSide') }, { reply: { ok: true }, asked: [['archiveSide', sessionId]] });
+  assert.deepEqual({ reply: JSON.parse(response.body), done: calls }, { reply: { ok: true }, done: [['archiveSide', sessionId], ['herdr looked at anew']] });
 });
 
 test('interrupt_Should_HideStoppedPromptClaudeGaveBackFromFeedAtOnce', { timeout: 5000 }, async (t) => {

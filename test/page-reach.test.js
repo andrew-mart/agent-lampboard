@@ -259,23 +259,23 @@ for (const { what, request, at = `#/${checkout.id}`, act, told, says = unheard }
   });
 }
 
-test('A side conversation archived, its answer lost, is gone from its thread once herdr is looked at; one that is not can be archived still', async (t) => {
+test('A side conversation closed, the answer to it lost, is gone from its thread once herdr is looked at; one that is not can be closed still', async (t) => {
   const thread = session({ title: 'Move the clock out', cwd: '/home/ann/shop', minutesAgo: 5, agent: 'codex' });
   const aside = session({ title: 'Which clock?', cwd: '/home/ann/shop', minutesAgo: 4, agent: 'codex' });
   const page = await openPage(t, { sessions: [thread, aside], herdr: { shop: { move: { session: thread, side: aside.id } } } }, { at: `#/${aside.id}` });
-  const archive = presses('Archive this side conversation, as Codex does: press again', 'Press again to archive it');
-  const canArchive = () => page.texts('.head-side-archive').length;
+  const close = presses('Close this side conversation: Codex archives it');
+  const canClose = () => page.texts('.fact-close').length;
   page.viewer.dropsStreams();
   page.viewer.answers('POST /api/side/archive', { ok: true }, { times: 1 });
   page.viewer.hold('POST /api/side/archive', { times: 2 });
 
-  await archive(page);
+  await close(page);
   await page.passes(20_000);
-  const notDone = canArchive();
-  await archive(page);
+  const notDone = canClose();
+  await close(page);
   await page.passes(20_000);
 
-  assert.deepEqual([notDone, canArchive()], [1, 0]);
+  assert.deepEqual([notDone, canClose()], [1, 0]);
 });
 
 test('What was on its way as the page was put away is asked for anew at once as it is come back to', async (t) => {

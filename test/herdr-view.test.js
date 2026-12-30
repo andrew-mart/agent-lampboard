@@ -1435,21 +1435,27 @@ test('herdrView_Should_ShowCodexPaneAsItsThread_AndTellWhereCodexSessionRuns', a
   );
 });
 
+/** A thread of Codex's, and its side conversation. */
+const [garden, tomato] = ['01a292aa-45b0-73c3-a69b-ba3e41adc40a', '01a292ae-3e02-7252-9e03-e31e82094a06'];
+/** A viewer over a pane with the thread, the side conversation open beside it: the keys go there, and the terminal's title names it. */
+const viewOfGarden = (/** @type {Partial<Parameters<typeof viewOf>[0]>} */ parts) =>
+  viewOf({
+    herdr: fakeHerdr({
+      workspaces: [{ workspace_id: 'w4', label: 'garden', active_tab_id: 'w4:t1' }],
+      tabs: [{ tab_id: 'w4:t1', workspace_id: 'w4', number: 1, label: '1', agent_status: 'idle' }],
+      panes: [{ pane_id: 'w4:p1', workspace_id: 'w4', tab_id: 'w4:t1', cwd: 'D:/dev/garden', agent: 'codex', agent_status: 'idle', terminal_title_stripped: 'Answer tomato colour | garden', state_change_seq: 9, pid: 301 }],
+    }),
+    codexThreads: async () => [
+      { id: garden, cwd: 'D:/dev/garden', name: undefined, activeAt: 2 },
+      { id: tomato, cwd: 'D:/dev/garden', name: 'Answer tomato colour', activeAt: 3, side: garden },
+    ],
+    ...parts,
+  });
+
 // A side conversation Codex holds open — its /btw — runs in the pane of the thread it forks: the pane shows that thread,
 // telling the side conversation beside it, and the side conversation is written to in that pane's right column
 test('herdrView_Should_ShowSideConversationBesideItsThread_InThePanesRightColumn', async () => {
-  const garden = '01a292aa-45b0-73c3-a69b-ba3e41adc40a';
-  const tomato = '01a292ae-3e02-7252-9e03-e31e82094a06';
-  const herdr = fakeHerdr({
-    workspaces: [{ workspace_id: 'w4', label: 'garden', active_tab_id: 'w4:t1' }],
-    tabs: [{ tab_id: 'w4:t1', workspace_id: 'w4', number: 1, label: '1', agent_status: 'idle' }],
-    panes: [{ pane_id: 'w4:p1', workspace_id: 'w4', tab_id: 'w4:t1', cwd: 'D:/dev/garden', agent: 'codex', agent_status: 'idle', terminal_title_stripped: 'Answer tomato colour | garden', state_change_seq: 9, pid: 301 }],
-  });
-  const codex = [
-    { id: garden, cwd: 'D:/dev/garden', name: undefined, activeAt: 2 },
-    { id: tomato, cwd: 'D:/dev/garden', name: 'Answer tomato colour', activeAt: 3, side: garden },
-  ];
-  const view = viewOf({ herdr, codexThreads: async () => codex });
+  const view = viewOfGarden({});
 
   const pane = (await view.layout()).workspaces[0]?.tabs[0]?.panes[0];
   assert.deepEqual(
@@ -1463,6 +1469,22 @@ test('herdrView_Should_ShowSideConversationBesideItsThread_InThePanesRightColumn
       ],
     },
   );
+});
+
+// Closed by the viewer in its terminal, it is gone as pages look next: they share a look at herdr for a while, and one from before
+// would have the thread's page offer to go to it
+test('A side conversation that the viewer closed is not told open to the next page that asks', async () => {
+  const open = [
+    { id: garden, cwd: 'D:/dev/garden', name: undefined, activeAt: 2 },
+    { id: tomato, cwd: 'D:/dev/garden', name: 'Answer tomato colour', activeAt: 3, side: garden },
+  ];
+  const view = viewOfGarden({ codexThreads: async () => [...open], refreshMs: 60_000 });
+  const side = async () => (await view.layout()).workspaces[0]?.tabs[0]?.panes[0]?.side;
+  const before = await side();
+
+  await view.changedBy(async () => void open.pop());
+
+  assert.deepEqual([before, await side()], [tomato, undefined]);
 });
 
 // An agy pane shows the conversation agy streams there — its run in the pane's folder — remembered in its workspace;

@@ -3221,17 +3221,66 @@ input.herdr-row-name.failed {
   cursor: pointer;
 }
 
-/* a chip that goes somewhere — a Codex thread's side conversation, a side conversation's thread (side-buttons.js) */
+/* a chip that goes somewhere — a Codex thread's side conversation, a side conversation's thread — and a cross on the second
+   that closes the side conversation (side-buttons.js). Its buttons fill it: a press between them would open the details */
 .fact-going {
+  gap: 0;
+  max-width: none;
+  padding: 0;
   border: 1px solid var(--border);
-  font: inherit;
   color: var(--accent);
-  cursor: pointer;
 }
 
 .fact-going:hover {
   border-color: var(--border-strong);
+}
+
+.fact-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 30ch;
+  height: 100%;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  cursor: pointer;
+}
+
+.fact-go > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fact-go:has(+ .fact-close:not([hidden])) {
+  padding-right: 3px;
+}
+
+.fact-close.icon-button {
+  width: 22px;
+  height: 100%;
+  border-radius: 5px;
+}
+
+.fact-go:hover,
+.fact-close:hover:not(:disabled) {
   background: var(--bg-selected);
+}
+
+.fact-close:hover:not(:disabled) .icon {
+  color: var(--text);
+}
+
+.fact-close:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+@media (pointer: coarse) {
+  .fact-close.icon-button {
+    width: 32px;
+  }
 }
 
 .fact-model-pick:hover,

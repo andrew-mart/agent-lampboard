@@ -56,9 +56,9 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
    * fold into the view menu there, for the title to have room.
    * @param {Opened} opened
    * @param {() => string | undefined} folder — as it is by the press: /cd moves a session's
-   * @param {{ first?: readonly HTMLElement[], inHerdr?: readonly HTMLElement[], openers?: readonly HTMLButtonElement[] }} [own] - a session's own
+   * @param {{ first?: readonly HTMLElement[], openers?: readonly HTMLButtonElement[] }} [own] - a session's own
    */
-  const buttonsOver = (opened, folder, { first = [], inHerdr = [], openers = [] } = {}) => {
+  const buttonsOver = (opened, folder, { first = [], openers = [] } = {}) => {
     const conversations = onPress(iconButton('head-history', 'history', "The tab's conversations, and the tabs closed"), () => panel.showHistory(history));
     const changes = onPress(iconButton('head-changes', 'branch', "The branch's changes"), () => panel.showChanges(changesOf(opened)));
     const files = onPress(iconButton('head-files', 'folder', "The project's files"), () => {
@@ -77,7 +77,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
     return {
       parts: {
         leading: drawerButton('sessions', 'menu', 'Sessions'),
-        navigation: [group([...first, conversations, changes, files]), group([toTab, keepLit, ...inHerdr, inFileManager])],
+        navigation: [group([...first, conversations, changes, files]), group([toTab, keepLit, inFileManager])],
         folds: [conversations, changes, toTab, inFileManager].map(labelled),
         tools: settings.controls(),
         rare: [...settings.rareControls(), computer.powerButtons()],
@@ -104,7 +104,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
       const opened = { kind: 'session', id };
       const folder = () => folderOf(opened, state.now());
       const told = () => ({ title: nameOf(opened, state.now()), cwd: folder() });
-      // a Codex thread's side conversation open beside it, a side conversation's thread — and Archive
+      // a Codex thread's side conversation open beside it, a side conversation's thread
       const sides = sideButtons(id, {
         address,
         archive: () => herdr.archiveSide(id),
@@ -112,7 +112,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
       });
       const restart = createRestartRow(id, { carryOut: herdr.carryOut, willLead: address.willLead });
       const system = systemRow();
-      const buttons = buttonsOver(opened, folder, { first: [drawerButton('outline', 'list', 'Outline')], inHerdr: [sides.archive], openers });
+      const buttons = buttonsOver(opened, folder, { first: [drawerButton('outline', 'list', 'Outline')], openers });
       const header = createSessionHeader({
         sessionId: id,
         agent: feed.agent,

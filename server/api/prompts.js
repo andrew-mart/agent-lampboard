@@ -20,6 +20,7 @@ import { maxChunkBytes, maxImageBytes, maxUploads, parseImages, parseImageType, 
  *
  * @typedef {object} PromptsDeps
  * @property {import('../composer.js').Composer} composer
+ * @property {Pick<import('../herdr-view.js').HerdrView, 'changedBy'>} herdrView
  * @property {import('../transcripts.js').Transcripts} transcripts
  * @property {Pick<import('../viewer-state.js').ViewerState, 'uploads' | 'promptFiles' | 'phrases' | 'promptsSent' | 'cutPrompts'>} state
  *
@@ -49,7 +50,7 @@ const rewindActions = ['both', 'conversation', 'code', 'summarize-from', 'summar
  * @param {PromptsDeps} deps
  * @returns {import('../http.js').Addresses}
  */
-export function promptAddresses({ composer, transcripts, state }) {
+export function promptAddresses({ composer, herdrView, transcripts, state }) {
   const { uploads, promptFiles, phrases, promptsSent, cutPrompts } = state;
   // a prompt the agent wrote down with a piece gone: the agent is stopped, the prompt held whole for a page (prompt-cuts.js)
   const cuts = createCutWatch({
@@ -79,7 +80,7 @@ export function promptAddresses({ composer, transcripts, state }) {
         '/api/interrupt': interrupt,
         '/api/input/clear': async ({ session, response }) => sendJson(response, await composer.clearInput(session)),
         // a Codex side conversation archived, as Codex archives it (composer.js: archiveSide)
-        '/api/side/archive': ({ session, response }) => sendOnceDone(response, composer.archiveSide(session)),
+        '/api/side/archive': ({ session, response }) => sendOnceDone(response, herdrView.changedBy(() => composer.archiveSide(session))),
         // what waits in the session's queue, taken out of its terminal for the page's box (composer.js: takeBackQueue)
         '/api/queue/back': async ({ session, body, response }) => {
           const outcome = await composer.takeBackQueue(session, text(fieldsOf(body).shown), () => queueOf(session));
