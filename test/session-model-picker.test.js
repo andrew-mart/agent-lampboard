@@ -78,14 +78,17 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 function pickerOver(t, agent, { takes = async () => true } = {}) {
   /** What was typed into the terminal. @type {string[]} */
   const typed = [];
-  /** What the viewer was asked for. @type {string[]} */
+  /** Which models the viewer was asked for. @type {string[]} */
   const loaded = [];
+  /** What it was told that new sessions start with. @type {unknown[]} */
+  const starts = [];
   /** What the head was told of the picker. @type {string[]} */
   const told = [];
   const { fetch } = globalThis;
-  globalThis.fetch = async (address) => {
-    loaded.push(String(address));
-    return Response.json(address === '/api/start-choices' ? { ok: true, choices: {} } : { models: catalogs[agent] });
+  globalThis.fetch = async (address, init) => {
+    if (init?.method === 'POST') starts.push(JSON.parse(String(init.body)));
+    else if (address !== '/api/start-choices') loaded.push(String(address));
+    return Response.json({ ok: true, choices: {}, models: catalogs[agent] });
   };
   const picker = createSessionModelPicker(session, {
     agent,
@@ -112,6 +115,7 @@ function pickerOver(t, agent, { takes = async () => true } = {}) {
     host,
     typed,
     loaded,
+    starts,
     told,
     trigger: () => picker.trigger.textContent,
     said: () => texts('[role="status"]').join(),
@@ -120,6 +124,10 @@ function pickerOver(t, agent, { takes = async () => true } = {}) {
     chosen: () => [...texts('button.agy-model-option[aria-pressed="true"] .agy-model-name'), ...texts('.agy-effort-section:not([hidden]) button.segment[aria-pressed="true"]')],
     async open() {
       page.press(picker.trigger);
+      await settled();
+    },
+    async useByDefault() {
+      picker.panel.querySelector('input')?.click();
       await settled();
     },
     /** A model or an effort chosen by its name. @param {string} name */
@@ -309,28 +317,55 @@ test('A session of Codex changes its effort without another model, and keeps the
   assert.equal(over.trigger(), 'gpt-testlow');
 });
 
-// What a session runs on is left alone by what is chosen for the new ones; the menu opens at the session again
-test('The menu of a session of Codex goes over to what new sessions start with, and back', async (t) => {
-  const over = pickerOver(t, 'codex');
+// Each agent has its own words for a model at an effort on its command line: agy's model has the effort in its id
+/** @type {readonly (readonly [Agent, model: string, effort: string, next: string, starts: readonly object[]])[]} */
+const usedByDefault = [
+  ['codex', 'gpt-test', 'high', 'low', [{ model: 'gpt-test', effort: 'high' }, { model: 'gpt-test', effort: 'low' }]],
+  ['agy', 'Gemini 4 Hydrogen', 'high', 'Orchestrator (Neon)', [{ model: 'gemini-4-hydrogen-high' }, { model: 'gemini-pro-orchestrator-neon' }]],
+];
+for (const [agent, model, effort, next, starts] of usedByDefault) {
+  test(`What a session of ${agent} runs on is used by default for new ones once that is ticked, and so is what is chosen for it then`, async (t) => {
+    const over = pickerOver(t, agent);
+    over.picker.showCurrent(model, effort);
+    await over.open();
+
+    await over.useByDefault();
+    over.choose(next);
+    await settled();
+
+    assert.deepEqual(over.starts, starts.map((choice) => ({ agent, choice })));
+  });
+}
+
+test('What the terminal did not take is not used by default for new sessions either', async (t) => {
+  const over = pickerOver(t, 'codex', { takes: async () => false });
   over.picker.showCurrent('gpt-test', 'high');
   await over.open();
-  const scopes = () => [...over.picker.panel.querySelectorAll('.scope-choice .segment[aria-pressed="true"]')].map((one) => one.textContent);
-  const shown = [[...scopes(), ...over.chosen()]];
 
-  over.choose('New sessions');
-  await settled();
-  shown.push([...scopes(), ...over.chosen()]);
+  await over.useByDefault();
   over.choose('gpt-other');
   await settled();
-  over.choose('This session');
-  shown.push([...scopes(), ...over.chosen()]);
-  over.choose('New sessions');
-  page.press(over.picker.trigger);
-  await over.open();
-  shown.push([...scopes(), ...over.chosen()]);
 
-  assert.deepEqual(shown, [['This session', 'gpt-test', 'high'], ['New sessions', 'As Codex is set'], ['This session', 'gpt-test', 'high'], ['This session', 'gpt-test', 'high']]);
-  assert.deepEqual([over.typed, over.trigger()], [[], 'gpt-testhigh']);
+  assert.deepEqual(over.starts, [{ agent: 'codex', choice: { model: 'gpt-test', effort: 'high' } }]);
+});
+
+// The list is longer than the menu: drawn anew, it would begin at its top again
+test('The model chosen is brought into sight, as the menu opens and as another is chosen', async (t) => {
+  /** @type {(string | undefined)[]} */
+  const broughtIn = [];
+  window.HTMLElement.prototype.scrollIntoView = function () {
+    broughtIn.push(this.querySelector('.agy-model-name')?.textContent ?? undefined);
+  };
+  t.after(() => void Reflect.deleteProperty(window.HTMLElement.prototype, 'scrollIntoView'));
+  const over = pickerOver(t, 'codex');
+  over.picker.showCurrent('gpt-other', 'low');
+
+  await over.open();
+  const asOpened = broughtIn.at(-1);
+  over.choose('gpt-test');
+  await settled();
+
+  assert.deepEqual([asOpened, broughtIn.at(-1)], ['gpt-other', 'gpt-test']);
 });
 
 test('The open Codex menu stays inside the header when the window narrows', async (t) => {

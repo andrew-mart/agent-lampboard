@@ -34,3 +34,28 @@ export function startChangeOf({ agent, choice }) {
   const chosen = startChoiceOf(choice);
   return chosen === undefined ? undefined : { agent, choice: chosen };
 }
+
+/** Whether both are the same choice: with none there is nothing to compare. @param {StartChoice | undefined} one @param {StartChoice | undefined} other */
+export function isSameStart(one, other) {
+  return one !== undefined && one.model === other?.model && one.effort === other.effort;
+}
+
+/** Claude Code's lasting names for its models, each the latest of its kind: its --model takes them in lower case. */
+const claudeKinds = ['Opus', 'Fable', 'Sonnet', 'Haiku'];
+
+/** A choice in few words: "Opus · max", "gpt-6.1-sol · high". @param {StartChoice} choice */
+export function startChoiceName({ model, effort }) {
+  const name = claudeKinds.find((kind) => kind.toLowerCase() === model) ?? model;
+  return effort === undefined ? name : `${name} · ${effort}`;
+}
+
+/**
+ * The model of a row in the list that Claude Code's /model shows, as its --model takes it; none for one that is not Claude's own. The
+ * one recommended has no name but that it is, and is told beside it: "Default (recommended)  Opus 5.6 · For complex work".
+ * @param {{ label: string, detail?: string | undefined }} row
+ * @returns {string | undefined}
+ */
+export function claudeModelIn({ label, detail = '' }) {
+  const name = label.replace(/\s*✔$/, '');
+  return claudeKinds.find((kind) => name === kind || (name.startsWith('Default') && detail.startsWith(`${kind} `)))?.toLowerCase();
+}

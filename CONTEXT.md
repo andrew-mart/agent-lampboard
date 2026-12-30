@@ -20,8 +20,8 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 
 - **agent**: a coding agent that the viewer works with: `claude`, `codex`, or `agy`, which is Antigravity CLI. A **subagent** is one that an agent starts for a part of its work.
 - **session**: a conversation that an agent keeps under an id, with its folder and its title, running or closed. _Avoid_: chat; thread, which is Codex's own word.
-- **start choice**: the model, and maybe the effort, that new sessions of an agent start with from the page, chosen there and typed behind the agent's command.
-  An agent without one goes by its own settings, and so does Claude Code through GPT. _Avoid_: default, which is what the agent itself has.
+- **start choice**: the model, and maybe the effort, that new sessions of an agent start with from the page, typed behind the agent's command: those of a session
+  where "Use by default" was ticked. An agent without one goes by its own settings, and so does Claude Code through GPT. _Avoid_: default, which is what the agent itself has.
 - **transcript**: the file, or several, that an agent writes a session to, one JSON record on each line.
 - **entry**: a record of a transcript in Claude Code's form; those of the other agents are translated into it. _Avoid_: message, which is a prompt or an answer alone.
 - **feed**: the entries of a session as a page shows them. New ones are added as they are written, and what was rewound is left out.

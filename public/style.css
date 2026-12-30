@@ -3438,29 +3438,6 @@ input.herdr-row-name.failed {
   display: none;
 }
 
-.agy-picker-part {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-}
-
-/* Whose model is chosen: the session's, or that of the new ones. The two share the width of the menu, as the agents do. */
-.agy-model-popover .scope-choice,
-.start-agents {
-  display: flex;
-}
-
-.agy-model-popover .scope-choice .segment,
-.start-agents .segment {
-  flex: 1 1 auto;
-}
-
-.start-choice-about {
-  color: var(--text-3);
-  font-size: 12px;
-}
-
 .agy-effort-section .segments {
   flex-wrap: wrap;
   min-width: 0;
@@ -3568,6 +3545,36 @@ input.herdr-row-name.failed {
 
 .agy-picker-status:empty {
   display: none;
+}
+
+/* Whether new sessions start with the model and the effort chosen, wherever these are chosen; and what they start with instead. */
+.start-tick {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.start-tick input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.start-tick-now {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.agy-model-popover .start-tick {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
 /* The details: the full values, one per row. */
@@ -6007,12 +6014,25 @@ table.diff tr.gap td {
   margin-left: auto;
 }
 
-.dialog-model-heading .scope-choice {
-  font-size: 12px;
+.dialog-model-heading .start-tick {
+  margin-left: 8px;
 }
 
-.dialog-model .start-choice {
-  overflow: auto;
+.dialog-model {
+  container: models / inline-size;
+}
+
+/* no room for it beside the title and the way out: it stands under them */
+@container models (max-width: 480px) {
+  .dialog-model-heading {
+    flex-wrap: wrap;
+  }
+
+  .dialog-model-heading .start-tick {
+    flex-basis: 100%;
+    order: 1;
+    margin-left: 0;
+  }
 }
 
 .dialog-model .dialog-options {
@@ -16742,23 +16762,9 @@ div.blame-run {
     margin: 8px 4px 0;
   }
 
-  .agy-model-option {
+  .agy-model-option,
+  .start-tick {
     min-height: 36px;
-  }
-
-  /* beside the title and the way out there is no room for it */
-  .dialog-model-heading {
-    flex-wrap: wrap;
-  }
-
-  .dialog-model-heading .scope-choice {
-    display: flex;
-    flex-basis: 100%;
-    order: 1;
-  }
-
-  .dialog-model-heading .scope-choice .segment {
-    flex: 1 1 auto;
   }
 
   .head-actions {

@@ -444,28 +444,76 @@ test('The effort of a model stands under the model it is for', async () => {
   assert.deepEqual(answers.map(({ pressed }) => pressed), [{ level: 2 }]);
 });
 
-// The terminal is asked nothing for what new sessions start with; what is asked next is asked of the session
-test('The panel of models goes over to what new sessions start with, whatever becomes of the terminal, and is of the session once opened anew', async (t) => {
+/** Claude Code's own models, each with what it says of it. @type {readonly (readonly [name: string, about: string])[]} */
+const ownModels = [
+  ['Default (recommended)', 'Opus 5.6 · For complex work and everyday tasks'],
+  ['Opus', 'Opus 5.6 · For complex work and everyday tasks'],
+  ['Fable', 'Fable 5.2 · For your toughest challenges'],
+  ['Sonnet', 'Sonnet 5.6 · Most efficient for simpler tasks'],
+  ['Haiku', 'Haiku 5.5 · Fastest for quick answers'],
+];
+/**
+ * Claude Code's /model as 2.1.358 draws it, the cursor on the model in use, read off the terminal.
+ * @param {string} inUse
+ * @param {typeof ownModels} [models]
+ */
+const modelsAsked = (inUse, models = ownModels) => {
+  const rows = models.map(([name, about], at) => `  ${name === inUse ? '❯' : ' '} ${at + 1}. ${(name === inUse ? `${name} ✔` : name).padEnd(25)}${about}`);
+  const asked = choiceDialog(['▔'.repeat(80), '  Select model', '  Your pick is the default for new sessions. For other models, use --model.', '', ...rows, '', '  ◈ Max effort ←/→ to adjust', '', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n'));
+  assert.ok(asked);
+  return toldOf(asked);
+};
+/**
+ * A card over Claude Code's models, and what the viewer was told that new sessions start with.
+ * @param {import('node:test').TestContext} t
+ * @param {Dialog} dialog
+ * @param {DialogReply} [reply]
+ */
+async function cardOfModels(t, dialog, reply = { ok: true }) {
+  /** @type {unknown[]} */
+  const starts = [];
   const { fetch } = globalThis;
   t.after(() => void (globalThis.fetch = fetch));
-  globalThis.fetch = async (address) => Response.json(address === '/api/start-choices' ? { choices: { claude: { model: 'haiku' } } } : { models: [] });
-  const models = dialogOf({ id: 'models', lines: ['Select model'], options: [optionOf({ number: '1', label: 'Opus', current: true })], ways: [wayOut('Cancel')], sessionOnly: true });
-  const { element, texts, press, answers, show, shut } = cardShowing(models);
-  const chosen = () => texts('.start-choice .agy-model-option[aria-pressed="true"] .agy-model-name');
+  globalThis.fetch = async (_address, init) => {
+    if (init?.method === 'POST') starts.push(JSON.parse(String(init.body)).choice);
+    return Response.json({ ok: true, choices: {} });
+  };
+  const card = cardShowing(dialog, { reply });
+  await settled();
+  return {
+    ...card,
+    starts,
+    async useByDefault() {
+      card.element.querySelector('input')?.click();
+      await settled();
+    },
+  };
+}
 
-  await press('New sessions');
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  const over = { chosen: chosen(), ofSession: texts('.dialog-option-label'), waysOut: texts('.dialog-cancel') };
-  // the terminal's cursor moved, and then it went out of reach
-  show({ ...models, id: 'models, another current' });
-  shut();
-  const usable = [...element.querySelectorAll('button')].filter((button) => !button.disabled && button.matches('.agy-model-option')).length;
-  const kept = chosen();
-  show(undefined);
-  show(models);
+// The list is gone once a model is picked: whoever wants it for new sessions too has ticked that before
+test('What a session of Claude Code runs on is used by default for new ones once that is ticked, and so is what is picked for it then', async (t) => {
+  /** @param {string} inUse @param {string} picked @param {DialogReply} [reply] */
+  const startsAfter = async (inUse, picked, reply) => {
+    const { press, useByDefault, starts } = await cardOfModels(t, modelsAsked(inUse), reply);
+    await useByDefault();
+    await press(picked);
+    return starts;
+  };
+  const opus = { model: 'opus', effort: 'max' };
 
-  assert.deepEqual(over, { chosen: ['Haiku'], ofSession: [], waysOut: ['Cancel'] });
-  assert.deepEqual([kept, usable, chosen(), texts('.dialog-option-label'), answers], [['Haiku'], 5, [], ['Opus'], []]);
+  assert.deepEqual([await startsAfter('Opus', 'Haiku'), await startsAfter('Opus', 'low'), await startsAfter('Default (recommended)', 'Sonnet')], [
+    [opus, { model: 'haiku', effort: 'max' }],
+    [opus, { model: 'opus', effort: 'low' }],
+    [opus, { model: 'sonnet', effort: 'max' }],
+  ]);
+  assert.deepEqual(await startsAfter('Opus', 'Haiku', { ok: false, error: 'no-dialog' }), [opus]);
+});
+
+// Ordinary Claude Code, which new sessions are started in, has none of the models that it has through GPT
+test('A model that is none of Claude’s own is not offered to be used by default', async (t) => {
+  const { element } = await cardOfModels(t, modelsAsked('GPT-6 Sol', [['Default (recommended)', ''], ['GPT-6 Sol', 'Custom model (gpt-6-sol)'], ['GPT-6.1 Sol', 'Custom model (gpt-6.1-sol)']]));
+
+  assert.equal(element.querySelector('label')?.hidden, true);
 });
 
 // A model picked for the session alone is a panel of the page's own: it says so, the effort, which goes with any model, stands
@@ -484,7 +532,7 @@ test('A model for this session alone is picked in a panel of its own', async () 
   });
   show(models);
   const order = [...element.querySelectorAll('header, .dialog-levels, .dialog-options, .dialog-nav')].map((part) => part.className);
-  const parts = { isPanel: element.classList.contains('dialog-model'), folded: element.classList.contains('folded'), heading: texts('header strong, header button'), under: texts('.dialog-nav button') };
+  const parts = { isPanel: element.classList.contains('dialog-model'), folded: element.classList.contains('folded'), heading: texts('header strong, header label:not([hidden]), header button'), under: texts('.dialog-nav button') };
 
   for (const name of ['Cancel', '↓ Next', 'Haiku', 'high']) {
     show(models);
@@ -492,6 +540,6 @@ test('A model for this session alone is picked in a panel of its own', async () 
   }
 
   assert.deepEqual(order, ['dialog-model-heading', 'dialog-levels', 'dialog-options', 'dialog-nav']);
-  assert.deepEqual(parts, { isPanel: true, folded: false, heading: ['Model and effort', 'This session', 'New sessions', 'Cancel'], under: ['↑ Previous', '↓ Next'] });
+  assert.deepEqual(parts, { isPanel: true, folded: false, heading: ['Model and effort', 'Use by default', 'Cancel'], under: ['↑ Previous', '↓ Next'] });
   assert.deepEqual(answers.map(({ pressed }) => pressed), [{ way: 1 }, { way: 2 }, { option: 1 }, { level: 2 }]);
 });

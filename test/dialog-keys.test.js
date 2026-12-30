@@ -59,8 +59,7 @@ const goneAlong = ({ agent, screen, keys: buttons }) => (sent) => {
 };
 
 /**
- * Presses each button of the card that answers over a terminal that asks this, one after another, each time as if it were the first:
- * what folds the card, or shows the models of new sessions in it, is none of the terminal's.
+ * Presses each button of the card over a terminal that asks this, one after another, each time as if it were the first.
  * @param {Question['agent']} agent
  * @param {Drawn} drawn
  * @returns {Promise<string[]>} — a line for each: what stands on it, and the keys it sent, or why its answer was refused
@@ -93,7 +92,7 @@ async function keysOfEachButton(agent, drawn) {
     assert.ok(live?.state === 'live' && live.dialog, 'the screen is not made out as a question');
     show(live.dialog);
     assert.equal(element.querySelectorAll('.dialog-cancel').length, 1, 'one way out, apart from the others');
-    return [...element.querySelectorAll('button')].filter((button) => !button.matches('.dialog-card-fold, .scope-choice *'));
+    return [...element.querySelectorAll('button:not(.dialog-card-fold)')];
   };
 
   /** @type {string[]} */
@@ -1082,7 +1081,7 @@ const questions = [
     agent: 'claude',
     screen: claudeModels,
     keys: {
-      Cancel: 'esc',
+      Close: 'esc',
       low: 'left s',
       medium: 's',
       high: 'right s',
@@ -1097,7 +1096,7 @@ const questions = [
     what: 'Claude Code: /model with more models than it shows',
     agent: 'claude',
     screen: manyClaudeModels,
-    keys: { Cancel: 'esc', Opus: 'up s', 'Sonnet ✔': 's', Haiku: 'down s', '↑ Previous': 'up', '↓ Next': 'down' },
+    keys: { Close: 'esc', Opus: 'up s', 'Sonnet ✔': 's', Haiku: 'down s', '↑ Previous': 'up', '↓ Next': 'down' },
   },
   {
     what: 'Claude Code: /model with more models than it shows, as 2.1.358 draws it',
@@ -1114,7 +1113,7 @@ const questions = [
       modelKeys,
     ],
     keys: {
-      Cancel: 'esc',
+      Close: 'esc',
       low: 'left s',
       medium: 's',
       high: 'right s',

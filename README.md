@@ -131,7 +131,7 @@ Expand a group of tool calls to inspect a command, edit or subagent report. Clic
 
 Type `/` to see commands for the current agent, such as `/model`, `/rewind` and `/mcp`. In Codex, `/btw` opens a separate conversation. Follow up there or return to the original thread. Above either conversation, **×** beside the other’s name closes the side one, and Codex archives it.
 
-Click the model above a conversation to change the model or the effort of that session. **New sessions** in the same place sets what Claude Code, Codex and Antigravity CLI start with when you open them from the page. The agents’ own settings stay as they are.
+Click the model above a conversation to change the model or the effort of that session. Tick **Use by default** there, and new sessions of that agent start with this model and effort when you open them from the page. The agents’ own settings stay as they are.
 
 <table>
   <tr>

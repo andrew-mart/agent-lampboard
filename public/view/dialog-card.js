@@ -4,10 +4,11 @@
 // viewer knows. A click on its head folds it to that line — who asks, and the question — leaving the conversation the room;
 // it stays folded while something is asked, and the next thing asked shows unfolded. While the terminal is out of reach it stays as
 // it is, with nothing to press.
+import { claudeModelIn } from '../model/start-choices.js';
 import { h, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 import { recall, remember } from './remembered.js';
-import { createStartChoice, scopeChoice } from './start-choice.js';
+import { createStartTick } from './start-tick.js';
 
 /**
  * @typedef {import('../model/dialog.js').Dialog} Dialog
@@ -41,10 +42,8 @@ export function createDialogCard({ session, asker, answer }) {
   let isRefusalNew = false;
   /** Whether the card shows its head alone: kept while something is asked. */
   let folded = false;
-  /** Whose model is picked while models are asked about: the session's, or that of new sessions. @type {import('./start-choice.js').ModelScope} */
-  let scope = 'session';
-  /** What new sessions start with; made as it is first gone over to. @type {ReturnType<typeof createStartChoice> | undefined} */
-  let starts;
+  /** Beside the models to pick from: no other agent asks for one so. */
+  const startTick = createStartTick('claude');
   const status = h('div', { className: 'dialog-card-status', attrs: { role: 'status' } });
   const unsent = unsentWords(session);
   /** Whether the terminal is out of reach: nothing can be sent. */
@@ -76,9 +75,9 @@ export function createDialogCard({ session, asker, answer }) {
     return made;
   };
 
-  /** All but those that the terminal has no part in. @param {boolean} areUsable */
+  /** All but the one that folds the card. @param {boolean} areUsable */
   const setButtons = (areUsable) => {
-    for (const button of element.querySelectorAll('button')) button.disabled = !areUsable && !button.matches('.dialog-card-fold, .scope-choice *, .start-choice *');
+    for (const button of element.querySelectorAll('button')) button.disabled = !areUsable && !button.matches('.dialog-card-fold');
   };
 
   /**
@@ -88,11 +87,16 @@ export function createDialogCard({ session, asker, answer }) {
    */
   const send = async (pressed, words = '') => {
     if (shown === undefined) return false;
+    const answered = shown;
     answering = true;
     setButtons(false);
     status.textContent = '';
-    const reply = await answer({ dialog: shown.id, pressed, words });
+    const reply = await answer({ dialog: answered.id, pressed, words });
     answering = false;
+    if (reply.ok && answered.sessionOnly && !('way' in pressed)) {
+      startTick.show(startIn(answered, pressed));
+      startTick.goAlong();
+    }
     // what the agent asks next may read word for word the same: the next look at the terminal (show) opens the card again
     if (reply.ok) return true;
     setButtons(!isAway());
@@ -186,34 +190,21 @@ export function createDialogCard({ session, asker, answer }) {
   ];
 
   /**
-   * A model to pick for this session: the effort, which goes along with any, over the models; the way out over them all, in
-   * sight however long their list. In their place may be the model that new sessions start with, which the terminal is not asked.
+   * A model to pick for this session, and by a tick for new ones too: the effort, which goes along with any, over the models; the way
+   * out over them all, in sight however long their list.
    * @param {Dialog} dialog
    */
   const modelPicker = (dialog) => {
     const ways = dialog.ways.map(wayButton);
     const along = ways.filter((_, at) => !dialog.ways[at]?.leaves);
-    const heading = h('header', { className: 'dialog-model-heading' }, [icon('model'), h('strong', { text: 'Model and effort' }), scopeChoice(scope, (picked) => {
-      scope = picked;
-      if (scope === 'new') {
-        // no other agent asks for a model so
-        starts ??= createStartChoice('claude');
-        starts.show();
-      }
-      draw(dialog);
-      setButtons(!answering && !isAway());
-    }), ...ways.filter((way) => !along.includes(way))]);
-    if (scope === 'new' && starts !== undefined) return [heading, starts.element];
+    startTick.show(startIn(dialog));
     return [
-      heading,
+      h('header', { className: 'dialog-model-heading' }, [icon('model'), h('strong', { text: 'Model and effort' }), startTick.element, ...ways.filter((way) => !along.includes(way))]),
       ...effortRow(dialog.effort),
       h('div', { className: 'dialog-options' }, dialog.options.map(choice)),
       ...(along.length === 0 ? [] : [h('div', { className: 'dialog-nav' }, along)]),
     ];
   };
-
-  /** @param {Dialog} dialog */
-  const draw = (dialog) => element.replaceChildren(...(dialog.sessionOnly ? modelPicker(dialog) : question(dialog)), status);
 
   return {
     element,
@@ -236,17 +227,36 @@ export function createDialogCard({ session, asker, answer }) {
         return;
       }
       if (!isFirstLook) status.textContent = '';
+      if (dialog?.sessionOnly && !shown?.sessionOnly) startTick.open();
       shown = dialog;
       element.hidden = dialog === undefined;
       // the picker has no head to fold it to; and what is asked next shows unfolded
       if (dialog === undefined || dialog.sessionOnly) folded = false;
-      if (dialog?.sessionOnly !== true) scope = 'session';
       element.classList.toggle('folded', folded);
       element.classList.toggle('dialog-model', dialog?.sessionOnly === true);
       if (dialog === undefined) return element.replaceChildren();
-      draw(dialog);
+      element.replaceChildren(...(dialog.sessionOnly ? modelPicker(dialog) : question(dialog)), status);
     },
   };
+}
+
+/**
+ * What a new session starts with to have a model of Claude Code's list, at an effort.
+ * @param {Dialog} dialog
+ * @param {{ option?: number, level?: number }} [pressed] - their places there: that of the terminal's cursor, and of the effort set, unless told
+ * @returns {import('../model/start-choices.js').StartChoice | undefined} — none: the model is none of Claude's own
+ */
+function startIn({ options, effort }, { option = placeOfCurrent(options), level = placeOfCurrent(effort?.levels ?? []) } = {}) {
+  const row = options[option];
+  const model = row && claudeModelIn(row);
+  const set = effort?.levels[level]?.name;
+  if (model === undefined) return undefined;
+  return set === undefined ? { model } : { model, effort: set };
+}
+
+/** @param {readonly { current: boolean }[]} list */
+function placeOfCurrent(list) {
+  return list.findIndex(({ current }) => current);
 }
 
 /**
