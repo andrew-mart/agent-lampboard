@@ -65,10 +65,8 @@ export function createChangeBlame(overlays) {
         /** @param {Side} side */
         const runsOf = (side) => told.find((one) => one.side === side)?.runs ?? [];
         // a commit that both versions have lines of is one, its colour the same beside either
-        const commits = [...new Map(told.flatMap((one) => one.commits).map((commit) => [commit.sha, commit])).values()];
-        // one name beside all lines would tell nothing
-        const isByOne = new Set(commits.map(({ author }) => author)).size === 1;
-        diff.showBlame({ before: runsOf('before'), after: runsOf('after'), draw: blameRuns.drawing(commits, review.commit, isByOne ? 'subject' : 'author') });
+        const commits = new Map(told.flatMap((one) => one.commits).map((commit) => [commit.sha, commit]));
+        diff.showBlame({ before: runsOf('before'), after: runsOf('after'), draw: blameRuns.drawing([...commits.values()], review.commit) });
       };
       if (known?.key === key) {
         draw(known.told);

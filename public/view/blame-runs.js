@@ -1,6 +1,6 @@
 // @ts-check
-// What stands beside the lines of a code to tell whose they are: for each run of lines one commit changed last, its author, or what it was
-// for, and when, the colour as strong as the commit is fresh. Pressed, the lines show the commit behind them under the code (blame-card.js). They stand
+// What stands beside the lines of a code to tell whose they are: for each run of lines one commit changed last, its author and when, the
+// colour as strong as the commit is fresh. Where one person made every commit, it is what the commit was for in place of the name. Pressed, the lines show the commit behind them under the code (blame-card.js). They stand
 // beside a file (file-blame.js) and beside both versions of a changed one (change-blame.js).
 import { formatAgo, formatDate } from '../model/format.js';
 import { createBlameCard } from './blame-card.js';
@@ -62,11 +62,12 @@ export function createBlameRuns(overlays) {
     /**
      * @param {readonly BlamedCommit[]} commits — all that the runs name, each once
      * @param {import('./blame-card.js').ReadCommit} read
-     * @param {'author' | 'subject'} [toldBy] - what tells the commits from each other: who made them, or what for
      * @returns {(run: BlamedRun) => HTMLElement} — what stands beside the lines of a run
      */
-    drawing(commits, read, toldBy = 'author') {
+    drawing(commits, read) {
       const known = new Map(byFreshness(commits).map((one) => [one.commit.sha, one]));
+      // one name beside all lines would tell nothing
+      const toldBy = new Set(commits.map(({ author }) => author)).size === 1 ? 'subject' : 'author';
       return (run) => {
         const by = run.commit === undefined ? undefined : known.get(run.commit);
         return by === undefined ? uncommittedRun(run) : pressable(committedRun(run, by, toldBy), by.commit, read);
@@ -89,7 +90,7 @@ function byFreshness(commits) {
  * As tall as its lines are, its colour as strong as its commit is fresh (style.css).
  * @param {BlamedRun} run
  * @param {{ commit: BlamedCommit, fresh: number }} by
- * @param {'author' | 'subject'} toldBy
+ * @param {'author' | 'subject'} toldBy — what tells the commits from each other: who made them, or what for
  * @returns {HTMLButtonElement}
  */
 function committedRun(run, { commit, fresh }, toldBy) {

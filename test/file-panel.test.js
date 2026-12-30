@@ -583,7 +583,8 @@ const adding = { sha: 'a'.repeat(40), author: 'Ann', time: Date.parse('2025-03-0
 /**
  * The viewer's answers about files in git: each one's text and its blame — none for a file git has no history of — and
  * the commit behind a line, by its sha.
- * @param {Record<string, { content: string, runs?: readonly { line: number, count: number, commit?: string }[] }>} files
+ * @param {Record<string, { content: string, runs?: readonly { line: number, count: number, commit?: string }[], madeBy?: string }>} files -
+ *   madeBy: who made both commits, if one person did
  * @param {Record<string, { message: string, rows: readonly object[] }>} [commits]
  */
 function serveBlamed(files, commits = {}) {
@@ -593,7 +594,7 @@ function serveBlamed(files, commits = {}) {
     /** @type {Record<string, () => object>} */
     const replies = {
       '/api/file': () => (file === undefined ? { ok: false, error: 'not-found' } : { ok: true, content: file.content, version: 'v1' }),
-      '/api/file/blame': () => (file?.runs === undefined ? { ok: false, error: 'no-history' } : { ok: true, commits: [adding, rounding], runs: file.runs }),
+      '/api/file/blame': () => (file?.runs === undefined ? { ok: false, error: 'no-history' } : { ok: true, commits: [adding, rounding].map((commit) => ({ ...commit, author: file.madeBy ?? commit.author })), runs: file.runs }),
       // git finds what a commit that renamed the file changed in it by both its names
       '/api/file/commit': () => (url.searchParams.get('commit') === rounding.sha && url.searchParams.get('old') !== rounding.oldPath ? { ok: false, error: 'not-found' } : { ok: true, binary: false, ...commits[url.searchParams.get('commit') ?? ''] }),
     };
@@ -655,6 +656,16 @@ test('filePanel_Should_ColourLinesByHowLatelyTheyChanged', async () => {
   await settled();
 
   assert.deepEqual([...panel.querySelectorAll('.blame-run')].map((run) => run instanceof window.HTMLElement && run.style.getPropertyValue('--fresh')), ['0', '1', '0']);
+});
+
+test('Where one person made every commit of a file its lines are told by what the commits were for: the name would be the same beside all of them', async () => {
+  serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\ntwo\nthree\n', runs: [{ line: 1, count: 1, commit: adding.sha }, { line: 2, count: 1, commit: rounding.sha }, { line: 3, count: 1 }], madeBy: 'Ann' } });
+  const panel = await openedAt('D:/dev/x/cart.js');
+
+  blameButton(panel).click();
+  await settled();
+
+  assert.deepEqual([...panel.querySelectorAll('.blame-run')].map((run) => run.firstElementChild?.textContent), ['Add the cart', 'Round the total', 'Not committed yet']);
 });
 
 /** What the panel says of a button pressed. @param {HTMLElement} panel */
