@@ -40,17 +40,19 @@ export function paneLamp(pane, seen) {
 }
 
 /**
- * A tab's or a workspace's lamp: ready while one of its finished agents' answers is not seen, kept while one of its
- * agents is kept lit to come back to, unless one there works or waits.
+ * A tab's or a workspace's lamp: that of its agent which wants its user most — one that asks, one whose answer is not
+ * seen, one at work, one kept lit to come back to. herdr's status alone does not tell it: done comes before working there,
+ * though the answer was seen in the page, and that Codex finished may be missed.
  * @param {import('./herdr.js').AgentStatus} status — herdr's, for the tab or the workspace
  * @param {readonly import('./herdr.js').HerdrPane[]} panes — its
  * @param {SeenPanes} seen
  * @returns {Lamp}
  */
 export function groupLamp(status, panes, seen) {
-  if (status !== 'done' && status !== 'idle') return status;
+  if (status === 'blocked' || status === 'unknown') return status;
   const lamps = panes.map((pane) => paneLamp(pane, seen));
-  if (status === 'done' && lamps.includes('ready')) return 'ready';
+  if (lamps.includes('ready')) return 'ready';
+  if (status === 'working' || lamps.includes('working')) return 'working';
   return lamps.includes('kept') ? 'kept' : 'idle';
 }
 

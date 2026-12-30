@@ -2,7 +2,7 @@
 // What herdr shows, as the page gets it from /api/herdr (server/herdr-view.js): workspaces, their tabs, the panes in
 // them — and in a pane with Claude Code, its session.
 import { parseIcon } from './icon-choice.js';
-import { groupLamp, paneLamp } from './lamps.js';
+import { paneLamp } from './lamps.js';
 import { isRecord, text } from './narrow.js';
 import { paneAddress, sessionAddress } from './page-address.js';
 import { splitTabIcon } from './tab-icon.js';
@@ -242,7 +242,8 @@ const waiting = new Set(['ready', 'blocked', 'kept']);
  * @returns {{ listed: HerdrWorkspace[], hidden: HerdrWorkspace[] }}
  */
 export function workspacesShown(workspaces, seen) {
-  const shown = (/** @type {HerdrWorkspace} */ workspace) => workspace.hidden !== true || waiting.has(groupLamp(workspace.status, workspace.tabs.flatMap((tab) => tab.panes), seen));
+  const waits = (/** @type {HerdrPane} */ pane) => waiting.has(paneLamp(pane, seen));
+  const shown = (/** @type {HerdrWorkspace} */ workspace) => workspace.hidden !== true || workspace.tabs.some((tab) => tab.panes.some(waits));
   return { listed: workspaces.filter(shown), hidden: workspaces.filter((workspace) => !shown(workspace)) };
 }
 

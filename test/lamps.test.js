@@ -56,6 +56,23 @@ test('groupLamp_Should_BeReadyWhileAnyOfItsAnswersIsUnseen', () => {
   );
 });
 
+// herdr puts an agent that is done before one at work, its answer seen in the page or not, and may miss that Codex finished:
+// beside an agent at work the lamp tells of it, unless an answer is not seen, whatever herdr tells of the two together
+test('groupLamp_Should_TellOfAgentAtWork_UnlessAnswerBesideItIsUnseen', () => {
+  const [done, atWork] = [pane('done', 5), { ...pane('working', 6), id: 'w1:p2' }];
+  const seen = new Map([['w1:p1', 5]]);
+
+  assert.deepEqual(
+    {
+      answerSeen: groupLamp('done', [done, atWork], seen),
+      keptLit: groupLamp('done', [{ ...done, kept: true }, atWork], seen),
+      answerUnseen: groupLamp('done', [done, atWork], new Map()),
+      finishMissed: groupLamp('working', [{ ...done, agent: 'codex', completedAt: 1000 }, atWork], new Map()),
+    },
+    { answerSeen: 'working', keptLit: 'working', answerUnseen: 'ready', finishMissed: 'ready' },
+  );
+});
+
 // An agent its user keeps lit to come back to has a lamp of its own, lit steadily — its tab's and its workspace's too —
 // once its answer is seen, in the page or in herdr (idle there); not seen yet, it is ready as any; once the agent changes
 // state the mark is done with, and the lamp is as ever: working while it works, out once its next answer is seen

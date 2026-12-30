@@ -5,15 +5,16 @@ import { barAboveSession, createHerdrSidebar, drawnFrom, page, paneFacts, paneOf
 const { icon } = await import('../public/view/icons.js');
 beforeEach(() => window.document.body.replaceChildren());
 
-// An agent idle — its answer seen, or nothing done yet — has no drawing beside it; one at work has its robots
+// An agent idle — its answer seen, or nothing done yet — has no drawing beside it; one at work has its robots, and so has
+// its workspace
 test('An idle agent has nothing drawn beside it, one at work its robots', () => {
   const element = window.document.createElement('div');
-  const working = { ...web, tabs: web.tabs.map((tab) => (tab.id === 'w2:t2' ? { ...tab, panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('working') })) } : tab)) };
+  const working = { ...web, status: /** @type {const} */ ('working'), tabs: web.tabs.map((tab) => (tab.id === 'w2:t2' ? { ...tab, panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('working') })) } : tab)) };
 
   createHerdrSidebar(element, partsOfViews(), page.overlays).show(drawnFrom({ herdr: true, workspaces: [working] }));
 
   const drawn = [...element.querySelectorAll('.herdr-status')].map((lamp) => `${lamp.getAttribute('data-status')}: ${lamp.querySelector('svg')?.classList[0] ?? 'nothing'}`);
-  assert.deepEqual(drawn, ['idle: nothing', 'working: robots', 'idle: nothing', 'idle: nothing']);
+  assert.deepEqual(drawn, ['working: robots', 'working: robots', 'idle: nothing', 'idle: nothing']);
 });
 
 test('An agent whose answer is not seen yet has a robot at rest beside it', () => {

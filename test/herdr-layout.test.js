@@ -182,6 +182,14 @@ test('workspacesShown_Should_LeaveHiddenWorkspacesOut_UnlessOneOfTheirAgentsWait
   assert.deepEqual({ listed: listed.map((one) => one.label), hidden: hidden.map((one) => one.label) }, { listed: ['shop', 'answered', 'asking', 'later'], hidden: ['drafts', 'busy', 'read'] });
 });
 
+// The lamp of such a workspace tells of the one at work, and the other waits for its user all the same
+test('workspacesShown_Should_ListHiddenWorkspace_WhoseAgentIsKeptLit_BesideOneAtWork', () => {
+  const [later, busy] = [workspaceAt('later', 'done', { hidden: true, kept: true }), workspaceAt('busy', 'working')];
+  const both = { ...later, tabs: [...later.tabs, ...busy.tabs] };
+
+  assert.deepEqual(workspacesShown([both], new Map([['later:p1', 7]])), { listed: [both], hidden: [] });
+});
+
 // Over a Codex thread, its side conversation open beside it; over a side conversation, the thread it forks — the
 // session list tells it of one closed too — and whether it is open in its pane now, to be archived from there
 test('sideLinks_Should_TellThreadsSideConversation_AndSideConversationsThread', () => {
