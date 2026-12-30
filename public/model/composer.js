@@ -44,6 +44,8 @@ import { noPane, readRefusal, refusals } from './refusals.js';
 
 /** Whoever works in the session, by name. @type {Readonly<Record<Agent, string>>} */
 export const agentNames = { claude: 'Claude', codex: 'Codex', agy: 'agy' };
+/** Whether it is an agent the viewer works with. @param {unknown} name @returns {name is Agent} */
+export const isAgent = (name) => typeof name === 'string' && Object.hasOwn(agentNames, name);
 /** The program in the session's terminal, by name. @type {Readonly<Record<Agent, string>>} */
 export const askerNames = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity CLI' };
 /**

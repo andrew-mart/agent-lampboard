@@ -573,6 +573,62 @@ test('createTab_Should_StartClaudeGptSeparatelyFromOrdinaryClaude', async () => 
   assert.equal((await view.layout()).claudeGpt, true);
 });
 
+/** A session of each agent, closed. */
+const closedOnes = {
+  claude: '1b6f0f7e-1111-4222-8333-444455556666',
+  codex: '2b6f0f7e-1111-4222-8333-444455556666',
+  agy: '3b6f0f7e-1111-4222-8333-444455556666',
+};
+
+/**
+ * A view of herdr's tabs where a model is chosen for each agent to start with, and an effort for Claude Code and Codex: agy's
+ * model has its effort in its id.
+ * @param {Partial<ToldOfTabs>} [varied]
+ */
+async function startingWithChoices(varied = {}) {
+  const herdr = tabsHerdr();
+  const state = stateIn(tempDir('ccw-start-choices-'));
+  await state.startChoices.set('claude', { model: 'haiku', effort: 'max' });
+  await state.startChoices.set('codex', { model: 'gpt-test', effort: 'high' });
+  await state.startChoices.set('agy', { model: 'gemini-test-low' });
+  const sessions = sessionsOf({ id: closedOnes.claude }, { id: closedOnes.codex, agent: 'codex' }, { id: closedOnes.agy, agent: 'agy' });
+  const view = viewOf({ herdr: herdr.run, state, sessions, claudeCommand: 'claude', claudeGptCommand: 'claude-via-gpt', codexCommand: 'codex', agyCommand: 'agy --yolo', ...varied });
+  /** What was typed into the shells, without the panes. */
+  const typed = () => herdr.changes.flatMap((change) => /^pane send-text \S+ (.*)$/.exec(change)?.[1] ?? []);
+  return { view, state, typed };
+}
+
+test('A new session of each agent starts with the model and the effort chosen for it, but not one of Claude Code through GPT', async () => {
+  const { view, state, typed } = await startingWithChoices();
+  for (const start of /** @type {const} */ (['claude', 'codex', 'agy', 'claude-gpt'])) await view.carryOut('createTab', { tab: 'w2:t1', start });
+  // with no effort chosen, and with nothing chosen, the agent goes by its own settings
+  await state.startChoices.set('claude', { model: 'opus' });
+  await state.startChoices.set('codex', undefined);
+  for (const start of /** @type {const} */ (['claude', 'codex'])) await view.carryOut('createTab', { tab: 'w2:t1', start });
+
+  assert.deepEqual(typed(), [
+    'claude --model haiku --effort max',
+    'codex -m gpt-test -c model_reasoning_effort=high',
+    'agy --yolo --model gemini-test-low',
+    'claude-via-gpt',
+    'claude --model opus',
+    'codex',
+  ]);
+});
+
+// one gone on with has its own model, which its agent keeps
+test('A session gone on with is not given the model chosen for new ones, unless nothing was said in it yet', async () => {
+  const { view, typed } = await startingWithChoices();
+  for (const session of Object.values(closedOnes)) await view.carryOut('reopenSession', { session });
+  const unsaid = await startingWithChoices({ hasTranscript: async () => false });
+  await unsaid.view.carryOut('reopenSession', { session: closedOnes.claude });
+
+  assert.deepEqual([typed(), unsaid.typed()], [
+    [`claude --resume ${closedOnes.claude}`, `codex resume ${closedOnes.codex}`, `agy --yolo --conversation ${closedOnes.agy}`],
+    ['claude --model haiku --effort max'],
+  ]);
+});
+
 // Antigravity CLI starts in a new tab by its command, and an agy conversation goes on — reopened from the page in a tab
 // of its folder — by its id, as agy --conversation <id> does
 test('createTab_Should_StartAgy_AndReopenItsConversationByItsId', async () => {

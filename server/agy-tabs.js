@@ -97,7 +97,7 @@ export function agyInTabs({ command, runs, runsNow, seen }, { herdr, state, rest
     async startOf({ goOn }) {
       if (command === undefined) return undefined;
       const conversation = goOn === undefined ? undefined : await conversationOf(goOn.session);
-      const line = conversation === undefined ? command : `${command} --conversation ${conversation}`;
+      const line = [command, ...(conversation === undefined ? startingWith(await state.startChoices.get('agy')) : ['--conversation', conversation])].join(' ');
       const compactAt = conversation === undefined ? undefined : await state.agyCompact.get(conversation);
       return { line: compactAt === undefined ? line : compactingAt(compactAt, line, restart.shell), trustsFolder: true };
     },
@@ -109,6 +109,16 @@ export function agyInTabs({ command, runs, runsNow, seen }, { herdr, state, rest
       return true;
     },
   };
+}
+
+/**
+ * What follows agy's command to start a new conversation with what was chosen for it.
+ * @param {import('../public/model/start-choices.js').StartChoice | undefined} choice
+ * @returns {string[]}
+ */
+function startingWith(choice) {
+  if (choice === undefined) return [];
+  return ['--model', choice.model, ...(choice.effort === undefined ? [] : ['--effort', choice.effort])];
 }
 
 /**

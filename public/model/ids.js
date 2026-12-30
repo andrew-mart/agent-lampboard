@@ -16,6 +16,15 @@ export function isSubagentId(id) {
   return typeof id === 'string' && /^[0-9a-z-]{1,64}$/i.test(id);
 }
 
+/**
+ * A model's, as its agent takes it on its command line, or an effort's: gpt-6.1-sol, high.
+ * @param {unknown} id
+ * @returns {id is string}
+ */
+export function isModelWord(id) {
+  return typeof id === 'string' && /^[a-z0-9][a-z0-9._/-]{0,99}$/i.test(id);
+}
+
 /** What herdr has in a workspace, a tab or a pane: which of them it is, herdr tells. */
 const inWorkspace = /^[\w:-]{1,40}$/;
 

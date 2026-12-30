@@ -69,6 +69,15 @@ const files = {
     show: (state) => state.agyCompact.get('s9'),
     shown: '800K',
   },
+  'start-choices.json': {
+    held: { claude: { model: 'opus' } },
+    change: (state, n) => state.startChoices.set('codex', { model: `gpt-test-${n}`, effort: 'high' }),
+    changed: { claude: { model: 'opus' }, codex: { model: 'gpt-test-3', effort: 'high' } },
+    overBroken: 'refused',
+    overLocked: 'refused',
+    show: (state) => state.startChoices.get('claude'),
+    shown: { model: 'opus' },
+  },
   'workspace-groups.json': {
     held: [{ name: 'Work', workspaces: ['w9'] }],
     change: (state, n) => state.workspaceGroups.put(`w${n}`, 'New'),

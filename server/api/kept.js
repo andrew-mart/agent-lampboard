@@ -1,7 +1,8 @@
 // @ts-check
 // What the viewer keeps for its user, the same on every device: of a session the messages marked and checked, the prompts set
 // aside for later, the files pinned beside it, the notes on its desk; of herdr's panes which answers were seen, and which are
-// kept lit; of its tabs when each was opened last. A change is answered by what is kept after it.
+// kept lit; of its tabs when each was opened last; of each agent what its new sessions start with. A change is answered by what is
+// kept after it.
 import { homedir } from 'node:os';
 import { parseBookmarkChange } from '../../public/model/bookmarks.js';
 import { parseCheckChange } from '../../public/model/checks.js';
@@ -10,6 +11,7 @@ import { parseLaterChange } from '../../public/model/later.js';
 import { text } from '../../public/model/narrow.js';
 import { parseNoteChange } from '../../public/model/notes.js';
 import { parsePinChange, pinAsFound } from '../../public/model/pins.js';
+import { startChangeOf } from '../../public/model/start-choices.js';
 import { pinnableThere } from '../computers.js';
 import { pinnableAt } from '../files.js';
 import { fieldsOf, refuse, sendJson, sendRevalidated } from '../http.js';
@@ -22,7 +24,7 @@ import { inTrouble, isTrouble } from '../state-file.js';
  * @typedef {import('../desks.js').DeskShown | import('../desks.js').DeskUnread} DeskTold
  *
  * @typedef {object} KeptDeps
- * @property {Pick<import('../viewer-state.js').ViewerState, 'agyCompact' | 'bookmarks' | 'checks' | 'kept' | 'lastOpened' | 'later' | 'pins' | 'seen'>} state
+ * @property {Pick<import('../viewer-state.js').ViewerState, 'agyCompact' | 'bookmarks' | 'checks' | 'kept' | 'lastOpened' | 'later' | 'pins' | 'seen' | 'startChoices'>} state
  * @property {import('../desks.js').Desks} desks
  * @property {(request: import('../http.js').IncomingMessage) => import('../computers.js').Computers} computersOf The other
  *   computers whose files open here, as a request has them: one of theirs may be pinned.
@@ -42,6 +44,7 @@ export function keptAddresses({ state, desks, computersOf }) {
       '/api/seen': async ({ response }) => sendRevalidated(response, await state.seen.all()),
       '/api/kept': async ({ response }) => sendRevalidated(response, await state.kept.all()),
       '/api/last-opened': async ({ response }) => sendRevalidated(response, await state.lastOpened.all()),
+      '/api/start-choices': async ({ response }) => sendJson(response, { choices: await state.startChoices.all() }),
     },
     topics: { seen: state.seen.all, kept: state.kept.all, 'last-opened': state.lastOpened.all },
     post: {
@@ -65,6 +68,13 @@ export function keptAddresses({ state, desks, computersOf }) {
         if (!isTabId(tab) || !isCount(at)) return refuse(response, 400, 'Bad time of a tab opened');
         const time = Math.min(at, Date.now());
         if (time > ((await state.lastOpened.get(tab)) ?? 0)) await state.lastOpened.set(tab, time);
+        return sendJson(response, { ok: true });
+      },
+      // the model and the effort that an agent's new sessions start with, or with null its own again
+      '/api/start-choices': async ({ body, response }) => {
+        const change = startChangeOf(fieldsOf(body));
+        if (change === undefined) return refuse(response, 400, 'Bad choice of a model to start with');
+        await state.startChoices.set(change.agent, change.choice);
         return sendJson(response, { ok: true });
       },
     },

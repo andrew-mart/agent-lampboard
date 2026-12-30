@@ -124,8 +124,10 @@ export function codexInTabs({ command, threads }, { herdr, state, sessions: { co
     async startOf({ goOn }) {
       // a thread names no folder before its first message, and Codex keeps nothing of it to go on with
       const isNew = goOn !== undefined && (await threads()).some((thread) => thread.id === goOn.session && thread.cwd === undefined);
+      const from = isNew ? undefined : goOn;
+      const chosen = from === undefined ? startingWith(await state.startChoices.get('codex')) : [];
       return {
-        line: [command, ...goingOn(isNew ? undefined : goOn)].join(' '),
+        line: [command, ...goingOn(from), ...chosen].join(' '),
         started(pane, at) {
           justStarted.set(pane, at);
         },
@@ -189,6 +191,17 @@ function doneAmong(panes, sessions, open) {
     if (at !== undefined) done.set(pane, at);
   }
   return done;
+}
+
+/**
+ * What follows Codex's command to start a new thread with what was chosen for it. Codex has no option for the effort but -c, which
+ * it calls deprecated in a warning of each start (Codex 0.179): with no effort chosen there is none.
+ * @param {import('../public/model/start-choices.js').StartChoice | undefined} choice
+ * @returns {string[]}
+ */
+function startingWith(choice) {
+  if (choice === undefined) return [];
+  return ['-m', choice.model, ...(choice.effort === undefined ? [] : ['-c', `model_reasoning_effort=${choice.effort}`])];
 }
 
 /**

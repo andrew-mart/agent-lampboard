@@ -59,7 +59,8 @@ const goneAlong = ({ agent, screen, keys: buttons }) => (sent) => {
 };
 
 /**
- * Presses each button of the card over a terminal that asks this, one after another, each time as if it were the first.
+ * Presses each button of the card that answers over a terminal that asks this, one after another, each time as if it were the first:
+ * what folds the card, or shows the models of new sessions in it, is none of the terminal's.
  * @param {Question['agent']} agent
  * @param {Drawn} drawn
  * @returns {Promise<string[]>} — a line for each: what stands on it, and the keys it sent, or why its answer was refused
@@ -92,7 +93,7 @@ async function keysOfEachButton(agent, drawn) {
     assert.ok(live?.state === 'live' && live.dialog, 'the screen is not made out as a question');
     show(live.dialog);
     assert.equal(element.querySelectorAll('.dialog-cancel').length, 1, 'one way out, apart from the others');
-    return [...element.querySelectorAll('button:not(.dialog-card-fold)')];
+    return [...element.querySelectorAll('button')].filter((button) => !button.matches('.dialog-card-fold, .scope-choice *'));
   };
 
   /** @type {string[]} */

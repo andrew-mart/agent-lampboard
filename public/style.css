@@ -3389,6 +3389,29 @@ input.herdr-row-name.failed {
   display: none;
 }
 
+.agy-picker-part {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+/* Whose model is chosen: the session's, or that of the new ones. The two share the width of the menu, as the agents do. */
+.agy-model-popover .scope-choice,
+.start-agents {
+  display: flex;
+}
+
+.agy-model-popover .scope-choice .segment,
+.start-agents .segment {
+  flex: 1 1 auto;
+}
+
+.start-choice-about {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
 .agy-effort-section .segments {
   flex-wrap: wrap;
   min-width: 0;
@@ -5935,9 +5958,12 @@ table.diff tr.gap td {
   margin-left: auto;
 }
 
-.dialog-model-heading > span:not(.icon) {
-  color: var(--text-3);
+.dialog-model-heading .scope-choice {
   font-size: 12px;
+}
+
+.dialog-model .start-choice {
+  overflow: auto;
 }
 
 .dialog-model .dialog-options {
@@ -16669,6 +16695,21 @@ div.blame-run {
 
   .agy-model-option {
     min-height: 36px;
+  }
+
+  /* beside the title and the way out there is no room for it */
+  .dialog-model-heading {
+    flex-wrap: wrap;
+  }
+
+  .dialog-model-heading .scope-choice {
+    display: flex;
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .dialog-model-heading .scope-choice .segment {
+    flex: 1 1 auto;
   }
 
   .head-actions {

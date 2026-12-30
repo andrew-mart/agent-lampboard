@@ -15,13 +15,16 @@ export function codexChoice(raw) {
   return defaultLevel === undefined ? { slug: raw.slug, levels } : { slug: raw.slug, levels, defaultLevel };
 }
 
-/** @param {unknown} reply */
+/** The models that the viewer tells of (/api/codex/models). @param {unknown} reply @returns {readonly CodexChoice[]} */
+export function codexChoices(reply) {
+  return isRecord(reply) && Array.isArray(reply.models) ? reply.models.flatMap((item) => codexChoice(item) ?? []) : [];
+}
+
+/** The same with the arguments of /model for each effort. @param {unknown} reply */
 export function codexPickerModels(reply) {
-  if (!isRecord(reply) || !Array.isArray(reply.models)) return [];
-  return reply.models.flatMap((item) => {
-    const choice = codexChoice(item);
-    if (choice === undefined) return [];
-    const efforts = choice.levels.map((level) => ({ level, id: `${choice.slug} --reasoning=${level}` }));
-    return [{ name: choice.slug, efforts, defaultLevel: choice.defaultLevel }];
-  });
+  return codexChoices(reply).map(({ slug, levels, defaultLevel }) => ({
+    name: slug,
+    efforts: levels.map((level) => ({ level, id: `${slug} --reasoning=${level}` })),
+    defaultLevel,
+  }));
 }

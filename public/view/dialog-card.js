@@ -7,6 +7,7 @@
 import { h, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 import { recall, remember } from './remembered.js';
+import { createStartChoice, scopeChoice } from './start-choice.js';
 
 /**
  * @typedef {import('../model/dialog.js').Dialog} Dialog
@@ -40,6 +41,10 @@ export function createDialogCard({ session, asker, answer }) {
   let isRefusalNew = false;
   /** Whether the card shows its head alone: kept while something is asked. */
   let folded = false;
+  /** Whose model is picked while models are asked about: the session's, or that of new sessions. @type {import('./start-choice.js').ModelScope} */
+  let scope = 'session';
+  /** What new sessions start with; made as it is first gone over to. @type {ReturnType<typeof createStartChoice> | undefined} */
+  let starts;
   const status = h('div', { className: 'dialog-card-status', attrs: { role: 'status' } });
   const unsent = unsentWords(session);
   /** Whether the terminal is out of reach: nothing can be sent. */
@@ -71,9 +76,9 @@ export function createDialogCard({ session, asker, answer }) {
     return made;
   };
 
-  /** All but the one that folds the card. @param {boolean} areUsable */
+  /** All but those that the terminal has no part in. @param {boolean} areUsable */
   const setButtons = (areUsable) => {
-    for (const button of element.querySelectorAll('button')) button.disabled = !areUsable && !button.matches('.dialog-card-fold');
+    for (const button of element.querySelectorAll('button')) button.disabled = !areUsable && !button.matches('.dialog-card-fold, .scope-choice *, .start-choice *');
   };
 
   /**
@@ -182,19 +187,33 @@ export function createDialogCard({ session, asker, answer }) {
 
   /**
    * A model to pick for this session: the effort, which goes along with any, over the models; the way out over them all, in
-   * sight however long their list.
+   * sight however long their list. In their place may be the model that new sessions start with, which the terminal is not asked.
    * @param {Dialog} dialog
    */
   const modelPicker = (dialog) => {
     const ways = dialog.ways.map(wayButton);
     const along = ways.filter((_, at) => !dialog.ways[at]?.leaves);
+    const heading = h('header', { className: 'dialog-model-heading' }, [icon('model'), h('strong', { text: 'Model and effort' }), scopeChoice(scope, (picked) => {
+      scope = picked;
+      if (scope === 'new') {
+        // no other agent asks for a model so
+        starts ??= createStartChoice('claude');
+        starts.show();
+      }
+      draw(dialog);
+      setButtons(!answering && !isAway());
+    }), ...ways.filter((way) => !along.includes(way))]);
+    if (scope === 'new' && starts !== undefined) return [heading, starts.element];
     return [
-      h('header', { className: 'dialog-model-heading' }, [icon('model'), h('strong', { text: 'Model and effort' }), h('span', { text: 'This session only' }), ...ways.filter((way) => !along.includes(way))]),
+      heading,
       ...effortRow(dialog.effort),
       h('div', { className: 'dialog-options' }, dialog.options.map(choice)),
       ...(along.length === 0 ? [] : [h('div', { className: 'dialog-nav' }, along)]),
     ];
   };
+
+  /** @param {Dialog} dialog */
+  const draw = (dialog) => element.replaceChildren(...(dialog.sessionOnly ? modelPicker(dialog) : question(dialog)), status);
 
   return {
     element,
@@ -221,10 +240,11 @@ export function createDialogCard({ session, asker, answer }) {
       element.hidden = dialog === undefined;
       // the picker has no head to fold it to; and what is asked next shows unfolded
       if (dialog === undefined || dialog.sessionOnly) folded = false;
+      if (dialog?.sessionOnly !== true) scope = 'session';
       element.classList.toggle('folded', folded);
       element.classList.toggle('dialog-model', dialog?.sessionOnly === true);
       if (dialog === undefined) return element.replaceChildren();
-      element.replaceChildren(...(dialog.sessionOnly ? modelPicker(dialog) : question(dialog)), status);
+      draw(dialog);
     },
   };
 }

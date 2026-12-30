@@ -142,8 +142,10 @@ export function claudeInTabs({ command, gptCommand, readRecords }, { state, sess
       if (program === undefined) return undefined;
       // quoted: zsh takes the brackets of gpt-6-sol[1m] for a pattern
       const model = throughGpt && answer !== undefined && isGptModel(answer.model) ? ['--model', `'${answer.model}'`] : [];
+      // its models are Claude's: through GPT there are others
+      const chosen = from === undefined && !throughGpt ? startingWith(await state.startChoices.get('claude')) : [];
       return {
-        line: `${shellVariables(variables, restart.shell)}${[program, ...goingOn(from), ...model].join(' ')}`,
+        line: `${shellVariables(variables, restart.shell)}${[program, ...goingOn(from), ...model, ...chosen].join(' ')}`,
         started(pane, at) {
           if (throughGpt) gptPanes.add(pane);
           if (from?.as === 'resume') launches.set(from.session, { launcher: throughGpt ? 'claude-gpt' : 'claude', at });
@@ -170,6 +172,16 @@ export function claudeInTabs({ command, gptCommand, readRecords }, { state, sess
 function goingOn(goOn) {
   if (goOn === undefined) return [];
   return goOn.as === 'resume' ? ['--resume', goOn.session] : ['--resume', goOn.session, '--fork-session'];
+}
+
+/**
+ * What follows Claude Code's command to start a new session with what was chosen for it.
+ * @param {import('../public/model/start-choices.js').StartChoice | undefined} choice
+ * @returns {string[]}
+ */
+function startingWith(choice) {
+  if (choice === undefined) return [];
+  return ['--model', choice.model, ...(choice.effort === undefined ? [] : ['--effort', choice.effort])];
 }
 
 /**

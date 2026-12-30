@@ -1,6 +1,7 @@
 // @ts-check
 // The model and the effort of the session shown, chosen over it: Codex's and Antigravity CLI's from a list the viewer has, by
-// /model typed into its terminal past the box, whose draft and pictures stay; Claude Code's in the menu it opens there.
+// /model typed into its terminal past the box, whose draft and pictures stay; Claude Code's in the menu it opens there. From the
+// list one goes over to what new sessions start with (start-choice.js), as one does from that menu (dialog-card.js).
 import { findAgyModel, parseAgyEffort, parseAgyModelsReply, pickAgyEffort, pickAgyModel } from '../model/agy-models.js';
 import { codexPickerModels } from '../model/codex-models.js';
 import { placeOf } from '../model/herdr.js';
@@ -8,7 +9,9 @@ import { modelName } from '../model/session-facts.js';
 import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { effortHint, modelOption, segment, showModels } from './model-options.js';
 import { alongBar } from './placing.js';
+import { createStartChoice, scopeChoice } from './start-choice.js';
 
 /**
  * @typedef {object} PickerHooks
@@ -153,18 +156,6 @@ function claudePicker(id, { openModels, onActiveChange, onOpen }, overlays) {
  */
 
 /**
- * Subtle right-aligned hint of a model's effort choices inside the popover (e.g. "low–xhigh" or "medium").
- * @param {Model} model
- * @returns {string}
- */
-function effortHint(model) {
-  const first = model.efforts[0];
-  const last = model.efforts.at(-1);
-  if (first === undefined || last === undefined) return '';
-  return first.level === last.level ? first.level : `${first.level}–${last.level}`;
-}
-
-/**
  * The model and the effort chosen from a list: a press on what the session runs on now opens it, with the efforts of that
  * model over the others. What is chosen shows at once, and is taken back if the terminal does not take it.
  * @template {Model} M
@@ -183,6 +174,10 @@ function listPicker(sessionId, { agent, load, find, parseEffort, choose, chooseE
   let loading = false;
   let loadedOnce = false;
   let active = false;
+  /** @type {import('./start-choice.js').ModelScope} */
+  let scope = 'session';
+  /** What new sessions start with; made as it is first gone over to. @type {ReturnType<typeof createStartChoice> | undefined} */
+  let starts;
 
   const trigger = h('button', {
     className: 'fact fact-model fact-model-pick',
@@ -197,7 +192,7 @@ function listPicker(sessionId, { agent, load, find, parseEffort, choose, chooseE
   const modelList = h('div', { className: 'agy-model-list', attrs: { role: 'group', 'aria-label': 'Models' } });
   const emptyNote = h('div', { className: 'agy-picker-empty', attrs: { hidden: '' } });
   const status = h('div', { className: 'agy-picker-status', attrs: { role: 'status' } });
-  const panel = h('div', { className: 'agy-model-popover', attrs: { role: 'dialog', 'aria-label': 'Choose model and effort', hidden: '' } }, [
+  const ofSession = h('div', { className: 'agy-picker-part' }, [
     effortSection,
     h('div', { className: 'agy-models-section' }, [
       h('span', { className: 'agy-picker-label', text: 'Model' }),
@@ -206,6 +201,17 @@ function listPicker(sessionId, { agent, load, find, parseEffort, choose, chooseE
     ]),
     status,
   ]);
+  const panel = h('div', { className: 'agy-model-popover', attrs: { role: 'dialog', 'aria-label': 'Choose model and effort', hidden: '' } });
+
+  /** @param {import('./start-choice.js').ModelScope} picked */
+  const goTo = (picked) => {
+    scope = picked;
+    if (scope === 'new') {
+      starts ??= createStartChoice(agent);
+      starts.show();
+    }
+    panel.replaceChildren(scopeChoice(scope, goTo), scope === 'new' && starts !== undefined ? starts.element : ofSession);
+  };
 
   const shown = () => (asked !== undefined ? { model: asked.model, effort: asked.effort } : current);
 
@@ -240,46 +246,17 @@ function listPicker(sessionId, { agent, load, find, parseEffort, choose, chooseE
     const efforts = activeModel?.efforts ?? [];
     effortSection.hidden = efforts.length <= 1;
     effortButtons.replaceChildren(
-      ...efforts.map((variant) => {
-        const button = h('button', {
-          className: 'segment',
-          text: variant.level,
-          title: `/model ${variant.id}`,
-          attrs: { type: 'button', 'aria-pressed': String(variant.level === state.effort) },
-        });
-        button.addEventListener('click', () => {
-          if (activeModel === undefined) return;
-          const next = chooseEffort(activeModel, variant.level);
-          if (next !== undefined) apply(next);
-        });
-        return button;
-      }),
+      ...efforts.map(({ level, id }) => segment({ text: level, title: `/model ${id}`, isChosen: level === state.effort }, () => {
+        if (activeModel === undefined) return;
+        const next = chooseEffort(activeModel, level);
+        if (next !== undefined) apply(next);
+      })),
     );
 
     emptyNote.hidden = catalog.length > 0;
     if (loading) emptyNote.textContent = 'Loading models…';
     else emptyNote.textContent = loadedOnce ? 'No models available.' : '';
-    modelList.replaceChildren(
-      ...catalog.map((model) => {
-        const selected = activeModel?.name === model.name;
-        const hint = effortHint(model);
-        const button = h(
-          'button',
-          {
-            className: 'agy-model-option',
-            title: model.name,
-            attrs: { type: 'button', 'aria-pressed': String(selected) },
-          },
-          [
-            h('span', { className: 'agy-model-mark' }, selected ? [icon('check')] : []),
-            h('span', { className: 'agy-model-name', text: model.name }),
-            ...(hint === '' ? [] : [h('span', { className: 'agy-model-hint', text: hint })]),
-          ],
-        );
-        button.addEventListener('click', () => apply(choose(model, shown().effort)));
-        return button;
-      }),
-    );
+    showModels(modelList, catalog.map((model) => modelOption({ name: model.name, hint: effortHint(model), isChosen: activeModel?.name === model.name }, () => apply(choose(model, shown().effort)))));
   };
 
   const draw = () => {
@@ -308,6 +285,7 @@ function listPicker(sessionId, { agent, load, find, parseEffort, choose, chooseE
     event.stopPropagation();
     if (!panel.hidden) return close();
     onOpen();
+    goTo('session');
     overlays.open(panel, alongBar(trigger));
     ensureLoaded();
   });

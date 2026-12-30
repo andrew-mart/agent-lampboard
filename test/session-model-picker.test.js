@@ -85,7 +85,7 @@ function pickerOver(t, agent, { takes = async () => true } = {}) {
   const { fetch } = globalThis;
   globalThis.fetch = async (address) => {
     loaded.push(String(address));
-    return Response.json({ models: catalogs[agent] });
+    return Response.json(address === '/api/start-choices' ? { ok: true, choices: {} } : { models: catalogs[agent] });
   };
   const picker = createSessionModelPicker(session, {
     agent,
@@ -307,6 +307,30 @@ test('A session of Codex changes its effort without another model, and keeps the
 
   assert.deepEqual(over.typed, ['/model gpt-test --reasoning=persistent', '/model gpt-other --reasoning=medium', '/model gpt-other --reasoning=low', '/model gpt-test --reasoning=low']);
   assert.equal(over.trigger(), 'gpt-testlow');
+});
+
+// What a session runs on is left alone by what is chosen for the new ones; the menu opens at the session again
+test('The menu of a session of Codex goes over to what new sessions start with, and back', async (t) => {
+  const over = pickerOver(t, 'codex');
+  over.picker.showCurrent('gpt-test', 'high');
+  await over.open();
+  const scopes = () => [...over.picker.panel.querySelectorAll('.scope-choice .segment[aria-pressed="true"]')].map((one) => one.textContent);
+  const shown = [[...scopes(), ...over.chosen()]];
+
+  over.choose('New sessions');
+  await settled();
+  shown.push([...scopes(), ...over.chosen()]);
+  over.choose('gpt-other');
+  await settled();
+  over.choose('This session');
+  shown.push([...scopes(), ...over.chosen()]);
+  over.choose('New sessions');
+  page.press(over.picker.trigger);
+  await over.open();
+  shown.push([...scopes(), ...over.chosen()]);
+
+  assert.deepEqual(shown, [['This session', 'gpt-test', 'high'], ['New sessions', 'As Codex is set'], ['This session', 'gpt-test', 'high'], ['This session', 'gpt-test', 'high']]);
+  assert.deepEqual([over.typed, over.trigger()], [[], 'gpt-testhigh']);
 });
 
 test('The open Codex menu stays inside the header when the window narrows', async (t) => {

@@ -11,6 +11,7 @@ import { parseOutcome } from '../public/model/composer.js';
 import { changeLaterPrompts, parseLaterPrompts } from '../public/model/later.js';
 import { count, isRecord } from '../public/model/narrow.js';
 import { changePins, parsePins } from '../public/model/pins.js';
+import { startChoiceOf } from '../public/model/start-choices.js';
 import { createBranchParents, createViewedChanges } from './changes-kept.js';
 import { createDiagnosticsLog } from './diagnostics.js';
 import { parseSavedHerdr } from './herdr.js';
@@ -55,6 +56,11 @@ export function openViewerState(folder) {
      * is started from the page, so nothing but a threshold is taken from the file (public/model/agy-compact.js).
      */
     agyCompact: createStateMap(at('agy-compact.json'), { what: 'agy compacting thresholds', valueOf: compactAtOf, startsOver: false }),
+    /**
+     * What the new sessions of each agent start with, by the agents' names. It is typed into a shell too, so nothing but a choice
+     * is taken from the file (public/model/start-choices.js).
+     */
+    startChoices: createStateMap(at('start-choices.json'), { what: 'models that new sessions start with', valueOf: startChoiceOf, startsOver: false }),
 
     // These fill up again, or cost little to do again. A broken file is put aside, and a new one is begun.
     /**

@@ -444,6 +444,30 @@ test('The effort of a model stands under the model it is for', async () => {
   assert.deepEqual(answers.map(({ pressed }) => pressed), [{ level: 2 }]);
 });
 
+// The terminal is asked nothing for what new sessions start with; what is asked next is asked of the session
+test('The panel of models goes over to what new sessions start with, whatever becomes of the terminal, and is of the session once opened anew', async (t) => {
+  const { fetch } = globalThis;
+  t.after(() => void (globalThis.fetch = fetch));
+  globalThis.fetch = async (address) => Response.json(address === '/api/start-choices' ? { choices: { claude: { model: 'haiku' } } } : { models: [] });
+  const models = dialogOf({ id: 'models', lines: ['Select model'], options: [optionOf({ number: '1', label: 'Opus', current: true })], ways: [wayOut('Cancel')], sessionOnly: true });
+  const { element, texts, press, answers, show, shut } = cardShowing(models);
+  const chosen = () => texts('.start-choice .agy-model-option[aria-pressed="true"] .agy-model-name');
+
+  await press('New sessions');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const over = { chosen: chosen(), ofSession: texts('.dialog-option-label'), waysOut: texts('.dialog-cancel') };
+  // the terminal's cursor moved, and then it went out of reach
+  show({ ...models, id: 'models, another current' });
+  shut();
+  const usable = [...element.querySelectorAll('button')].filter((button) => !button.disabled && button.matches('.agy-model-option')).length;
+  const kept = chosen();
+  show(undefined);
+  show(models);
+
+  assert.deepEqual(over, { chosen: ['Haiku'], ofSession: [], waysOut: ['Cancel'] });
+  assert.deepEqual([kept, usable, chosen(), texts('.dialog-option-label'), answers], [['Haiku'], 5, [], ['Opus'], []]);
+});
+
 // A model picked for the session alone is a panel of the page's own: it says so, the effort, which goes with any model, stands
 // over them, and the way out over it all, in sight however long the list. Nothing folds it, though what was asked before was
 // folded
@@ -460,7 +484,7 @@ test('A model for this session alone is picked in a panel of its own', async () 
   });
   show(models);
   const order = [...element.querySelectorAll('header, .dialog-levels, .dialog-options, .dialog-nav')].map((part) => part.className);
-  const parts = { isPanel: element.classList.contains('dialog-model'), folded: element.classList.contains('folded'), heading: texts('header strong, header button, header span:not(.icon)'), under: texts('.dialog-nav button') };
+  const parts = { isPanel: element.classList.contains('dialog-model'), folded: element.classList.contains('folded'), heading: texts('header strong, header button'), under: texts('.dialog-nav button') };
 
   for (const name of ['Cancel', '↓ Next', 'Haiku', 'high']) {
     show(models);
@@ -468,6 +492,6 @@ test('A model for this session alone is picked in a panel of its own', async () 
   }
 
   assert.deepEqual(order, ['dialog-model-heading', 'dialog-levels', 'dialog-options', 'dialog-nav']);
-  assert.deepEqual(parts, { isPanel: true, folded: false, heading: ['Model and effort', 'This session only', 'Cancel'], under: ['↑ Previous', '↓ Next'] });
+  assert.deepEqual(parts, { isPanel: true, folded: false, heading: ['Model and effort', 'This session', 'New sessions', 'Cancel'], under: ['↑ Previous', '↓ Next'] });
   assert.deepEqual(answers.map(({ pressed }) => pressed), [{ way: 1 }, { way: 2 }, { option: 1 }, { level: 2 }]);
 });

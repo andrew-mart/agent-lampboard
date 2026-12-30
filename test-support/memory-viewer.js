@@ -9,6 +9,7 @@ import { changeLaterPrompts, parseLaterChange } from '../public/model/later.js';
 import { isRecord } from '../public/model/narrow.js';
 import { endingOf } from '../public/model/open-tabs.js';
 import { phraseOf, topPhrases, withPhraseSent } from '../public/model/phrases.js';
+import { startChangeOf } from '../public/model/start-choices.js';
 import { opensAt } from './clock.js';
 import { createMemoryComputer } from './memory-computer.js';
 import { createMemoryDesks } from './memory-desks.js';
@@ -130,6 +131,8 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   /** The answers seen and the agents kept lit, on any device: herdr's count as each was marked, by its pane. */
   /** @type {Record<'seen' | 'kept', Map<string, number>>} */
   const marks = { seen: new Map(), kept: new Map() };
+  /** What the new sessions of each agent start with. @type {Map<string, import('../public/model/start-choices.js').StartChoice>} */
+  const startChoices = new Map();
   /** @param {'seen' | 'kept'} which @param {Asked['body']} told — count: null, an agent kept lit is let go out */
   const mark = (which, { pane, count }) => {
     if (typeof pane !== 'string') return undefined;
@@ -320,6 +323,14 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     'POST /api/last-opened': ({ body: { tab, at } }) => {
       if (typeof tab !== 'string' || typeof at !== 'number') return undefined;
       herdr.isOpened(tab, at);
+      return { ok: true };
+    },
+    'GET /api/start-choices': () => ({ choices: Object.fromEntries(startChoices) }),
+    'POST /api/start-choices': ({ body }) => {
+      const change = startChangeOf(body);
+      if (change === undefined) return undefined;
+      if (change.choice === undefined) startChoices.delete(change.agent);
+      else startChoices.set(change.agent, change.choice);
       return { ok: true };
     },
     'GET /api/live': ofSession(herdr.liveState),

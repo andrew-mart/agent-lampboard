@@ -55,6 +55,29 @@ test('stream_Should_SendLiveModelAndWindowBeforeAnyMessages', async (t) => {
   assert.deepEqual(await next(), { event: 'session-status', data: status });
 });
 
+// What is chosen is typed into a shell behind the agent's command: nothing but a model and an effort of an agent there is gets that far
+test('The model that new sessions start with is kept for each agent, until it is chosen anew or taken back', async (t) => {
+  const { base, port } = await withServer(t);
+  const kept = async () => (await fetch(`${base}/api/start-choices`)).json();
+  /** @param {unknown} told */
+  const choose = async (told) => (await post(port, '/api/start-choices', pageHeaders(port), JSON.stringify(told))).status;
+
+  const atFirst = await kept();
+  const taken = [await choose({ agent: 'claude', choice: { model: 'opus', effort: 'high' } }), await choose({ agent: 'codex', choice: { model: 'gpt-test' } }), await choose({ agent: 'claude', choice: { model: 'haiku' } })];
+  const chosen = await kept();
+  const refused = [
+    await choose({ agent: 'shell', choice: { model: 'opus' } }),
+    await choose({ agent: 'claude', choice: { model: 'opus; rm -rf ~' } }),
+    await choose({ agent: 'claude', choice: { model: '--resume' } }),
+    await choose({ agent: 'claude', choice: { model: 'opus', effort: '$(whoami)' } }),
+    await choose({ agent: 'claude' }),
+  ];
+  const takenBack = await choose({ agent: 'claude', choice: null });
+
+  assert.deepEqual([atFirst, taken, chosen], [{ choices: {} }, [200, 200, 200], { choices: { codex: { model: 'gpt-test' }, claude: { model: 'haiku' } } }]);
+  assert.deepEqual([refused, takenBack, await kept()], [[400, 400, 400, 400, 400], 200, { choices: { codex: { model: 'gpt-test' } } }]);
+});
+
 test('usage_Should_ShowChatGptAccount_WhenNoCodexThreadIsOpen', async (t) => {
   const usage = { fiveHour: undefined, sevenDay: { percent: 63, resetsAt: 2_000_000 }, readAt: 900 };
   const { base } = await withServer(t, { chatgptUsage: usage });
