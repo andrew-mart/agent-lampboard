@@ -39,7 +39,7 @@ import { createShownFile } from './shown-file.js';
  * @property {() => void} onClose
  * @property {() => void} onTree — the project's files beside the file hidden, or shown again
  * @property {() => void} onPair — what the leaf lies over stood beside it, or covered by it again
- * @property {() => void} onWhole — the whole window taken, for a branch's changes or for what was changed in a file alone, or given back
+ * @property {() => void} onWhole — the whole window taken for a branch's changes, or given back
  */
 
 /**
@@ -94,10 +94,10 @@ export function createPanelLeaf(parts, presses, overlays) {
   // what the file imports and what imports it
   const linksButton = panelButton('links', 'Links: what the file imports, and what imports it', 'panel-links');
   // beside the project's files: the file the whole panel, the files hidden — and back
-  const treeToggle = panelButton('widen', 'Hide the files: the file the whole panel', 'panel-tree');
+  const treeToggle = panelButton('side-hide', 'Hide the files: the file the whole panel', 'panel-tree');
   // over a document: the document beside it — and back
   const pairToggle = panelButton('columns', 'Show the document beside it', 'panel-pair');
-  // over a branch's changes: the whole window for them, over one of them for it alone — and back
+  // over a branch's changes: the whole window for them — and back
   const whole = panelButton('maximize', 'Take the whole window', 'panel-whole');
   const reload = panelButton('reload', 'Reload file', 'panel-reload');
   // a list's own buttons — a note's — before ↻, in one row with the leaf's
@@ -153,7 +153,7 @@ export function createPanelLeaf(parts, presses, overlays) {
   // there, under the file's name
   const top = h('div', { className: 'panel-top' }, [
     h('div', { className: 'panel-grip', attrs: { 'aria-hidden': 'true' } }),
-    h('header', { className: 'panel-head' }, [back, treeToggle, title, tools, pairToggle, whole, putAway, close]),
+    h('header', { className: 'panel-head' }, [treeToggle, back, title, tools, pairToggle, whole, putAway, close]),
   ]);
   const element = h('div', { className: 'panel-main' }, [top, note, computer.silence, body, ...file.under]);
 
@@ -263,7 +263,7 @@ export function createPanelLeaf(parts, presses, overlays) {
   const drawTree = (tree) => {
     treeToggle.hidden = tree === undefined;
     if (tree === undefined) return;
-    treeToggle.replaceChildren(icon(tree === 'shown' ? 'widen' : 'folder'));
+    treeToggle.replaceChildren(icon(tree === 'shown' ? 'side-hide' : 'side-show'));
     treeToggle.title = tree === 'shown' ? 'Hide the files: the file the whole panel' : 'Show the files beside the file';
     treeToggle.setAttribute('aria-label', treeToggle.title);
     treeToggle.setAttribute('aria-pressed', String(tree === 'hidden'));
@@ -280,7 +280,7 @@ export function createPanelLeaf(parts, presses, overlays) {
   const drawWhole = (isWhole) => {
     whole.hidden = isWhole === undefined;
     whole.replaceChildren(icon(isWhole === true ? 'restore' : 'maximize'));
-    whole.title = isWhole === true ? 'Give the window back (Esc)' : step?.kind === 'list' ? 'Take the whole window' : 'Take the whole window, without the files';
+    whole.title = isWhole === true ? 'Give the window back (Esc)' : 'Take the whole window';
     whole.setAttribute('aria-label', whole.title);
     whole.setAttribute('aria-pressed', String(isWhole === true));
   };

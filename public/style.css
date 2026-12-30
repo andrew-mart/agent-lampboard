@@ -9058,6 +9058,8 @@ a.file-link:hover {
 .panel-side {
   flex: none;
   width: var(--side-width, clamp(170px, 32%, 300px));
+  /* made so wide while there was more room, they leave the file as much as the edge between them does (file-panel.js) */
+  max-width: calc(100% - 280px);
   min-height: 0;
   overflow: auto;
   border-right: 1px solid var(--border);
@@ -10839,6 +10841,10 @@ div.blame-run {
   width: var(--side-width, clamp(230px, 26%, 420px));
 }
 
+.file-panel.whole .panel-side {
+  width: var(--window-side-width, clamp(230px, 26%, 420px));
+}
+
 /* the buttons of a changed file in the panel's head */
 .change-tools {
   display: flex;
@@ -11180,13 +11186,11 @@ div.blame-run {
   margin: 0 -4px;
 }
 
-.file-panel.split:not(.tree-hidden) > .side-resizer {
-  display: block;
-}
-
-@container file-panel (max-width: 560px) {
-  .file-panel.split:not(.tree-hidden) > .side-resizer {
-    display: none;
+/* where the files are there beside the one shown; the whole window has an edge of its own, for a width of its own */
+@container file-panel (min-width: 561px) {
+  .file-panel.split:not(.tree-hidden, .whole) > .side-resizer.of-panel,
+  .file-panel.split.whole:not(.tree-hidden) > .side-resizer.of-window {
+    display: block;
   }
 }
 

@@ -1585,7 +1585,7 @@ test('The changes come back as they were left; and where there is room for both,
   assert.deepEqual({ narrow, wide, again: reviewed(panel).title[0] }, { narrow: 'Branch changes', wide: ['limits.ts', 3], again: 'rate.ts' });
 });
 
-test('The changes take the whole window when asked over the list of them, the list beside each, as long as they are gone through; Esc gives it back before it closes them', async () => {
+test('The changes take the whole window when asked, as long as they are gone through; Esc gives it back before it closes them', async () => {
   const { panel, files } = filePanel();
   files.showChanges(shopChanges);
   await settled();
@@ -1593,7 +1593,7 @@ test('The changes take the whole window when asked over the list of them, the li
   const before = isWhole();
   await press(panel, '.panel-whole');
   await press(panel, '.change[data-file="README.md"]');
-  const asked = [isWhole(), reviewed(panel).beside && !panel.classList.contains('tree-hidden')];
+  const asked = isWhole();
   files.showNote(noteShown('n1'));
   await settled();
   const note = [isWhole(), panel.querySelector('.panel-whole')?.hasAttribute('hidden')];
@@ -1604,45 +1604,52 @@ test('The changes take the whole window when asked over the list of them, the li
   const given = [isWhole(), files.isOpen()];
   files.putAway();
 
-  assert.deepEqual({ before, asked, note, again, given, closed: files.isOpen() }, { before: false, asked: [true, true], note: [false, true], again: true, given: [false, true], closed: false });
+  assert.deepEqual({ before, asked, note, again, given, closed: files.isOpen() }, { before: false, asked: true, note: [false, true], again: true, given: [false, true], closed: false });
 });
 
-test('Asked for over the change of a file, the whole window is for it alone; the files stand beside it there once they are asked for, and as they stood before once the window is given back', async () => {
-  const { panel, files } = filePanel();
-  const source = changesIn(['src/limits.ts', 'src/rate.ts']);
-  files.showChanges(source);
-  await settled();
-  await press(panel, '.change[data-file="src/limits.ts"]');
-  const state = () => [panel.classList.contains('whole') ? 'whole window' : 'panel', panel.classList.contains('tree-hidden') ? 'alone' : 'with the files'].join(', ');
+test('In the whole window the files stand beside the change, and are hidden there apart from how they stand in the panel: each as the reader left it, the next time too', async () => {
+  const opened = async () => {
+    const { panel, files } = filePanel();
+    files.showChanges(changesIn(['src/limits.ts', 'src/rate.ts']));
+    await settled();
+    await press(panel, '.change[data-file="src/limits.ts"]');
+    const state = () => `${panel.classList.contains('whole') ? 'window' : 'panel'}, ${panel.classList.contains('tree-hidden') ? 'alone' : 'with the files'}`;
+    return { panel, files, state };
+  };
+  const { panel, files, state } = await opened();
   const seen = [state()];
-  for (const button of ['.panel-whole', '.change-next', '.panel-tree', '.panel-tree']) {
+  for (const button of ['.panel-whole', '.panel-tree', '.change-next']) {
     await press(panel, button);
     seen.push(state());
   }
   files.putAway();
   seen.push(state());
-  // left in the whole window, the review opens there the next time, with its files to choose from
   await press(panel, '.panel-whole');
-  files.close();
-  files.showChanges(source);
-  await settled();
-  await press(panel, '.change[data-file="src/limits.ts"]');
-  seen.push(state());
+  const later = await opened();
+  const left = later.state();
+  await press(later.panel, '.panel-tree');
 
-  assert.deepEqual(seen, ['panel, with the files', 'whole window, alone', 'whole window, alone', 'whole window, with the files', 'whole window, alone', 'panel, with the files', 'whole window, with the files']);
+  assert.deepEqual({ seen, left, shown: later.state() }, { seen: ['panel, with the files', 'window, with the files', 'window, alone', 'window, alone', 'panel, with the files'], left: 'window, alone', shown: 'window, with the files' });
 });
 
-test('The button of the whole window tells what the window is for: the files with what was changed, over the list of them, or that alone', async () => {
-  const { panel, files } = filePanel();
-  const name = () => panel.querySelector('.panel-whole')?.getAttribute('aria-label');
-  files.showChanges(shopChanges);
-  await settled();
-  const overList = name();
-  await press(panel, '.change[data-file="README.md"]');
-  const overChange = name();
-  await press(panel, '.panel-whole');
+test('The files are as wide in the whole window as they were made there, and in the panel as they were made in it, the next time too', (t) => {
+  const made = () => {
+    const { panel } = filePanel();
+    const side = panel.querySelector('.panel-side');
+    assert.ok(side);
+    t.mock.method(panel, 'getBoundingClientRect', () => new window.DOMRect(0, 0, 1600, 900));
+    t.mock.method(side, 'getBoundingClientRect', () => new window.DOMRect(0, 0, 300, 900));
+    /** The edge between the files and the one shown, moved by a key. @param {string} edge @param {string} key */
+    const move = (edge, key) => panel.querySelector(`.side-resizer${edge}`)?.dispatchEvent(new window.KeyboardEvent('keydown', { key }));
+    const widths = () => ['--side-width', '--window-side-width'].map((width) => panel.style.getPropertyValue(width));
+    return { move, widths };
+  };
+  const { move, widths } = made();
+  move('.of-window', 'ArrowRight');
+  const inWindow = widths();
+  move('.of-panel', 'ArrowLeft');
 
-  assert.deepEqual([overList, overChange, name()], ['Take the whole window', 'Take the whole window, without the files', 'Give the window back (Esc)']);
+  assert.deepEqual({ inWindow, inBoth: widths(), later: made().widths() }, { inWindow: ['', '316px'], inBoth: ['284px', '316px'], later: ['284px', '316px'] });
 });
 
 // A long path scrolled sideways — the mouse selecting it past its end — keeps its place while its file is shown again at

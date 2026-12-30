@@ -158,8 +158,11 @@ const panelWidth = { property: '--panel-width', storageKey: 'viewer.panelWidth' 
 const pairWidth = { property: '--pair-width', storageKey: 'viewer.pairWidth' };
 /** How much of that the document has. @type {import('./resizer.js').PanelWidth} */
 const underWidth = { property: '--under-width', storageKey: 'viewer.underWidth' };
-/** The width of the files beside the one shown. @type {import('./resizer.js').PanelWidth} */
+/** The width of the files beside the one shown, and their width in the whole window. */
+/** @type {import('./resizer.js').PanelWidth} */
 const sideWidth = { property: '--side-width', storageKey: 'viewer.sideWidth' };
+/** @type {import('./resizer.js').PanelWidth} */
+const windowSideWidth = { property: '--window-side-width', storageKey: 'viewer.windowSideWidth' };
 /** A leaf is no narrower than this beside another, and the panel than twice that. */
 const narrowestLeaf = 280;
 /** Where it is kept whether a document stands beside what it opened. */
@@ -168,8 +171,8 @@ const pairKey = 'viewer.panelPair';
 const wholeKey = 'viewer.changesWhole';
 /** From this width on the panel has room for a branch's changes and what was changed in one of the files. */
 const widthForChange = 900;
-/** Where it is kept whether the project's files are hidden beside a file. */
-const treeKey = 'viewer.panelTree';
+/** Where it is kept whether the files are hidden beside the one shown, in the panel and in the whole window. */
+const treeKeys = { panel: 'viewer.panelTree', window: 'viewer.windowTree' };
 const docsKey = 'viewer.docs';
 const folderOrderKey = 'viewer.folderOrder';
 
@@ -271,7 +274,7 @@ export function createFilePanel(parts, overlays) {
   let leaves = [newLeaf()];
 
   for (const width of [panelWidth, pairWidth]) restoreWidth(layout, width);
-  for (const width of [underWidth, sideWidth]) restoreWidth(panel, width);
+  for (const width of [underWidth, sideWidth, windowSideWidth]) restoreWidth(panel, width);
   /** @param {import('./resizer.js').PanelWidth} width @param {number} min @param {string} className */
   const edge = (width, min, className) =>
     createResizer({ layout, width, side: 'right', min, max: () => window.innerWidth - 480, measure: () => panel.getBoundingClientRect().width, label: 'File panel width', className: `panel-resizer ${className}` });
@@ -286,32 +289,32 @@ export function createFilePanel(parts, overlays) {
     label: 'Document width',
     className: 'leaf-resizer',
   });
-  /** Between the files and the one shown beside them. */
-  const besideFiles = createResizer({
-    layout: panel,
-    width: sideWidth,
-    side: 'left',
-    min: 150,
-    max: () => panel.getBoundingClientRect().width - narrowestLeaf,
-    measure: () => side.getBoundingClientRect().width,
-    label: 'File list width',
-    className: 'side-resizer',
-  });
+  /** Between the files and the one shown beside them. @param {import('./resizer.js').PanelWidth} width @param {string} className */
+  const besideFiles = (width, className) =>
+    createResizer({
+      layout: panel,
+      width,
+      side: 'left',
+      min: 150,
+      max: () => panel.getBoundingClientRect().width - narrowestLeaf,
+      measure: () => side.getBoundingClientRect().width,
+      label: 'File list width',
+      className: `side-resizer ${className}`,
+    });
   leavesElement.append(...leaves.map((leaf) => leaf.element), between);
-  panel.replaceChildren(edge(panelWidth, 320, 'of-one'), edge(pairWidth, 2 * narrowestLeaf, 'of-pair'), side, besideFiles, leavesElement);
+  panel.replaceChildren(edge(panelWidth, 320, 'of-one'), edge(pairWidth, 2 * narrowestLeaf, 'of-pair'), side, besideFiles(sideWidth, 'of-panel'), besideFiles(windowSideWidth, 'of-window'), leavesElement);
 
   /** The project's files shown last: shown again as they were left for the same project. */
   /** @type {ProjectFiles | undefined} */
   let projectShown;
 
-  /** The files hidden beside the file, or shown: as the reader left them, the next time too. */
-  let isTreeShown = recall(treeKey) !== 'hidden';
+  const hasWindow = () => panel.classList.contains('whole');
+  /** Whether the files stand beside the one shown, in the panel and in the whole window: each as the reader left it, the next time too. */
+  const areFilesShown = { panel: recall(treeKeys.panel) !== 'hidden', window: recall(treeKeys.window) !== 'hidden' };
   const switchTree = () => {
-    if (hasWindow()) isAlone = !isAlone;
-    else {
-      isTreeShown = !isTreeShown;
-      remember(treeKey, isTreeShown ? '' : 'hidden');
-    }
+    const place = hasWindow() ? 'window' : 'panel';
+    areFilesShown[place] = !areFilesShown[place];
+    remember(treeKeys[place], areFilesShown[place] ? '' : 'hidden');
     draw();
   };
   /** Whether a document is to stand beside what it opened, not under it: as the reader left it, the next time too. */
@@ -324,14 +327,9 @@ export function createFilePanel(parts, overlays) {
 
   /** Whether a branch's changes are to have the whole window: as the reader left it, the next time too. */
   let isWholeWanted = recall(wholeKey) === 'on';
-  /** Whether it is there for what was changed in a file alone, the files hidden: until the changes are opened anew. */
-  let isAlone = !isTreeShown;
-  const hasWindow = () => panel.classList.contains('whole');
   const switchWhole = () => {
     isWholeWanted = !isWholeWanted;
     remember(wholeKey, isWholeWanted ? 'on' : '');
-    // asked for over the list of the files, it is for them as well
-    isAlone = trail.now().shown?.kind !== 'list';
     draw();
   };
   /** The branch's changes shown last: shown again as they were left. */
@@ -348,9 +346,9 @@ export function createFilePanel(parts, overlays) {
     // a branch's changes are gone through: they, or what was come to from them
     const isOfChanges = [...behind, shown].some((step) => step?.kind === 'list' && step.list.changes !== undefined);
     const isWhole = isOfChanges ? isWholeWanted : undefined;
-    const areFilesShown = isWhole === true ? !isAlone : isTreeShown;
+    const isTreeShown = areFilesShown[isWhole === true ? 'window' : 'panel'];
     panel.hidden = shown === undefined;
-    panel.classList.toggle('tree-hidden', !areFilesShown);
+    panel.classList.toggle('tree-hidden', !isTreeShown);
     panel.classList.toggle('paired', isPaired);
     layout.classList.toggle('with-panel', shown !== undefined);
     layout.classList.toggle('with-pair', isPaired || isOfChanges);
@@ -366,7 +364,7 @@ export function createFilePanel(parts, overlays) {
     // what lies under is on its leaf as it was left. Let go of since, it is drawn once it is seen: beside the other, or by itself
     const isUnderDrawn = isPaired || (under !== undefined && leaves.some((leaf) => leaf.visit() === under.visit));
     const [top, beneath] = arrange([shown, isUnderDrawn ? under : undefined].filter((step) => step !== undefined));
-    const tree = beside === undefined ? undefined : areFilesShown ? 'shown' : 'hidden';
+    const tree = beside === undefined ? undefined : isTreeShown ? 'shown' : 'hidden';
     // beside the file too, the project's files keep their buttons in the head: they go by the file, chosen in the tree
     top?.stand({ behind, under, isPaired, tree, isWhole, actions: list?.actions });
     // no way back while something it opened is there: it would take that away
@@ -585,8 +583,6 @@ export function createFilePanel(parts, overlays) {
     const changes = changesOf(source);
     if (tree !== undefined) changes.review.choose(tree);
     changesShown = changes;
-    // there are its files to choose from first
-    isAlone = !isTreeShown;
     const step = listStep(changes, { name: 'Branch changes', short: 'Changes', icon: 'branch', back: "Back to the branch's changes" });
     const read = way({ ...step, list: { ...step.list, beside: true, changes } });
     const { shown } = trail.now();
