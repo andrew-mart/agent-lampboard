@@ -107,7 +107,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
       // a Codex thread's side conversation open beside it, a side conversation's thread
       const sides = sideButtons(id, {
         address,
-        archive: () => herdr.archiveSide(id),
+        archive: herdr.archiveSide,
         titleOf: (session) => nameOf({ kind: 'session', id: session }, state.now()),
       });
       const restart = createRestartRow(id, { carryOut: herdr.carryOut, willLead: address.willLead });

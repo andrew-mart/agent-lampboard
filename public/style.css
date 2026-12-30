@@ -3221,8 +3221,8 @@ input.herdr-row-name.failed {
   cursor: pointer;
 }
 
-/* a chip that goes somewhere — a Codex thread's side conversation, a side conversation's thread — and a cross on the second
-   that closes the side conversation (side-buttons.js). Its buttons fill it: a press between them would open the details */
+/* a chip that goes somewhere — a Codex thread's side conversation, a side conversation's thread — with a cross that closes the
+   side conversation while it is open (side-buttons.js). Its buttons fill it: a press between them would open the details */
 .fact-going {
   gap: 0;
   max-width: none;

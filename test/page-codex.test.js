@@ -89,6 +89,16 @@ test('A side conversation of Codex is gone to from its thread and back, and clos
   assert.deepEqual([page.title(), page.texts('.fact-going')], [thread.title, []]);
 });
 
+test('A side conversation of Codex is closed from its thread, and the page stays there', async (t) => {
+  const beside = { shop: { codex: { session: thread, side: aside.id } } };
+  const page = await openPage(t, { sessions: [thread, aside], herdr: beside }, { at: `#/${thread.id}` });
+
+  await page.press('Close its side conversation: Codex archives it');
+
+  assert.deepEqual(page.viewer.asked('POST /api/side/archive').map(({ body }) => body), [{ session: aside.id }]);
+  assert.deepEqual([page.title(), page.texts('.fact-going')], [thread.title, []]);
+});
+
 test('A side conversation closed in the terminal leads to its thread, as the list tells it', async (t) => {
   const page = await openPage(t, { sessions: [thread, { ...aside, side: thread.id }], herdr }, { at: `#/${aside.id}` });
 

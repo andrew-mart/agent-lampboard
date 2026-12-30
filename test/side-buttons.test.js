@@ -14,16 +14,16 @@ const titleOf = (/** @type {string} */ id) => titles.get(id);
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // Over a Codex thread with a side conversation open beside it, a chip named by the side conversation goes to it; over
-// the side conversation, a chip named by the thread goes back to it, and the cross on that chip closes the side
-// conversation at once — Codex archives it — the page going back to the thread then. What has nowhere to go, or nothing to
-// close, is hidden: a phone shows no title on hover, so the chips say where they go
-test('sideButtons_Should_GoBetweenThreadAndSideConversation_ByNamedChips_AndCloseItByTheCrossOnItsChip', async () => {
+// the side conversation, a chip named by the thread goes back to it. The cross on either closes the side conversation at
+// once — Codex archives it: over that one the page goes back to the thread then, over the thread it stays. What has nowhere
+// to go, or nothing to close, is hidden: a phone shows no title on hover, so the chips say where they go
+test('sideButtons_Should_GoBetweenThreadAndSideConversation_ByNamedChips_AndCloseItByTheCrossOnEither', async () => {
   /** @type {string[]} */
   const done = [];
   const go = (/** @type {string} */ hash) => void done.push(`go ${hash}`);
   const actions = {
     address: { go, willLead: () => (/** @type {string} */ hash) => (go(hash), true) },
-    archive: async () => { done.push('archive'); return /** @type {const} */ ({ ok: true }); },
+    archive: async (/** @type {string} */ side) => { done.push(`archive ${side}`); return /** @type {const} */ ({ ok: true }); },
     titleOf,
   };
   const overThread = sideButtons('garden', actions);
@@ -34,7 +34,7 @@ test('sideButtons_Should_GoBetweenThreadAndSideConversation_ByNamedChips_AndClos
   const names = (buttons) => pressable(buttons).map((button) => button.textContent || button.title);
   /** @param {ReturnType<typeof sideButtons>} buttons @param {string} name */
   const press = (buttons, name) => pressable(buttons)[names(buttons).indexOf(name)]?.click();
-  const cross = 'Close this side conversation: Codex archives it';
+  const [cross, crossOverThread] = ['Close this side conversation: Codex archives it', 'Close its side conversation: Codex archives it'];
 
   overThread.show(garden({ side: 'tomato' }), undefined);
   overSide.show(garden({ side: 'tomato' }), undefined);
@@ -45,15 +45,19 @@ test('sideButtons_Should_GoBetweenThreadAndSideConversation_ByNamedChips_AndClos
   // pressed again before it is done
   press(overSide, cross);
   await settled();
+  press(overThread, crossOverThread);
+  press(overThread, crossOverThread);
+  await settled();
+  overThread.show(garden({}), undefined);
   overSide.show(garden({}), 'garden');
-  const closed = names(overSide);
+  const closed = { thread: names(overThread), side: names(overSide) };
 
   assert.deepEqual(
     { visible, done, closed },
     {
-      visible: { thread: ['Side · What colour is a ripe tomato?'], side: ['Thread · Name the vegetable', cross] },
-      done: ['go #/tomato', 'go #/garden', 'archive', 'go #/garden'],
-      closed: ['Thread · Name the vegetable'],
+      visible: { thread: ['Side · What colour is a ripe tomato?', crossOverThread], side: ['Thread · Name the vegetable', cross] },
+      done: ['go #/tomato', 'go #/garden', 'archive tomato', 'go #/garden', 'archive tomato'],
+      closed: { thread: [], side: ['Thread · Name the vegetable'] },
     },
   );
 });
