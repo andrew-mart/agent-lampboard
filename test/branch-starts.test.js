@@ -56,6 +56,18 @@ test('A branch starts from the parent as it was fetched, when the one here was l
   assert.deepEqual(await startsIn(repo, 'feat'), [{ parent: 'origin/main', sha: fetched, how: 'made-from' }]);
 });
 
+test('A branch starts where it did though a commit was made on it after the history was read, and before the branches were', async () => {
+  const repo = await gitRepo();
+  const first = await repo.commit({ 'a.txt': 'a\n' }, 'start');
+  await repo.git('checkout', '-q', '-b', 'feat');
+  const { history } = await readBranches(repo.dir);
+  await repo.commit({ 'b.txt': 'b\n' }, 'feat: b');
+
+  const [start] = await startsOf(repo.dir, await readBranches(repo.dir, history), 'feat');
+
+  assert.deepEqual(start, { branch: 'feat', parent: 'main', sha: first, how: 'made-from' });
+});
+
 /** What git wrote down as it made the branches is gone, as after a clone. @param {Repo} repo */
 const forgetMaking = ({ git }) => git('reflog', 'expire', '--expire=now', '--all');
 

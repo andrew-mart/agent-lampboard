@@ -97,6 +97,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **Files**: `server/files.js` reads and saves a text, `server/project.js` lists and searches a folder, `server/transfer.js` has downloads and uploads, `server/language-servers.js` looks up names.
   Files of another computer go through `server/computers.js` and `server/other-viewer.js`; `server/api/where-it-is.js` passes on a request that names a path there.
 - **What a branch changed**: `server/branch-changes.js` (`branchChanges`) has its files with their edits, `server/branch-starts.js` (`startsOf`) finds the parent and the start,
+  `server/commit-changes.js` (`createCommitChanges`) remembers what the commits changed, git being slow to tell it.
   `server/file-versions.js` (`fileVersions`) reads a file before and after, `server/blame.js` (`versionBlame`) tells whose the lines of either were. `server/changes-kept.js` keeps the marks of what was viewed, and the parents chosen by hand.
   In which work trees a session works `server/work-trees.js` tells (`createWorkTrees`, `workTreesOffered`), by the paths in its transcript (`server/named-paths.js`).
 - **Voice calls and meetings with Codex**: `server/codex-voice.js`, `server/meeting-*.js`, and on the page `public/view/voice.js`, `public/view/meeting-*.js`.

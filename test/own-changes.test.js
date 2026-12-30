@@ -6,13 +6,14 @@ import { chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gitRepo } from '../test-support/git-repo.js';
 import { branchChanges } from '../server/branch-changes.js';
+import { createCommitChanges } from '../server/commit-changes.js';
 
 /** @typedef {Awaited<ReturnType<typeof gitRepo>>} Repo */
 /** @typedef {Extract<Awaited<ReturnType<typeof branchChanges>>, { ok: true }>} Changes */
 
-/** @param {Repo} repo @param {Parameters<typeof branchChanges>[1]} asked @returns {Promise<Changes>} */
-async function changesIn({ dir }, asked) {
-  const changes = await branchChanges(dir, asked);
+/** @param {Repo} repo @param {Parameters<typeof branchChanges>[1]} asked @param {Parameters<typeof branchChanges>[2]} [remembered] @returns {Promise<Changes>} */
+async function changesIn({ dir }, asked, remembered) {
+  const changes = await branchChanges(dir, asked, remembered);
   assert.ok(changes.ok, `refused: ${JSON.stringify(changes)}`);
   return changes;
 }
@@ -183,16 +184,32 @@ test('The changes are counted from the start of a branch it goes back to, or aft
   const first = await repo.commit({ 'b.txt': 'b\n' }, 'feat: b');
   await repo.commit({ 'c.txt': 'c\n' }, 'feat: c');
 
+  // what is remembered of the longer way is not all told of the shorter ones
+  const remembered = createCommitChanges();
   const seen = async (/** @type {{ since?: string, after?: string }} */ asked) => {
-    const { since, after, files } = await changesIn(repo, { mode: 'own', ...asked });
+    const { since, after, files } = await changesIn(repo, { mode: 'own', ...asked }, remembered);
     return { since, after, files: files.map(({ path }) => path) };
   };
 
-  assert.deepEqual([await seen({}), await seen({ since: 'epic' }), await seen({ after: first.slice(0, 8) })], [
-    { since: 'feat', after: undefined, files: ['b.txt', 'c.txt'] },
+  assert.deepEqual([await seen({ since: 'epic' }), await seen({}), await seen({ after: first.slice(0, 8) })], [
     { since: 'epic', after: undefined, files: ['b.txt', 'c.txt', 'epic.txt'] },
+    { since: 'feat', after: undefined, files: ['b.txt', 'c.txt'] },
     { since: 'feat', after: first, files: ['c.txt'] },
   ]);
+});
+
+test('Counted after a commit that was merged into the branch, its commits are those that this one had not', async () => {
+  const repo = await gitRepo();
+  await repo.commit({ 'a.txt': 'a\n' }, 'start');
+  await repo.git('checkout', '-q', '-b', 'feat');
+  await repo.commit({ 'b.txt': 'b\n' }, 'feat: b');
+  await repo.git('checkout', '-q', 'main');
+  const merged = await repo.commit({ 'main.txt': 'm\n' }, 'main moves on');
+  await repo.git('checkout', '-q', 'feat');
+  await repo.git('merge', '-q', '--no-edit', 'main');
+  await repo.commit({ 'c.txt': 'c\n' }, 'feat: c');
+
+  assert.deepEqual(editsByFile(await changesIn(repo, { mode: 'own', after: merged })), { 'b.txt': ['added', 'feat: b'], 'c.txt': ['added', 'feat: c'] });
 });
 
 test('Another branch is told by its commits, and by its files as well where it is checked out in a worktree of its own', async () => {
@@ -216,6 +233,22 @@ test('Another branch is told by its commits, and by its files as well where it i
       { isCheckedOut: true, apart: true, files: ['b.txt', 'new.txt'] },
     ],
   );
+});
+
+test('What the commits changed is told again though git itself could not tell it any more, by who remembers it', async () => {
+  const repo = await gitRepo();
+  await repo.commit({ 'a.txt': 'one\n' }, 'start');
+  await repo.git('checkout', '-q', '-b', 'feat');
+  await repo.commit({ 'a.txt': 'one\ntwo\n' }, 'feat: two');
+  await repo.commit({ 'a.txt': 'one\ntwo\nthree\n' }, 'feat: three');
+  const remembered = createCommitChanges();
+  const first = await branchChanges(repo.dir, { mode: 'own' }, remembered);
+  // the file as it was between the two commits: nothing but the commits one by one needs it
+  const between = (await repo.git('rev-parse', 'HEAD~1:a.txt')).trim();
+  await rm(join(repo.dir, '.git', 'objects', between.slice(0, 2), between.slice(2)));
+
+  assert.deepEqual(await branchChanges(repo.dir, { mode: 'own' }, remembered), first);
+  assert.deepEqual(await branchChanges(repo.dir, { mode: 'own' }), { ok: false, error: 'refused' });
 });
 
 test('A change has the same mark once it is committed as it was, and another once the file is changed again', async () => {

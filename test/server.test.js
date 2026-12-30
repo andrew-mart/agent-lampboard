@@ -3386,6 +3386,19 @@ test('A changed file comes in both versions, by the change told of it', async (t
   assert.deepEqual({ versions, refused }, { versions: { ok: true, before: 'one\n', after: 'one\ntwo\n', isNow: true }, refused: [400, 400, 400] });
 });
 
+test('The viewer remembers what the commits of a branch changed: asked again, it tells it though git itself could not any more', async (t) => {
+  const { repo, ask } = await paneOnBranch(t);
+  await repo.commit({ 'cart.js': 'one\ntwo\nthree\n' }, 'Add three');
+
+  const first = await ask('/api/changes', { mode: 'own' });
+  // the file as it was between the two commits: nothing but the commits one by one needs it
+  const between = first.files[0].edits[0].to;
+  await rm(join(repo.dir, '.git', 'objects', between.slice(0, 2), between.slice(2)));
+
+  assert.equal(first.files[0].edits.length, 2);
+  assert.deepEqual(await ask('/api/changes', { mode: 'own' }), first);
+});
+
 test('Of a version of a changed file it is told who had changed each line last by then, and the commit behind one; what names no version, or no commit, is refused', async (t) => {
   const { ask } = await paneOnBranch(t);
 

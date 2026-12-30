@@ -20,6 +20,7 @@ import { git } from './git-command.js';
  * @property {string} current — the one checked out in the folder, or HEAD. In a repository with no commit yet it has none.
  * @property {ReadonlySet<string>} here — the names of those that are this repository's own, not a remote's
  * @property {string | undefined} main — the main branch, by its name without a remote
+ * @property {History} history — of them all
  */
 
 /** Each commit's parents, by its hash: of all commits that the branches come to by first parents. */
@@ -28,9 +29,14 @@ import { git } from './git-command.js';
 /** @typedef {ReadonlyMap<string, number>} Line */
 /** @typedef {{ parent: string, sha: string, place: number }} Fork — where a branch left another */
 
-/** @param {string} root — the repository's top folder @returns {Promise<Branches>} */
-export async function readBranches(root) {
-  const [refs, checkedOut, head] = await Promise.all([
+/**
+ * @param {string} root — a folder in the repository
+ * @param {History | Promise<History>} [read] - its history, read before the branches or along with them
+ * @returns {Promise<Branches>}
+ */
+export async function readBranches(root, read = readHistory(root)) {
+  const [history, refs, checkedOut, head] = await Promise.all([
+    read,
     git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(objectname)%09%(symref)', 'refs/heads', 'refs/remotes']),
     git(root, ['symbolic-ref', '--quiet', 'HEAD']),
     git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']),
@@ -47,7 +53,9 @@ export async function readBranches(root) {
   // the one that a remote says is its main
   const told = all.find(({ target }) => target !== '')?.target;
   const main = [told === undefined ? undefined : nameAnywhere({ here }, told), 'main', 'master'].find((name) => name !== undefined && names.has(name));
-  return { tips, here, main, current: checkedOut.ok ? shortName(linesOf(checkedOut)[0] ?? 'HEAD') : 'HEAD' };
+  // a commit made after the history was read, and before the branches were, is not in it
+  const isWhole = [...tips.values()].every((sha) => history.has(sha));
+  return { tips, here, main, history: isWhole ? history : await readHistory(root), current: checkedOut.ok ? shortName(linesOf(checkedOut)[0] ?? 'HEAD') : 'HEAD' };
 }
 
 /**
@@ -60,7 +68,7 @@ export async function readBranches(root) {
  * @returns {Promise<readonly BranchStart[]>}
  */
 export async function startsOf(root, branches, branch, chosen = new Map()) {
-  const history = await readHistory(root);
+  const { history } = branches;
   /** @type {BranchStart[]} */
   const starts = [];
   /** Those told already: branches may have been made from each other in turn, as one was removed and made again. */
@@ -112,6 +120,22 @@ async function readHistory(root) {
       return [sha, parents];
     }),
   );
+}
+
+/**
+ * The commits of a branch after an earlier one of its line, the earliest first. Merges are left out: they are none of its own.
+ * @param {History} history
+ * @param {{ base: string, tip: string }} range
+ * @returns {readonly string[] | undefined} — none: the line does not come to that one
+ */
+export function ownCommits(history, { base, tip }) {
+  /** @type {string[]} */
+  const commits = [];
+  for (let sha = /** @type {string | undefined} */ (tip); sha !== undefined; sha = history.get(sha)?.[0]) {
+    if (sha === base) return commits.reverse();
+    if ((history.get(sha)?.length ?? 0) < 2) commits.push(sha);
+  }
+  return undefined;
 }
 
 /** @param {History} history @param {string} tip @returns {Line} */

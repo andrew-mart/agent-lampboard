@@ -6,6 +6,7 @@ import { isSessionId } from '../../public/model/ids.js';
 import { text } from '../../public/model/narrow.js';
 import { commitIn, versionBlame } from '../blame.js';
 import { branchChanges, branchFileDiff } from '../branch-changes.js';
+import { createCommitChanges } from '../commit-changes.js';
 import { fileVersions } from '../file-versions.js';
 import { folderKey } from '../folders.js';
 import { isCommit, workTreeOf } from '../git.js';
@@ -41,6 +42,7 @@ const maxMarks = 5000;
 export function changeAddresses({ sessions, herdrView, state, desks, computersOf }) {
   const { inFolder, toldOf } = askedFolders({ sessions, herdrView, computersOf });
   const workTrees = createWorkTrees({ find: sessions.find });
+  const commitChanges = createCommitChanges();
 
   /** The top folder of the work tree that a folder is in. @param {string | undefined} folder */
   const topOf = async (folder) => (folder === undefined ? undefined : workTreeOf(folder));
@@ -57,15 +59,21 @@ export function changeAddresses({ sessions, herdrView, state, desks, computersOf
     return workTreesOffered({ own, touched, pinned });
   };
 
+  /** The parents chosen by hand for the branches of the repository that a folder is in. @param {string} folder @returns {Promise<ReadonlyMap<string, string>>} */
+  const parentsIn = async (folder) => {
+    const repository = await repositoryKey(folder);
+    return repository === undefined ? new Map() : state.branchParents.of(repository);
+  };
+
   /**
    * The changes, with those of them that were viewed.
    * @param {string} folder
    * @param {import('../branch-changes.js').AskedChanges} asked
    */
   const changesIn = async (folder, asked) => {
-    const [repository, viewed] = await Promise.all([repositoryKey(folder), state.viewedChanges.all()]);
-    const parents = repository === undefined ? undefined : await state.branchParents.of(repository);
-    const changes = await branchChanges(folder, { ...asked, parents });
+    const parents = parentsIn(folder);
+    // the parents once more: refused, the changes do without them, but that they cannot be read is to be heard all the same
+    const [changes, viewed] = await Promise.all([branchChanges(folder, { ...asked, parents }, commitChanges), state.viewedChanges.all(), parents]);
     return changes.ok ? { ...changes, viewed: changes.files.map(({ mark }) => mark).filter((mark) => viewed.has(mark)) } : changes;
   };
 

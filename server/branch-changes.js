@@ -4,7 +4,8 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { partsOf } from '../public/model/change-parts.js';
-import { everywhere, readBranches, startsOf } from './branch-starts.js';
+import { everywhere, ownCommits, readBranches, startsOf } from './branch-starts.js';
+import { createCommitChanges } from './commit-changes.js';
 import { git, repositoryTop } from './git-command.js';
 import { changesBetween, changesByCommits, changesByMerges } from './raw-changes.js';
 import { maxDiffRows, readUnifiedDiff } from './unified-diff.js';
@@ -22,6 +23,7 @@ import { folderOfBranch, isFolder } from './worktrees.js';
  * @typedef {import('../public/model/branch-changes.js').ChangeStatus} ChangeStatus
  * @typedef {import('../public/model/branch-changes.js').FileDiff} FileDiff
  * @typedef {import('./branch-starts.js').Branches} Branches
+ * @typedef {ReturnType<typeof createCommitChanges>} CommitChanges
  * @typedef {import('./git-command.js').GitReply} GitReply
  * @typedef {import('./raw-changes.js').RawChange} RawChange
  */
@@ -34,7 +36,8 @@ import { folderOfBranch, isFolder } from './worktrees.js';
  * @property {string | undefined} [base] - the parent of that branch, of an older page: it is not kept
  * @property {string | undefined} [since] - the branch from whose start they are counted: that one, or one that it goes back to
  * @property {string | undefined} [after] - the commit after which they are counted, instead of a start
- * @property {ReadonlyMap<string, string> | undefined} [parents] - the parents chosen by hand, by their branches
+ * @property {ReadonlyMap<string, string> | Promise<ReadonlyMap<string, string>>} [parents] - the parents chosen by hand, by their
+ *   branches; they may be being read still
  */
 
 /**
@@ -45,6 +48,8 @@ import { folderOfBranch, isFolder } from './worktrees.js';
  *   to; none: its last commit is
  * @property {string} base — the commit it is counted from
  * @property {string} tip — the branch's last commit
+ * @property {readonly string[] | undefined} commits — its own between the two, the earliest first; none: the base is not on the branch's
+ *   line, and which of its commits come after it, git alone knows
  */
 
 /** The commits listed at most. */
@@ -56,27 +61,31 @@ const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
  * What a branch changed since it started.
  * @param {string} dir — a folder in the repository
  * @param {AskedChanges} asked
+ * @param {CommitChanges} [remembered] - what commits changed, as far as it was asked for before
  * @returns {Promise<BranchChangesFound | { ok: false, error: ChangesRefusal }>}
  */
-export async function branchChanges(dir, { mode = 'common', branch: named, base: parent, since, after, parents = new Map() }) {
+export async function branchChanges(dir, { mode = 'common', branch: named, base: parent, since, after, parents = new Map() }, remembered = createCommitChanges()) {
   if (!(await isFolder(dir))) return { ok: false, error: 'not-a-repository' };
-  const top = await repositoryTop(dir);
+  // each question starts a process, a fifth of a second on Windows: here and below none waits for an answer that it can do without
+  const [top, branches, chosen] = await Promise.all([repositoryTop(dir), readBranches(dir), parents]);
   if (!top.ok) return top;
   const { root } = top;
-  const branches = await readBranches(root);
   const branch = named ?? branches.current;
   const tip = branches.tips.get(branch);
   if (tip === undefined && branch !== branches.current) return { ok: false, error: 'no-branch' };
 
-  const starts = tip === undefined ? [] : await startsOf(root, branches, branch, parent === undefined ? parents : new Map([...parents, [branch, parent]]));
+  const [folder, starts, point] = await Promise.all([
+    branch === branches.current ? root : folderOfBranch(root, branch),
+    tip === undefined ? [] : startsOf(root, branches, branch, parent === undefined ? chosen : new Map([...chosen, [branch, parent]])),
+    after === undefined || mode === 'common' ? undefined : commitNamed(root, after),
+  ]);
   const start = starts.find((one) => one.branch === since) ?? starts[0];
-  const point = after === undefined || mode === 'common' ? undefined : await commitNamed(root, after);
   if (after !== undefined && mode !== 'common' && point === undefined) return { ok: false, error: 'no-commit' };
   const base = await baseOf(root, branches, { mode, start, point, tip });
-  const folder = branch === branches.current ? root : await folderOfBranch(root, branch);
 
-  const range = { root, folder, base: base.sha, tip: tip ?? emptyTree };
-  const [files, commits] = await Promise.all([changedFiles(range, mode), start === undefined ? [] : commitsAfter(root, start.sha, range.tip)]);
+  const ends = { base: base.sha, tip: tip ?? emptyTree };
+  const range = { root, folder, ...ends, commits: ownCommits(branches.history, ends) };
+  const [files, commits] = await Promise.all([changedFiles(range, mode, remembered), start === undefined ? [] : commitsAfter(root, start.sha, range.tip)]);
   if (files === undefined) return { ok: false, error: 'refused' };
   return {
     ok: true,
@@ -141,12 +150,13 @@ async function commitsAfter(root, base, tip) {
 /**
  * @param {Range} range
  * @param {ChangesMode} mode
+ * @param {CommitChanges} remembered
  * @returns {Promise<ChangedFile[] | undefined>} — by path; none: git refused
  */
-async function changedFiles(range, mode) {
+async function changedFiles(range, mode, remembered) {
   switch (mode) {
     case 'own':
-      return ownFiles(range);
+      return ownFiles(range, remembered);
     case 'net':
     case 'common': {
       const whole = await wholeDifference(range);
@@ -167,31 +177,32 @@ async function changedFiles(range, mode) {
 /**
  * What the branch's own commits changed, and what is not committed yet.
  * @param {Range} range
+ * @param {CommitChanges} remembered
  * @returns {Promise<ChangedFile[] | undefined>}
  */
-async function ownFiles(range) {
-  const { root, folder, base, tip } = range;
-  const [committed, uncommitted] = await Promise.all([
-    tip === emptyTree ? { ok: /** @type {const} */ (true), changes: [] } : changesByCommits(root, { base, tip }),
+async function ownFiles(range, remembered) {
+  const { root, folder, base, tip, commits } = range;
+  const [committed, uncommitted, whole] = await Promise.all([
+    commits === undefined ? changesByCommits(root, { base, tip }) : remembered.of(root, { base, commits }),
     folder === undefined ? [] : filesNow(folder, tip),
+    changesBetween(folder ?? root, base, folder === undefined ? tip : undefined),
   ]);
   if (!committed.ok || uncommitted === undefined) return undefined;
   const files = byPath([...committed.changes, ...uncommitted]).filter((edits) => partsOf(edits).length > 0);
-  const linesOf = files.some((edits) => edits.length > 1) ? await linesBetween(range, uncommitted) : () => undefined;
+  const linesOf = linesBetween(whole.ok ? whole.changes : [], uncommitted);
   return inOrder(files.map((edits) => ({ ...fileOf(edits, 'own'), ...linesOf(edits) })));
 }
 
 /**
  * Counts the lines that differ in the end in a file that several commits changed. git counts them in the difference of the whole
  * branch: that is the same one, unless a merge changed the file as well.
- * @param {Range} range
+ * @param {readonly RawChange[]} whole — how the branch differs from the commit it is counted from
  * @param {readonly RawChange[]} uncommitted — what the changed files are in the folder now
- * @returns {Promise<(edits: readonly RawChange[]) => { added: number | undefined, removed: number | undefined } | undefined>}
+ * @returns {(edits: readonly RawChange[]) => { added: number | undefined, removed: number | undefined } | undefined}
  */
-async function linesBetween({ root, folder, base, tip }, uncommitted) {
-  const whole = await changesBetween(folder ?? root, base, folder === undefined ? tip : undefined);
+function linesBetween(whole, uncommitted) {
   const now = new Map(uncommitted.map(({ path, to }) => [path, to]));
-  const counted = new Map((whole.ok ? whole.changes : []).map((change) => [change.path, change]));
+  const counted = new Map(whole.map((change) => [change.path, change]));
   return (edits) => {
     const [part, ...others] = partsOf(edits);
     if (part === undefined || edits.length === 1) return undefined;
