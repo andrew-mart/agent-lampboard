@@ -37,7 +37,7 @@ function windowOf(json) {
  * @typedef {{ from: number, to: number, kind: 'spare' | 'over' }} UsageGap — the stretch between how much is used and how
  *   much of the window has gone by, percent: spare while the use lags behind the time, overspent once it runs ahead
  * @typedef {{ name: '5h' | '7d', isCounted: boolean, percent: number | undefined, gap: UsageGap | undefined }} UsageMeter —
- *   isCounted: the plan counts the window at all — one of Codex's may count the week alone; percent: how much is used, none
+ *   isCounted: the plan counts the window at all — some count the week alone; percent: how much is used, none
  *   if the window reset after the reading; gap: none while either that or how much of the window has gone by is not known
  */
 
@@ -46,6 +46,19 @@ const windowsOf = /** @type {const} */ ([
   { name: '5h', said: '5-hour window', whole: 'the 5 hours', ms: 5 * 3_600_000, pick: (/** @type {Usage} */ usage) => usage.fiveHour },
   { name: '7d', said: 'Week', whole: 'the week', ms: 7 * 24 * 3_600_000, pick: (/** @type {Usage} */ usage) => usage.sevenDay },
 ]);
+
+/**
+ * Whether the plan counts a window at all: each counts the week, and not each the 5 hours.
+ * @param {Usage} usage
+ * @param {(typeof windowsOf)[number]} known
+ */
+const counts = (usage, { name, pick }) => name !== '5h' || pick(usage) !== undefined;
+
+/**
+ * The windows that the plan of any of the agents counts.
+ * @param {readonly Usage[]} usages — one of each agent
+ */
+export const windowsCounted = (usages) => windowsOf.filter((known) => usages.some((usage) => counts(usage, known))).map(({ name }) => name);
 
 /**
  * @param {Usage} usage
@@ -59,7 +72,7 @@ export function usageView(usage, now) {
     const window = read === undefined || (read.resetsAt !== undefined && read.resetsAt <= now) ? undefined : read;
     // how much of the window has gone by, percent
     const elapsed = window?.resetsAt === undefined ? undefined : Math.round(Math.min(100, Math.max(0, 100 - ((window.resetsAt - now) / known.ms) * 100)));
-    return { ...known, window, elapsed, isCounted: known.name !== '5h' || read !== undefined };
+    return { ...known, window, elapsed, isCounted: counts(usage, known) };
   });
   return {
     meters: shown.map(({ name, isCounted, window, elapsed }) => {

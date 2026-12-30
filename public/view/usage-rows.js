@@ -1,9 +1,10 @@
 // @ts-check
 // The account's usage, over the lists: a row for each agent that has any, a meter in it for each window — the 5 hours and the
-// week. A window's lines are drawn flat on every row by a press on one of its meters, folded away to their percent by a second,
-// the rows' windows still standing one above the other, and brought back as they were by a third. The browser keeps the choice.
+// week. While no agent counts the 5 hours, the week has the width of its row. A window's lines are drawn flat on every row by a
+// press on one of its meters, folded away to their percent by a second, the rows' windows still standing one above the other,
+// and brought back as they were by a third. The browser keeps the choice.
 import { isRecord } from '../model/narrow.js';
-import { parseUsage, usageView } from '../model/usage.js';
+import { parseUsage, usageView, windowsCounted } from '../model/usage.js';
 import { agentMark } from './agent-marks.js';
 import { askViewer } from './ask-viewer.js';
 import { byId, h } from './dom.js';
@@ -37,7 +38,8 @@ export function createUsageRows() {
       }));
       // Claude's row says that it is Claude's once another shows beside it
       const isClaudeAlone = rows.every(({ whose, address }) => whose.agent === 'claude' || read.get(address) === undefined);
-      for (const { element, whose, address } of rows) drawRow(element, read.get(address), isClaudeAlone ? undefined : whose);
+      const counted = windowsCounted([...read.values()].filter((usage) => usage !== undefined));
+      for (const { element, whose, address } of rows) drawRow(element, read.get(address), counted, isClaudeAlone ? undefined : whose);
     },
   };
 }
@@ -45,13 +47,15 @@ export function createUsageRows() {
 /**
  * @param {HTMLElement} row
  * @param {Usage | undefined} usage — none hides it
+ * @param {readonly UsageWindow[]} counted — the windows that any of the rows counts: they alone have a place on it
  * @param {{ agent: import('../model/composer.js').Agent, name: string } | undefined} whose — told on it, if more than one shows
  */
-function drawRow(row, usage, whose) {
+function drawRow(row, usage, counted, whose) {
   row.hidden = usage === undefined;
   if (usage === undefined) return;
   const { meters, title } = usageView(usage, Date.now());
-  row.replaceChildren(...(whose === undefined ? [] : [h('span', { className: 'usage-agent' }, [agentMark(whose.agent)])]), ...meters.map(meterOf));
+  const placed = meters.filter(({ name }) => counted.includes(name));
+  row.replaceChildren(...(whose === undefined ? [] : [h('span', { className: 'usage-agent' }, [agentMark(whose.agent)])]), ...placed.map(meterOf));
   const hint = 'A click on a meter draws its lines flat, on every row; another folds them to the percent; a third brings them back';
   row.title = [...(whose === undefined ? [] : [whose.name]), title, hint].join('\n');
 }
@@ -69,7 +73,7 @@ function meterOf({ name, percent, gap, isCounted }) {
     h('span', { className: 'usage-line' }, [h('span', { className: 'usage-glow', attrs: { 'aria-hidden': 'true' } })]),
     h('span', { className: 'usage-percent', text: percent === undefined ? '—' : `${Math.round(percent)}%` }),
   ]);
-  // one that is not counted keeps its place, unseen: the rows' windows stand one above the other
+  // one that only another row's agent counts keeps its place, unseen: the rows' windows stand one above the other
   element.classList.toggle('usage-absent', !isCounted);
   if (percent !== undefined) {
     const used = Math.min(100, percent);

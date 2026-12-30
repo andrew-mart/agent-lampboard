@@ -87,6 +87,27 @@ test('Two rows shown say whose they are, whichever of them cannot be read now', 
   assert.deepEqual(codexHasNone[0], [true, false], 'the one row left needs no mark');
 });
 
+// The windows of the rows stand one above the other, so a row keeps the place of one that only another agent counts
+test('The 5 hours have a place on both rows while the plan of one agent counts them, and on neither once no plan does', async () => {
+  const { refresh, rowOf } = rowsOfPage();
+  /** The windows that each of the two rows has a place for, one kept unseen in brackets. */
+  const places = async (/** @type {Record<string, unknown>} */ answers) => {
+    told = answers;
+    await refresh();
+    return ['usage', 'usage-codex'].map((id) => [...rowOf(id).querySelectorAll('.usage-meter')].map((meter) => {
+      const name = meter.querySelector('.usage-name')?.textContent;
+      return meter.classList.contains('usage-absent') ? `(${name})` : name;
+    }));
+  };
+  const { sevenDay, readAt } = claude();
+
+  const countedByClaude = await places({ '/api/usage': claude(), '/api/usage/codex': codex() });
+  const countedByNone = await places({ '/api/usage': { sevenDay, readAt }, '/api/usage/codex': codex() });
+
+  assert.deepEqual(countedByClaude, [['5h', '7d'], ['(5h)', '7d']]);
+  assert.deepEqual(countedByNone, [['7d'], ['7d']]);
+});
+
 // The line runs blue to the nearer of how much is used and how much of the window has gone by, and from there to the farther
 // in a colour that says whether the use lags behind the time or runs ahead of it (style.css)
 test('The line of a meter tells how the use stands against the time', async () => {

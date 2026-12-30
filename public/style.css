@@ -368,9 +368,10 @@ button {
   color: var(--text);
 }
 
-/* the account's usage at the head of the sidebar: a meter for the 5-hour window and one for the week. What is used is a
-   thick blue — red past how much of the window has gone by, overspent — that narrows smoothly into a thinner line, its
-   colour flowing on: green — spare — up to the time gone by while the use lags behind it. When each resets — on hover. */
+/* the account's usage at the head of the sidebar: a meter for the 5-hour window, where an agent counts one, and one for
+   the week. What is used is a thick blue — red past how much of the window has gone by, overspent — that narrows
+   smoothly into a thinner line, its colour flowing on: green — spare — up to the time gone by while the use lags behind
+   it. When each resets — on hover. */
 .brand .usage {
   display: flex;
   /* the meters share the row's width up to its buttons */
@@ -429,7 +430,7 @@ button {
   display: none;
 }
 
-/* a window the agent does not count keeps its place: the windows of the rows stand one above the other */
+/* a window that only another row's agent counts keeps its place: the windows of the rows stand one above the other */
 .usage-meter.usage-absent {
   visibility: hidden;
 }
