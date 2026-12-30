@@ -124,6 +124,10 @@ export function createBranchReview(source) {
 
   const readAnew = async () => {
     const turn = ++turns;
+    if (answer === 'unanswered') {
+      answer = 'unread';
+      tell();
+    }
     const told = source.trees().then((now) => {
       if (turn === turns && now !== undefined) trees = withWanted(now);
       return now !== undefined;

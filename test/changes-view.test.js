@@ -473,6 +473,18 @@ test('A reading that broke off is not waited for: come to after that, the change
   assert.deepEqual([broken, rows(element).length], ['broke off', 6]);
 });
 
+test('Asked for again after no answer had come, the changes are said to be read, and no more to be out of reach', async () => {
+  /** @type {() => Changes | undefined | Promise<Changes>} */
+  let answer = () => undefined;
+  const { view, element } = await read(() => answer());
+  const said = () => element.querySelector('.changes-none:not([hidden])')?.textContent;
+  const before = said();
+  answer = () => new Promise(() => undefined);
+  void view.read();
+
+  assert.deepEqual([before, said()], ["Could not get the branch's changes from the viewer.", 'Reading the branch…']);
+});
+
 test('Come to while another choice is being read, the changes are waited for as chosen: counted another way, or of another work tree, and not as they were before', async () => {
   /** @type {((changes: Changes) => void)[]} */
   const answers = [];

@@ -54,6 +54,24 @@ test("A branch's changes are asked for by the key they were kept by as they were
   assert.deepEqual(['', 'session:', 'tab:w1', 'D:/dev/shop'].map(changesByKey), [undefined, undefined, undefined, undefined]);
 });
 
+// A phone loses requests under way as its browser is put away: such a one neither ends nor fails, and whoever comes back to the review
+// waits for what is being read
+test("A branch's changes, and the work trees to begin with, are given up once nothing is heard of them for twenty seconds", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { fetch } = globalThis;
+  t.after(() => Object.assign(globalThis, { fetch }));
+  const viewer = createViewerByHand();
+  const { load, trees } = changesOf({ kind: 'session', id: 'a1c2a10b-1111-4222-8333-000000000001' });
+  void load({ mode: 'own', folder: undefined, branch: undefined, since: undefined, after: undefined });
+  void trees();
+
+  t.mock.timers.tick(19_000);
+  const meanwhile = viewer.waiting();
+  t.mock.timers.tick(2000);
+
+  assert.deepEqual([meanwhile, viewer.waiting()], [['GET /api/changes', 'GET /api/work-trees'], []]);
+});
+
 // It gives its language server twenty-five seconds, and eight more to a computer that may be asleep
 test('A name is waited for as long as the viewer may take to look it up, longer than most of what it is told', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

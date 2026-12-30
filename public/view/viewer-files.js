@@ -9,7 +9,7 @@ import { isRecord, text } from '../model/narrow.js';
 import { pathOffers, pathTyped } from '../model/pins.js';
 import { parseFileLinks, parseFolderListing, parseSearchFound, parseUploadOutcome } from '../model/project.js';
 import { parseWorkTrees } from '../model/work-trees.js';
-import { askViewer, refusalIn, tellViewer } from './ask-viewer.js';
+import { answerMs, askViewer, refusalIn, tellViewer } from './ask-viewer.js';
 import { isHomeScreenApp } from './page-address.js';
 import { revalidatedPoll } from './revalidated-polls.js';
 
@@ -93,8 +93,9 @@ export function changesOf(place) {
   const inside = (folder) => (folder !== undefined ? { folder } : place.kind === 'folder' ? { folder: place.id } : folderAsked(place));
   return {
     key: `${place.kind}:${place.id}`,
-    trees: async () => (place.kind === 'session' ? parseWorkTrees(await askViewer('/api/work-trees', { session: place.id })) : []),
-    load: async ({ folder, ...asked }) => parseBranchChanges(await askViewer('/api/changes', { ...inside(folder), ...asked })),
+    trees: async () => (place.kind === 'session' ? parseWorkTrees(await askViewer('/api/work-trees', { session: place.id }, { withinMs: answerMs })) : []),
+    // whoever comes to them meanwhile waits for this answer: a large branch takes long, and the viewer says so
+    load: async ({ folder, ...asked }) => parseBranchChanges(await askViewer('/api/changes', { ...inside(folder), ...asked }, { withinMs: answerMs })),
     loadVersions: async ({ mode, folder, branch }, { commit, path, from, to }) => parseFileVersions(await askViewer('/api/changes/versions', { ...inside(folder), mode, branch, commit, path, from, to })),
     // they are kept where the folder is, which may be another computer
     mark: async ({ folder = place.kind === 'folder' ? place.id : undefined }, marks, viewed) =>

@@ -113,6 +113,24 @@ export async function sendOnceDone(response, coming) {
 }
 
 /**
+ * JSON that is there soon, for the most part: it is sent as any other then, compressed. On a busy computer it may be long in coming, and
+ * says so meanwhile (sendOnceDone).
+ * @param {ServerResponse} response
+ * @param {Promise<unknown>} coming
+ */
+export async function sendSoon(response, coming) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  /** @type {Promise<boolean>} */
+  const late = new Promise((isLate) => {
+    timer = setTimeout(() => isLate(true), comingMs);
+  });
+  const isLate = await Promise.race([coming.then(() => false), late]).finally(() => clearTimeout(timer));
+  if (isLate) await sendOnceDone(response, coming);
+  else await sendJson(response, await coming);
+}
+
+/**
  * JSON the browser keeps and asks about again: the same reply as last time comes back as 304 Not Modified.
  * @param {ServerResponse} response
  * @param {unknown} body

@@ -8,7 +8,7 @@ import { branchChanges, branchFileDiff } from '../branch-changes.js';
 import { fileVersions } from '../file-versions.js';
 import { folderKey } from '../folders.js';
 import { isCommit, workTreeOf } from '../git.js';
-import { fieldsOf, refuse, sendJson, sendRevalidated } from '../http.js';
+import { fieldsOf, refuse, sendJson, sendRevalidated, sendSoon } from '../http.js';
 import { inTrouble } from '../state-file.js';
 import { createWorkTrees, workTreesOffered } from '../work-trees.js';
 import { repositoryKey } from '../worktrees.js';
@@ -79,7 +79,7 @@ export function changeAddresses({ sessions, herdrView, state, desks, computersOf
       '/api/changes': inFolder(async ({ url, response }, folder) => {
         const asked = changesAsked(url.searchParams);
         if (asked === undefined) return refuse(response, 400, 'Bad way to count changes');
-        return sendJson(response, folder === undefined ? noRepository : await changesIn(folder, asked));
+        return folder === undefined ? sendJson(response, noRepository) : sendSoon(response, changesIn(folder, asked));
       }),
       '/api/changes/versions': inFolder(async ({ url, response }, folder) => {
         const asked = versionsAsked(url.searchParams);
