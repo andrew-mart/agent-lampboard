@@ -29,6 +29,7 @@ import { createShownFile } from './shown-file.js';
  * @typedef {object} LeafPresses
  * @property {(target: FileTarget) => void} onLink — a link to a file in what the leaf shows
  * @property {(path: string) => void} onFolder — no press: the file turned out to be a folder
+ * @property {(target: FileTarget) => void} onPlaced — no press either: the line where the fragment quoted under the link is in the file
  * @property {import('./file-editor.js').OnName} onName — a name in the code gone from
  * @property {(path: string) => void} onLinks — what the file imports, and what imports it
  * @property {(change: ChangeTarget) => void} onChange — the change of another file of the same list
@@ -127,6 +128,13 @@ export function createPanelLeaf(parts, presses, overlays) {
       linksButton.hidden = !isText;
       reload.hidden = isEdited;
     },
+    onPlaced(target, word) {
+      where.textContent = lineLabel(target);
+      showOutside(target);
+      if (word === undefined) note.hidden = true;
+      else say(word);
+      presses.onPlaced(target);
+    },
     markdownEditor: parts.markdownEditor,
     notesEngine: parts.notesEngine,
     edited: parts.edited,
@@ -139,6 +147,8 @@ export function createPanelLeaf(parts, presses, overlays) {
     onFile: presses.onFile,
   }, overlays);
   const outside = createFileElsewhere({ editor: parts.editor, vscode: parts.vscode, fileManager: parts.fileManager, say });
+  /** What opens the file on the viewer's computer is for one that is there. @param {FileTarget | undefined} target */
+  const showOutside = (target) => outside.show(target !== undefined && computers.nameOf(target.path) === undefined ? target : undefined);
   // a file link inside a document opens in the panel, keeping the way back
   body.addEventListener('click', (event) => {
     const link = event.target instanceof window.Element ? event.target.closest('a.file-link') : null;
@@ -298,8 +308,7 @@ export function createPanelLeaf(parts, presses, overlays) {
       leave();
       step = next;
       const target = next.kind === 'file' ? next.target : undefined;
-      // what opens it on the viewer's computer is for a file that is there
-      outside.show(target !== undefined && computers.nameOf(target.path) === undefined ? target : undefined);
+      showOutside(target);
       copyPath.hidden = target === undefined && next.kind !== 'change';
       // a list is none to put away, but for a branch's changes
       putAway.hidden = next.kind === 'list' && next.list.asDocument === undefined;

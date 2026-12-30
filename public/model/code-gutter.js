@@ -2,6 +2,8 @@
 // A fragment of a file quoted with its lines' numbers: each line led by its number, right-aligned in a column, then two
 // spaces and the code; "..." in the column where lines are left out. The numbers are told apart from the code.
 
+/** @typedef {{ number: number, code: string }} QuotedLine */
+
 /** A line of the fragment: its number right-aligned, then the code after two spaces — none on an empty line. */
 const numberedLine = /^( *)(\d+)(?: {2}(.*))?$/;
 /** Lines left out: "..." in the numbers' column. */
@@ -38,4 +40,14 @@ export function splitLineNumbers(text) {
     code.push(rest);
   }
   return column === undefined ? undefined : { numbers: numbers.join('\n'), code: code.join('\n') };
+}
+
+/**
+ * The lines of a fragment, each with its number in the file: without those that were left out.
+ * @param {{ numbers: string, code: string }} fragment — as splitLineNumbers tells it
+ * @returns {QuotedLine[]}
+ */
+export function quotedLines({ numbers, code }) {
+  const lines = code.split('\n');
+  return numbers.split('\n').flatMap((number, at) => (number === '...' ? [] : [{ number: Number(number), code: lines[at] ?? '' }]));
 }

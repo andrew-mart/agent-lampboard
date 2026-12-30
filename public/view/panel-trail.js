@@ -132,6 +132,8 @@ import { count, isRecord, text } from '../model/narrow.js';
  *   beside the file shown. Back returns to the list.
  * @property {(list: ListStep<List>) => void} instead — Shows a folder's files, because the file shown turned out to be that
  *   folder. The way back is the one the folder would have had, and the file is no document any more.
+ * @property {(target: FileTarget, visit: number | undefined) => void} aim — Has the file of a step lead to another line from now on,
+ *   and its document too: the fragment that it was opened for was found there. What is shown stays as it is.
  * @property {() => void} back — Returns to the step before, where it was left.
  * @property {(visit?: number) => void} putAway — Leaves what is shown, and shows what it lies over; nothing, if it lies over
  *   nothing. Told the visit of what lies under, it leaves that, and what is shown stays. The documents are kept.
@@ -265,6 +267,12 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
         const behind = left.length === 2 && listBeside(left) !== undefined ? [] : left.slice(0, -1);
         return [...behind, taken(list, { isOver: left.at(-1)?.isOver })];
       }, keyShown()),
+    aim(target, visit) {
+      steps = steps.map((step) => (step.kind === 'file' && step.visit === visit ? { ...step, target } : step));
+      const here = docsOf([steps.at(-1), underLast(steps)]);
+      docs = docs.map((doc) => here.find((one) => keyOf(one) === keyOf(doc)) ?? doc);
+      kept.write(docs.map(toKeep));
+    },
     back() {
       if (steps.length > 1) go((left) => left.slice(0, -1));
     },

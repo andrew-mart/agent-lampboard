@@ -6,13 +6,14 @@
 import { videoTypeOfPath } from '../model/file-ref.js';
 import { folderAddress } from '../model/folder-address.js';
 import { pressedAddressTold } from '../model/page-link.js';
+import { placeOfQuoted } from '../model/quoted-place.js';
 import { whyPartIsMissing } from './ask-viewer.js';
 import { createCodeNames } from './code-names.js';
 import { copyTicked } from './copy-ticked.js';
 import { h, isByTouch, isDark } from './dom.js';
 import { createFileBlame } from './file-blame.js';
 import { createFileEditor } from './file-editor.js';
-import { linkFileRefs, linkRelativeRefs, markFileLink, pageLinkTarget } from './file-links.js';
+import { atLine, linkFileRefs, linkRelativeRefs, markFileLink, pageLinkTarget } from './file-links.js';
 import { wrapFileLines } from './file-wrap.js';
 import { icon } from './icons.js';
 import { keepPlace } from './keep-place.js';
@@ -87,13 +88,15 @@ const coloursKeys = { pdf: 'viewer.pdfColours', docx: 'viewer.docxColours' };
  * @param {import('./file-editor.js').OnName} parts.onName — a name in the code, or in the text edited, gone from
  * @param {(as: { isText: boolean, isEdited: boolean }) => void} parts.onDress — known what the file is, and as what it
  *   shows: isText: not a picture, a video, a PDF, a Word document
+ * @param {(target: FileTarget, word: string | undefined) => void} parts.onPlaced — the fragment quoted under the link was looked for
+ *   in the file: the line that this is shown at, and a word to the reader if the fragment is not at the line linked
  * @param {import('./file-editor.js').MakeEditor} parts.markdownEditor
  * @param {import('./file-editor.js').NotesEngine} parts.notesEngine
  * @param {import('./file-editor.js').EditedFiles} parts.edited — the files being edited, here or on the panel's other leaf
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {ShownFile}
  */
-export function createShownFile({ body, say, onFolder, onLink, onName, onDress, markdownEditor, notesEngine, edited }, overlays) {
+export function createShownFile({ body, say, onFolder, onLink, onName, onDress, onPlaced, markdownEditor, notesEngine, edited }, overlays) {
   // a document drawn, or its text: one button, showing and named for the view it switches to
   const viewButton = panelButton('file-code', 'Show the source', 'panel-view-toggle');
   // a page's scripts: off until asked
@@ -249,8 +252,13 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
     theme: () => (isDark() ? 'dark' : 'light'),
   };
   // Text views replace the loading message in the next handler of the same promise.
-  /** @param {FileTarget} target @param {() => void} ready @returns {import('file-views').Host} */
-  const hostFor = (target, ready) => ({
+  /**
+   * @param {FileTarget} target
+   * @param {() => void} ready
+   * @param {ReturnType<typeof host.text> | undefined} reading — its text, if that was asked for already
+   * @returns {import('file-views').Host}
+   */
+  const hostFor = (target, ready, reading) => ({
     ...host,
     documentUrl: (path, scripts) => folderAddress(path, scripts) + (target.anchor === undefined ? '' : `#${target.anchor}`),
     // paths in the document's text open in the panel too: whole ones, and those from a folder it does not tell
@@ -259,7 +267,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
       void linkRelativeRefs(page, target.path).catch((error) => console.warn("A document's paths were not linked", error));
     },
     text(path) {
-      const pending = host.text(path);
+      const pending = reading ?? host.text(path);
       void pending.then((reply) => {
         if (reply.ok) queueMicrotask(ready);
       });
@@ -334,18 +342,37 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
   };
 
   /**
+   * Has the file shown at the line where the fragment quoted under its link is in its text.
+   * @param {FileTarget} linked
+   * @param {import('../model/quoted-place.js').Quoted} quoted
+   * @param {string} text
+   */
+  const aimAtQuoted = (linked, quoted, text) => {
+    const place = placeOfQuoted(quoted, text);
+    const target = atLine(linked, place.kind === 'moved' ? place.line : quoted.line);
+    file = target;
+    onPlaced(target, wordOf(place, quoted.line));
+    return target;
+  };
+
+  /**
    * The file read and drawn.
-   * @param {FileTarget} target
+   * @param {FileTarget} linked
    * @param {number} [scrollTop] where it is scrolled to once it is drawn, a video — the second it goes on from
    */
-  const draw = (target, scrollTop) => {
+  const draw = (linked, scrollTop) => {
     drawings++;
     release();
     stopEditing();
     const mine = drawing;
-    void fileViews().then(
-      ({ hasSource, kindOfPath, renderFile }) => {
+    const { quoted } = linked;
+    // the line it is to be drawn at is found in its text
+    const reading = quoted === undefined ? undefined : host.text(linked.path);
+    if (reading !== undefined) body.replaceChildren(h('div', { className: 'panel-message', text: 'Loading…' }));
+    void Promise.all([fileViews(), reading]).then(
+      ([{ hasSource, kindOfPath, renderFile }, read]) => {
         if (drawing !== mine) return;
+        const target = quoted !== undefined && read?.ok ? aimAtQuoted(linked, quoted, read.text) : linked;
         const kind = videoTypeOfPath(target.path) === undefined ? kindOfPath(target.path) : 'video';
         const view = (mode ??= firstMode(kind, target));
         dress(kind, kind !== 'video' && hasSource(kind));
@@ -375,7 +402,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
           body.replaceChildren(player.element);
           return;
         }
-        const drawn = renderFile(body, target, { view, scripts: runsScripts ? 'on' : 'off', frames }, hostFor(target, ready));
+        const drawn = renderFile(body, target, { view, scripts: runsScripts ? 'on' : 'off', frames }, hostFor(target, ready, reading));
         mine.view = drawn;
         if (kind === 'image') body.querySelector('img')?.addEventListener('load', () => ready(), { once: true });
         void drawn.document.then((page) => {
@@ -461,6 +488,18 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
 /** @returns {Drawing} */
 function nothingDrawn() {
   return { view: undefined, place: undefined, unwrap: undefined, letGoOfPlace: undefined };
+}
+
+/**
+ * What the reader is told of the fragment quoted under a link; nothing where it is at the line linked.
+ * @param {import('../model/quoted-place.js').QuotedPlace} place
+ * @param {number} line — the one linked
+ * @returns {string | undefined}
+ */
+function wordOf(place, line) {
+  if (place.kind === 'there') return undefined;
+  const where = place.kind === 'moved' ? `at line ${place.line} here` : 'not there';
+  return `The fragment quoted from line ${line} is ${where}: another version of the file was quoted, or it has changed since.`;
 }
 
 /**

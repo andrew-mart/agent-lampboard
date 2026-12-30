@@ -2808,6 +2808,110 @@ test('Putting a file away again before it loads preserves the last reading posit
   assert.equal(body.scrollTop, 810);
 });
 
+/** What an answer quotes of a file, two lines of it, and the link over them. */
+const quotedLimits = {
+  path: 'D:/dev/shop/src/limits.ts',
+  line: 12,
+  endLine: 13,
+  quoted: { line: 12, lines: [{ number: 12, code: 'export const perMinute = 60;' }, { number: 13, code: 'export const perHour = 900;' }] },
+};
+/** The code a file is open at: the lines told over it, those marked in it, and what is said of them. @param {HTMLElement} panel */
+function openAt(panel) {
+  const lines = panel.querySelector('.fv-code > code')?.textContent?.split('\n') ?? [];
+  const mark = panel.querySelector('.fv-line-mark');
+  assert.ok(mark instanceof window.HTMLElement, 'no line is marked');
+  // a line is 20 px high, and there are 10 px over the first (file-views)
+  const from = (parseInt(mark.style.top) - 10) / 20;
+  return { told: panel.querySelector('.panel-line')?.textContent, marked: lines.slice(from, from + parseInt(mark.style.height) / 20), said: panel.querySelector('.panel-note:not([hidden])')?.textContent };
+}
+
+test('Code quoted from other lines of a file is marked where it is in it, and the editor opens there', async () => {
+  serveTexts({ [quotedLimits.path]: '// How much a customer may ask\n\nexport const perMinute = 60;\nexport const perHour = 900;\n' });
+  /** @type {(string | number)[][]} */
+  const opened = [];
+  const { panel, files } = filePanel({
+    editor: {
+      reach: async () => 'same',
+      check: async () => 'same',
+      open: async (path, line) => {
+        opened.push([path, line]);
+        return { ok: true };
+      },
+    },
+  });
+
+  files.open(quotedLimits);
+  await settled();
+  const { told, marked } = openAt(panel);
+  await press(panel, '.panel-editor');
+
+  assert.deepEqual({ told, marked, opened }, { told: 'lines 3–4', marked: ['export const perMinute = 60;', 'export const perHour = 900;'], opened: [[quotedLimits.path, 3]] });
+});
+
+test('✎ gives the text to edit at the line where what was quoted of it is', async () => {
+  serveTexts({ 'D:/dev/shop/rules.md': '# Rules\n\nAsk no more than sixty times a minute.\n' });
+  /** @type {(number | undefined)[]} */
+  const lines = [];
+  const { panel, files } = filePanel({
+    markdownEditor: async (host, options) => {
+      lines.push(options.line);
+      return editorAt('Rules').make(host, options);
+    },
+  });
+  files.open({ path: 'D:/dev/shop/rules.md', line: 9, endLine: undefined, quoted: { line: 9, lines: [{ number: 9, code: 'Ask no more than sixty times a minute.' }] } });
+  await settled();
+
+  await press(panel, '.panel-edit');
+
+  assert.deepEqual(lines, [3]);
+});
+
+test('↻ looks for the code quoted anew: at its lines by then nothing is said of it, and once it is in the file no more that is said', async () => {
+  const [perMinute, perHour] = quotedLimits.quoted.lines.map(({ code }) => code);
+  const texts = { [quotedLimits.path]: `${perMinute}\n${perHour}\n` };
+  serveTexts(texts);
+  const { panel, files } = filePanel();
+  files.open(quotedLimits);
+  await settled();
+  const moved = openAt(panel);
+
+  texts[quotedLimits.path] = `${'\n'.repeat(11)}${perMinute}\n${perHour}\n`;
+  await press(panel, '.panel-reload');
+  const there = openAt(panel);
+  texts[quotedLimits.path] = 'export const perDay = 9000;\n'.repeat(20);
+  await press(panel, '.panel-reload');
+  const missing = openAt(panel);
+
+  assert.deepEqual([moved.told, there.told, missing.told], ['lines 1–2', 'lines 12–13', 'lines 12–13']);
+  assert.match(moved.said ?? '', /from line 12 is at line 1 /);
+  assert.equal(there.said, undefined);
+  assert.match(missing.said ?? '', /from line 12 is not there/);
+});
+
+test('A page opened anew has a file at the lines where the code quoted was found, though it was not put away before', async () => {
+  serveTexts({ [quotedLimits.path]: quotedLimits.quoted.lines.map(({ code }) => code).join('\n') });
+  filePanel().files.open(quotedLimits);
+  await settled();
+
+  const { panel, files } = filePanel();
+  files.reopen();
+  await settled();
+
+  assert.deepEqual(openAt(panel), { told: 'lines 1–2', marked: ['export const perMinute = 60;', 'export const perHour = 900;'], said: undefined });
+});
+
+test('Code quoted in a document under the heading that links it opens where it is in its file, as from an answer', async () => {
+  serveTexts({ 'D:/dev/shop/audit.md': '# Audit\n\n### D:/dev/shop/src/limits.ts:12\n\n```ts\n12  export const perHour = 900;\n```\n', [quotedLimits.path]: 'export const perMinute = 60;\nexport const perHour = 900;\n' });
+  const { panel, open } = filePanel();
+  open('D:/dev/shop/audit.md');
+  await settled();
+
+  await press(panel, 'h3 a.file-link');
+
+  const { told, marked } = openAt(panel);
+  assert.deepEqual({ told, marked }, { told: 'line 2', marked: ['export const perHour = 900;'] });
+});
+
 // On a phone the panel is opened from what is slid in over the session, which is to make way for it
 test('Whatever is opened in the panel from outside is told before it shows; a link followed within it is not, nor the way back', async () => {
   serveTexts({ 'D:/dev/shop/README.md': '# Shop\n' });

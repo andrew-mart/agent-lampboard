@@ -326,6 +326,18 @@ test('What a link, or a name, in the document under what is shown leads to takes
   }
 });
 
+test('A file under what it opened is aimed at another line apart from that, and is kept so', () => {
+  const { trail, store, visit } = reportWithCode();
+
+  trail.aim({ path: 'report.html', line: 9, endLine: undefined }, visit);
+
+  /** @param {Trail} of */
+  const linesKept = (of) => of.docs().map((doc) => (doc.kind === 'file' ? [doc.target.path, doc.target.line] : doc.kind));
+  const { shown, under } = trail.now();
+  assert.deepEqual([shown, under].map((step) => step?.kind === 'file' && step.target.line), [7, 9]);
+  assert.deepEqual(linesKept(trailOf(store.docs).trail), [['code.js', 7], ['report.html', 9]]);
+});
+
 test("A document that goes from under what it opened leaves that by itself, beside the project's files", () => {
   const [closed, away] = [reportWithCode(), reportWithCode()];
   closed.trail.closeForGood(closed.visit);

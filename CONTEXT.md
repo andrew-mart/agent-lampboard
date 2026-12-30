@@ -57,6 +57,8 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **check**: a green mark on a message that is dealt with. The viewer keeps checks, but `public/app.js` gives them to no feed, so the page shows none.
 - **outline**: the column to the right of the feed: notes, pins, the branches worked on, bookmarks and prompts.
 - **side panel**: the panel at the right edge that shows a file, a note or a list, such as the changes of a branch. Its module is `public/view/file-panel.js`.
+- **fragment**: lines of a file that an answer or a document quotes, each with its number, under a link to them. The file may have them at other lines, or not at all:
+  the agent read another version of it, or it has changed since.
 - **leaf**: of the side panel: a file, a file's change, a note or a list, and the head over it. What a link in a document opened is on a leaf of its own, over the document's or beside it.
 - **document put away**: a file, a note or the changes of a branch that the side panel has shown, kept as a card under the feed until it is closed.
 - **overlay**: what is open over the page: a menu, a small form, a question, a picture.
@@ -127,6 +129,7 @@ The rest is in `public/view/`:
 - **Around the feed**: `heads.js` chooses the buttons over it, `session-header.js` draws them. `outline-view.js` is the outline, `session-desk.js` the desk in it (`notes-store.js`, `pins-store.js`), `work-trees-view.js` the branches.
 - **The sidebar and the tabs**: `sidebar.js` shows one of two lists, `herdr-sidebar.js` or `session-list.js`. `tab-bar.js` has the tabs over the feed, `tab-switcher.js` is for Ctrl+Tab.
 - **The side panel**: `file-panel.js`, with `panel-trail.js` for what it shows, over what, and where Back leads. `panel-leaf.js` is what each step is shown on. `shown-file.js`, `project-view.js`, `changes-view.js`, `shown-change.js` and `note-panel.js` draw what is in it.
+  A file linked over a fragment is shown at the line that `placeOfQuoted` of `public/model/quoted-place.js` finds.
   A file's change is compared by `diff-editor.js` (`createDiffEditor`), loaded with the first one: `diff-changes.js` finds the differences, `diff-columns.js` sets the versions side by side.
 - **For all of them**: `overlays.js` (`open`, `close`), `page-address.js` (`go`, `willLead`), `settings.js`, `dom.js` (`h`, `byId`), `icons.js`, `remembered.js` (`recall`, `remember`).
 

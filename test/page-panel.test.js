@@ -26,6 +26,19 @@ test('A file an answer names opens in the side panel, and put away stands under 
   assert.deepEqual(where(), [[], []], 'closed for good');
 });
 
+test('The address over code quoted in an answer opens the file at the line where that code is, and tells of the other line', async (t) => {
+  const quoting = session({ title: 'Raise the limits', cwd: '/home/ann/shop', minutesAgo: 200, said: [answer('### /home/ann/shop/src/limits.ts:12\n```ts\n12  export const perHour = 900;\n```')] });
+  const page = await openPage(t, { sessions: [quoting], files }, { at: `#/${quoting.id}` });
+  page.viewer.hold('GET /api/file');
+
+  await page.press('/home/ann/shop/src/limits.ts:12');
+  const waiting = page.texts('.panel-body');
+  await page.viewer.release('GET /api/file');
+
+  assert.deepEqual([waiting, page.texts('.panel-line'), page.viewer.asked('GET /api/file').length], [['Loading…'], ['line 2'], 1]);
+  assert.match(page.texts('.panel-note').join(), /from line 12 is at line 2 /);
+});
+
 test('A file shown in the side panel is pinned beside the session by its pin, which tells it unpinned there too', async (t) => {
   const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
   await page.press('/home/ann/shop/src/limits.ts:2');

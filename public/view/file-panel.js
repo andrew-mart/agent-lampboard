@@ -248,6 +248,7 @@ export function createFilePanel(parts, overlays) {
     }, {
       onLink: (target) => followFrom(leaf, target),
       onFolder: (path) => go(trail.instead, filesOf(path)),
+      onPlaced: (target) => trail.aim(target, leaf.visit()),
       onName: (intent, place) => void findName(leaf, intent, place),
       onLinks: (path) => showLinks(leaf, path),
       onChange: (change) => trail.pick({ kind: 'change', change }),

@@ -148,7 +148,7 @@ Click the model above a conversation to change the model or the effort of that s
 
 ### Review changes beside the conversation
 
-Click a path like `src/routes/orders.ts:42` to open the file at that line. In a Markdown document the viewer works out which folder such a path starts from: it looks for the file from the document’s folder up, then in the folders the document names by their full paths, then in the folders next to it. **Blame** names who last changed each line, beside the code; press a name to see the commit: its message and what it changed in the file.
+Click a path like `src/routes/orders.ts:42` to open the file at that line. If an answer quotes code with its line numbers under the path, the panel looks for that code in the file: it opens where the code is now, and tells you when that is another line or when the code is not there. In a Markdown document the viewer works out which folder such a path starts from: it looks for the file from the document’s folder up, then in the folders the document names by their full paths, then in the folders next to it. **Blame** names who last changed each line, beside the code; press a name to see the commit: its message and what it changed in the file.
 
 **Branch changes** is a review of the whole branch: what its own commits changed, together with local edits and untracked files. What a merge brought in from the parent branch is left out, and the changes are still there once the branch itself is merged. The viewer finds the parent from git. You can choose another parent, another branch, a commit to count from, or another way to count: all that differs from the start of the branch, all but what came from the parent, or only what was edited by hand in merges.
 

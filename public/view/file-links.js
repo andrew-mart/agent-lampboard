@@ -1,13 +1,15 @@
 // @ts-check
 // File paths in rendered text → links that open the file in the right-hand panel.
+import { quotedLines, splitLineNumbers } from '../model/code-gutter.js';
 import { fileRefFromHref, findFileRefs, findRelativeRefs, maxDocumentPaths, parseFilesNamed, wholeFileRef } from '../model/file-ref.js';
 import { isRecord } from '../model/narrow.js';
 import { tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 
 /**
- * @typedef {{ path: string, line: number | undefined, endLine: number | undefined, anchor?: string | undefined }} FileTarget
- *   — anchor: the place in an HTML page that a link in another one names, escaped as in the link
+ * @typedef {{ path: string, line: number | undefined, endLine: number | undefined, anchor?: string | undefined, quoted?: import('../model/quoted-place.js').Quoted | undefined }} FileTarget
+ *   — anchor: the place in an HTML page that a link in another one names, escaped as in the link; quoted: the fragment
+ *   of the file under the link, by which its line is found in the file as it is now (shown-file.js)
  * @typedef {{ link: HTMLAnchorElement, longer: import('../model/file-ref.js').LongerRef }} Offered — a link to a path
  *   cut at a space, and the whole path through a folder with spaces it may be
  */
@@ -57,7 +59,7 @@ function textsToLink(root) {
 export async function linkRelativeRefs(root, documentPath) {
   const paths = [...new Set(textsToLink(root).flatMap((node) => findRelativeRefs(node.data).map((ref) => ref.path)))].slice(0, maxDocumentPaths);
   if (paths.length === 0) return;
-  const folders = [...new Set([...root.querySelectorAll('a.file-link')].flatMap((link) => fileLinkTarget(link)?.path ?? []))].slice(0, maxDocumentPaths);
+  const folders = [...new Set([...root.querySelectorAll('a.file-link')].flatMap((link) => link.getAttribute('data-path') ?? []))].slice(0, maxDocumentPaths);
   const files = await filesNamed(documentPath, paths, folders);
   // the texts as they are by now: a whole path through a folder with spaces may have taken words of theirs meanwhile
   for (const node of textsToLink(root)) {
@@ -205,7 +207,46 @@ function fileAddress(path) {
 export function fileLinkTarget(link) {
   const path = link.getAttribute('data-path');
   if (path === null) return undefined;
-  return { path, line: lineAttribute(link, 'data-line'), endLine: lineAttribute(link, 'data-end-line') };
+  const line = lineAttribute(link, 'data-line');
+  const lines = quotedUnder(link);
+  return { path, line, endLine: lineAttribute(link, 'data-end-line'), quoted: line === undefined || lines === undefined ? undefined : { line, lines } };
+}
+
+/**
+ * The fragment of a file quoted under a link, each line of it with its number, where the link alone names it: as a caption in an
+ * answer, as a heading in a document.
+ * @param {Element} link
+ * @returns {readonly import('../model/code-gutter.js').QuotedLine[] | undefined} — none where there is no such fragment
+ */
+function quotedUnder(link) {
+  const name = link.closest('.file-caption, h1, h2, h3, h4, h5, h6');
+  if (name === null || name.textContent?.trim() !== link.textContent?.trim()) return undefined;
+  const block = name.nextElementSibling;
+  const code = block?.matches('pre, .code-frame') ? block.querySelector('code') : null;
+  const numbered = code === null ? undefined : numberedIn(code);
+  return numbered && quotedLines(numbered);
+}
+
+/**
+ * The numbers and the lines of a fragment: laid out apart in an answer (numberLines in markdown.js), as they were written in a
+ * document.
+ * @param {Element} code
+ * @returns {ReturnType<typeof splitLineNumbers>}
+ */
+function numberedIn(code) {
+  const [numbers = [], lines = []] = ['.gutter', '.code-line'].map((part) => [...code.querySelectorAll(part)].map((one) => (one.textContent ?? '').replace(/\n$/, '')));
+  return numbers.length === 0 ? splitLineNumbers(code.textContent ?? '') : { numbers: numbers.join('\n'), code: lines.join('\n') };
+}
+
+/**
+ * A file at another line than it was linked at: a link to several lines names as many from there on.
+ * @param {FileTarget} target
+ * @param {number} line
+ * @returns {FileTarget}
+ */
+export function atLine(target, line) {
+  const { line: linked, endLine } = target;
+  return { ...target, line, endLine: linked === undefined || endLine === undefined ? undefined : endLine + line - linked };
 }
 
 /**
