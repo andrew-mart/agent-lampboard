@@ -105,7 +105,7 @@ export function createPanelLeaf(parts, presses, overlays) {
   // the file pinned beside the open session, in its outline
   const pin = createPinButton(pins, overlays);
   // the document put away — Esc too — kept under the feed to open again; × closes it for good
-  const putAway = panelButton('minimize', 'Put away (Esc): kept under the feed, to open again', 'panel-put-away');
+  const putAway = panelButton('minimize', '', 'panel-put-away');
   const close = panelButton('cross', 'Close', 'panel-close');
   // a file opened from a list — the branch's changes, the project's files — or by a link inside a document goes back to it
   const back = h('button', { className: 'panel-back', attrs: { type: 'button' } });
@@ -153,7 +153,7 @@ export function createPanelLeaf(parts, presses, overlays) {
   // there, under the file's name
   const top = h('div', { className: 'panel-top' }, [
     h('div', { className: 'panel-grip', attrs: { 'aria-hidden': 'true' } }),
-    h('header', { className: 'panel-head' }, [treeToggle, back, title, tools, pairToggle, whole, putAway, close]),
+    h('header', { className: 'panel-head' }, [treeToggle, back, title, tools, pairToggle, putAway, whole, close]),
   ]);
   const element = h('div', { className: 'panel-main' }, [top, note, computer.silence, body, ...file.under]);
 
@@ -283,6 +283,8 @@ export function createPanelLeaf(parts, presses, overlays) {
     whole.title = isWhole === true ? 'Give the window back (Esc)' : 'Take the whole window';
     whole.setAttribute('aria-label', whole.title);
     whole.setAttribute('aria-pressed', String(isWhole === true));
+    // the first Esc gives the window back
+    putAway.title = `Put away${isWhole === true ? '' : ' (Esc)'}: kept under the feed, to open again`;
   };
 
   return {
@@ -299,8 +301,8 @@ export function createPanelLeaf(parts, presses, overlays) {
       // what opens it on the viewer's computer is for a file that is there
       outside.show(target !== undefined && computers.nameOf(target.path) === undefined ? target : undefined);
       copyPath.hidden = target === undefined && next.kind !== 'change';
-      // a list is none to put away, nor is a change
-      putAway.hidden = next.kind === 'list' || next.kind === 'change';
+      // a list is none to put away, but for a branch's changes
+      putAway.hidden = next.kind === 'list' && next.list.asDocument === undefined;
       if (next.kind === 'file') drawFile(next);
       else if (next.kind === 'change') drawChange(next);
       else drawList(next);

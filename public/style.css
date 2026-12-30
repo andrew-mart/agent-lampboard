@@ -8971,9 +8971,9 @@ a.file-link:hover {
   display: none;
 }
 
-/* The documents put away — files, notes — under the feed over the box, in whichever session is open: small cards in a
-   row, the latest first, the one the side panel shows left out; a card opens its document again, its × closes it for
-   good (doc-dock.js). A phone's are larger, leafed through sideways. */
+/* The documents put away — files, notes, a branch's changes — under the feed over the box, in whichever session is open:
+   small cards in a row, the latest first, the one the side panel shows left out; a card opens its document again, its ×
+   closes it for good (doc-dock.js). A phone's are larger, leafed through sideways. */
 @media (min-width: 821px) {
   .doc-dock:not([hidden]) {
     display: flex;

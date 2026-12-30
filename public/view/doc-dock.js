@@ -1,8 +1,8 @@
 // @ts-check
-// The documents the side panel showed — files, notes — put away under the feed, over the box, as cards, the latest
-// first, in whichever session is open: a card opens its document again, its × closes it for good. Those the side panel has
-// now, the one shown and one under it, have no card, the others stay to switch to; with none other kept there is no dock.
-// Cards that do not fit are leafed through sideways — by the mouse wheel too; on a phone by a finger.
+// The documents the side panel showed — files, notes, a branch's changes — put away under the feed, over the box, as cards, the
+// latest first, in whichever session is open: a card opens its document again, its × closes it for good. Those the side panel has
+// now, the one shown, one under it and the changes whose list stands beside it, have no card, the others stay to switch to; with
+// none other kept there is no dock. Cards that do not fit are leafed through sideways — by the mouse wheel too; on a phone by a finger.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -28,11 +28,12 @@ export function createDocDock({ docs, open, close, iconOf }) {
   );
   /** @param {import('./file-panel.js').DocShown} doc */
   const card = (doc) => {
-    const opening = h('button', { className: 'doc-card-open', title: `Open ${doc.name}`, attrs: { type: 'button' } }, [doc.kind === 'note' ? icon('note') : iconOf(doc.name), h('span', { text: doc.name })]);
+    const sign = doc.kind === 'file' ? iconOf(doc.name) : icon(doc.kind === 'note' ? 'note' : 'branch');
+    const opening = h('button', { className: 'doc-card-open', title: `Open ${doc.name}`, attrs: { type: 'button' } }, [sign, h('span', { text: doc.name })]);
     const closing = h('button', { className: 'icon-button doc-card-close', title: 'Close it', attrs: { type: 'button', 'aria-label': `Close ${doc.name}` } }, [icon('cross')]);
     opening.addEventListener('click', () => open(doc.key));
     closing.addEventListener('click', () => close(doc.key));
-    return h('div', { className: `doc-card ${doc.kind}` }, [opening, closing]);
+    return h('div', { className: 'doc-card' }, [opening, closing]);
   };
   return {
     element,

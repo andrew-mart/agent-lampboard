@@ -55,6 +55,19 @@ test('docDock_Should_ShowDocumentsPutAway_ButTheOneShown_AsCardsToOpenOrClose', 
   );
 });
 
+test("The card of a branch's changes has the sign of a branch, whatever file the branch's name is like", () => {
+  const dock = createDocDock({
+    docs: () => [{ key: 'changes:session:s1', kind: 'changes', name: 'fix/limits.ts' }],
+    open: () => undefined,
+    close: () => undefined,
+    iconOf: () => Object.assign(window.document.createElement('span'), { className: 'file-icon' }),
+  });
+  dock.show([]);
+  const card = dock.element.querySelector('.doc-card');
+
+  assert.deepEqual([card?.textContent, card?.querySelector('.file-icon') === null, card?.querySelector('.doc-card-open .icon') !== null], ['fix/limits.ts', true, true]);
+});
+
 // Cards that do not fit scroll sideways under the mouse wheel — their scrollbar is hidden; cards that fit leave the wheel
 // to the feed
 test('docDock_Should_ScrollCardsSideways_WithMouseWheel_WhenTheyDoNotFit', () => {

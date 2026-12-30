@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createPanelTrail } from '../public/view/panel-trail.js';
 
 /**
- * @typedef {{ name: () => string, beside: boolean }} List — a list as the trail needs to know it
+ * @typedef {{ name: () => string, beside: boolean, asDocument?: { of: string, name: () => string } }} List — a list as the trail needs to know it
  * @typedef {{ path: string }} Change — a file's change as the trail needs to know it
  * @typedef {import('../public/view/panel-trail.js').PanelTrail<List, Change>} Trail
  * @typedef {import('../public/view/panel-trail.js').Step<List, Change>} Step
@@ -14,7 +14,8 @@ import { createPanelTrail } from '../public/view/panel-trail.js';
 /** The project's files stay beside a file opened from them, and the branch's changes beside a file's; a history does not. */
 const files = list('Files', { beside: true });
 const uses = list('Uses', { beside: true });
-const branch = list('Branch', { beside: true });
+/** @type {ListStep} */
+const branch = { kind: 'list', list: { name: () => 'Branch', beside: true, asDocument: { of: 's1', name: () => 'feat' } } };
 const changes = list('Changes');
 
 /** @param {string} name @param {{ beside: boolean }} [how] @returns {ListStep} */
@@ -172,7 +173,51 @@ test("A file's change stands beside the changes it was picked in, and so does al
   );
 });
 
-test("A file's change is no document, and is come back to where it was left", () => {
+/** A branch's changes among the documents: the file whose change was shown last, and where that was left. @param {Trail} trail */
+const changesKept = (trail) => trail.docs().flatMap((doc) => (doc.kind === 'changes' ? [[doc.key, doc.name, doc.list === undefined ? doc.path : doc.picked?.path, doc.place?.scrollTop]] : []));
+
+test("A branch's changes are kept once they are put away, with the file whose change was shown and where it was left; closed for good they are not", () => {
+  /** @param {(trail: Trail) => void} way */
+  const left = (way) => {
+    const { trail, readTo } = trailOf();
+    for (const step of [open(branch), pick(change('a.js')), pick(change('b.js'))]) step(trail);
+    readTo(120);
+    way(trail);
+    return [trail.now().shown, changesKept(trail)];
+  };
+
+  assert.deepEqual({ putAway: left(putAway), closed: left(closeForGood) }, { putAway: [undefined, [['changes:s1', 'feat', 'b.js', 120]]], closed: [undefined, []] });
+});
+
+test("A branch's changes put away open again with the change that was shown, where it was left, and Back leads to their list", () => {
+  const { trail, path, readTo } = trailOf();
+  for (const step of [open(branch), pick(change('a.js'))]) step(trail);
+  readTo(120);
+  trail.putAway();
+  const [doc] = trail.docs();
+  assert.ok(doc?.kind === 'changes' && doc.list !== undefined && doc.picked !== undefined);
+  trail.open({ kind: 'list', list: doc.list }, { kind: 'change', change: doc.picked, place: doc.place });
+  const opened = [path(), place(trail)];
+  trail.back();
+
+  assert.deepEqual({ opened, back: path() }, { opened: ['Branch › ±a.js', { view: 'document', scrollTop: 120 }], back: 'Branch' });
+});
+
+test("A branch's changes that stand beside a file are on the panel, and are kept with the change they were left at", () => {
+  /** @param {(trail: Trail) => void} way */
+  const beside = (way) => {
+    const { trail, path, readTo } = trailOf();
+    for (const step of [open(branch), pick(change('a.js'))]) step(trail);
+    readTo(120);
+    way(trail);
+    return [path(), trail.now().docs, changesKept(trail)];
+  };
+  const [here, left] = [['file:c.js', 'changes:s1'], [['changes:s1', 'feat', 'a.js', 120]]];
+
+  assert.deepEqual({ goneTo: beside(jump(file('c.js'))), fromOutside: beside(open(file('c.js'))) }, { goneTo: ['Branch › ±a.js › c.js', here, left], fromOutside: ['Branch › c.js', here, left] });
+});
+
+test("A file's change is come back to where it was left; the file gone to from it is a document of its own, and stays one once the changes are closed", () => {
   const { trail, documents, readTo } = trailOf();
   trail.open(branch);
   trail.pick(change('a.js'));
@@ -183,7 +228,7 @@ test("A file's change is no document, and is come back to where it was left", ()
   const place = trail.now().shown?.place;
   trail.closeForGood();
 
-  assert.deepEqual({ kept, place, left: documents(), shown: trail.now().shown }, { kept: ['file:c.js'], place: { view: 'document', scrollTop: 120 }, left: ['file:c.js'], shown: undefined });
+  assert.deepEqual({ kept, place, left: documents(), shown: trail.now().shown }, { kept: ['file:c.js', 'changes:s1'], place: { view: 'document', scrollTop: 120 }, left: ['file:c.js'], shown: undefined });
 });
 
 test('A link to the very file shown is no step further, however its path is written; one to another line of it is', () => {
@@ -638,8 +683,23 @@ test('The browser keeps the documents, each as it is to be opened again, and a p
   );
 });
 
+test('The browser keeps the changes of a branch with the file and the place they were left at, though a page made anew puts others away before them', () => {
+  const before = trailOf();
+  for (const step of [open(branch), pick(change('a.js'))]) step(before.trail);
+  before.readTo(120);
+  before.trail.putAway();
+  const kept = before.store.docs;
+  const after = trailOf(kept);
+  const read = changesKept(after.trail);
+  after.trail.open(file('c.js'));
+
+  const doc = { key: 'changes:s1', kind: 'changes', name: 'feat', of: 's1', path: 'a.js', place: { view: 'document', scrollTop: 120 } };
+  assert.deepEqual({ kept, read, later: Array.isArray(after.store.docs) && after.store.docs[1] }, { kept: [doc], read: [['changes:s1', 'feat', 'a.js', 120]], later: doc });
+});
+
 test('What the browser kept that is no document is left out, and a place that is none with it', () => {
   const junk = [
+    { kind: 'changes', name: 'feat', path: 'a.js' },
     null,
     'file',
     { kind: 'file' },

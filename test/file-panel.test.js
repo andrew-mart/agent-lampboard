@@ -72,6 +72,8 @@ const languageServer = { says: { ok: false, error: 'no-server' } };
  * @property {() => void} onOpen - something is opened in it from outside
  * @property {() => void} onDocs - its documents changed, or it was opened or put away
  * @property {(id: string, session: string) => void} openKeptNote - a note kept, opened by the page
+ * @property {import('../public/view/file-panel.js').PanelParts['changes']} changes - a branch's changes kept, asked for again: by
+ *   default none are known
  * @property {import('../public/view/pin-button.js').PinFiles} pins - the files pinned beside the open session: by default
  *   no session is open to pin a file beside
  * @property {import('../public/view/file-editor.js').MakeEditor} markdownEditor - the notes' editor over a markdown file
@@ -91,6 +93,7 @@ function filePanel({
   onOpen = () => undefined,
   onDocs = () => undefined,
   openKeptNote = () => undefined,
+  changes = () => undefined,
   pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined },
   markdownEditor = async () => {
     throw new Error('this test gives no editor for a markdown file');
@@ -110,6 +113,7 @@ function filePanel({
     markdownEditor,
     notesEngine: { title: () => 'Edit notes as blocks, as Notion does (Milkdown)', switch: () => undefined },
     openKeptNote,
+    changes,
     panel,
     layout,
     editor,
@@ -1605,6 +1609,87 @@ test('The changes take the whole window when asked, as long as they are gone thr
   files.putAway();
 
   assert.deepEqual({ before, asked, note, again, given, closed: files.isOpen() }, { before: false, asked: true, note: [false, true], again: true, given: [false, true], closed: false });
+});
+
+test('The changes have the buttons of a window: to put it away, to have it whole or back, to close it; and Esc is told over the one that it stands for', async () => {
+  const { panel, files } = filePanel();
+  files.showChanges(shopChanges);
+  await settled();
+  const buttons = () => [...panel.querySelectorAll('.panel-head > button:not([hidden])')].map((one) => `${one.classList[1]}${one.getAttribute('title')?.includes('(Esc)') === true ? ' (Esc)' : ''}`);
+  const inPanel = buttons();
+  await press(panel, '.panel-whole');
+
+  assert.deepEqual({ inPanel, whole: buttons() }, { inPanel: ['panel-put-away (Esc)', 'panel-whole', 'panel-close'], whole: ['panel-put-away', 'panel-whole (Esc)', 'panel-close'] });
+});
+
+test('The changes are put away by a button beside ×, and are shown again at once as they were left, in the whole window too; × closes them for good', async () => {
+  const { panel, files } = filePanel();
+  files.showChanges(changesIn(['src/limits.ts', 'src/rate.ts']));
+  await settled();
+  await press(panel, '.panel-whole');
+  await press(panel, '.change[data-file="src/rate.ts"]');
+  const seen = () => ({ title: reviewed(panel).title[0], beside: reviewed(panel).beside, isWhole: panel.classList.contains('whole'), kept: files.docs().map(({ kind, name }) => [kind, name]) });
+  const left = seen();
+  await press(panel, '.panel-put-away');
+  const away = [files.isOpen(), files.docs().map(({ kind, name }) => [kind, name]), files.shownDocs()];
+  files.showDoc(files.docs()[0]?.key ?? '');
+  const again = seen();
+  await settled();
+  await press(panel, '.panel-close');
+
+  const shown = { title: 'rate.ts', beside: true, isWhole: true, kept: [['changes', 'feat']] };
+  assert.deepEqual({ left, away, again, closed: [files.isOpen(), files.docs()] }, { left: shown, away: [false, [['changes', 'feat']], []], again: shown, closed: [false, []] });
+});
+
+test("The changes put away come back as they were left by the button they are opened by, too, though those of another session were shown since; a work tree pressed has its own shown", async () => {
+  const { panel, files } = filePanel();
+  const source = changesIn(['src/limits.ts', 'src/rate.ts'], { fix: ['src/clock.ts'] });
+  files.showChanges(source, { ...treeOf('feat'), isOwn: true });
+  await settled();
+  await press(panel, '.change[data-file="src/rate.ts"]');
+  await press(panel, '.panel-put-away');
+  files.showChanges(shopChanges);
+  await settled();
+  files.showChanges(source);
+  const back = reviewed(panel).title[0];
+  await press(panel, '.panel-put-away');
+  files.showChanges(source, treeOf('fix'));
+  await settled();
+  window.localStorage.clear();
+
+  assert.deepEqual({ back, tree: reviewed(panel).title, cards: files.docs().map(({ name }) => name) }, { back: 'rate.ts', tree: ['Branch changes', 'fix since main'], cards: ['fix', 'feat'] });
+});
+
+test('The list of the changes, put away before a file was picked in it, comes back at the place it was gone through to', async () => {
+  const { panel, files } = filePanel();
+  files.showChanges(changesIn(['src/limits.ts', 'src/rate.ts']));
+  await settled();
+  bodyOf(panel).scrollTop = 300;
+  await press(panel, '.panel-put-away');
+  files.showDoc(files.docs()[0]?.key ?? '');
+  await settled();
+
+  assert.deepEqual([reviewed(panel).title[0], bodyOf(panel).scrollTop], ['Branch changes', 300]);
+});
+
+test('The changes put away are there on a page opened anew, and open at the file they were left at, or in their list if the branch does not change it any more', async () => {
+  const source = changesIn(['src/limits.ts', 'src/rate.ts']);
+  const before = filePanel();
+  before.files.showChanges(source);
+  await settled();
+  await press(before.panel, '.change[data-file="src/rate.ts"]');
+  await press(before.panel, '.panel-put-away');
+  /** Opened by their card on a page anew, the branch having changed these files by then. @param {readonly string[]} paths */
+  const anew = async (paths) => {
+    const { panel, files } = filePanel({ changes: (of) => (of === source.key ? { ...changesIn(paths), key: of } : undefined) });
+    const cards = files.docs().map(({ kind, name }) => [kind, name]);
+    files.showDoc(files.docs()[0]?.key ?? '');
+    await settled();
+    return { cards, title: reviewed(panel).title[0], beside: reviewed(panel).beside };
+  };
+
+  const cards = [['changes', 'feat']];
+  assert.deepEqual([await anew(['src/limits.ts', 'src/rate.ts']), await anew(['src/limits.ts'])], [{ cards, title: 'rate.ts', beside: true }, { cards, title: 'Branch changes', beside: false }]);
 });
 
 test('In the whole window the files stand beside the change, and are hidden there apart from how they stand in the panel: each as the reader left it, the next time too', async () => {

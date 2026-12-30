@@ -66,7 +66,7 @@ import { createTabSwitcher } from './view/tab-switcher.js';
 import { createTasksView } from './view/tasks-view.js';
 import { createTerminals } from './view/terminal-view.js';
 import { createUsageRows } from './view/usage-rows.js';
-import { browsedProjectAt, changesOf, lookAt, projectAt, workTreesOf } from './view/viewer-files.js';
+import { browsedProjectAt, changesByKey, changesOf, lookAt, projectAt, workTreesOf } from './view/viewer-files.js';
 import { createVoiceDock } from './view/voice.js';
 import { createWorkTreesView } from './view/work-trees-view.js';
 import { lockPageZoom } from './view/zoom-lock.js';
@@ -191,6 +191,7 @@ const filePanel = createFilePanel({
   onOpen: drawers.close,
   onDocs: () => docsChanged(),
   openKeptNote: desks.openNote,
+  changes: changesByKey,
   // the open session's folder when the file is in it, else the file's own folder
   project: (path) => projectAt(projectOfFile(path, session?.folder())),
   folder: projectAt,

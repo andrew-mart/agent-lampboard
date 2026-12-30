@@ -3,8 +3,9 @@
 // Back leads. What a link in a document opened lies over that document, with all it led to by names and through lists: ×
 // closes it alone, and the document shows again. Nothing is kept beside the trail that could disagree with it: the list at
 // the left of a file is the one behind the file on the trail, what lies under it is the step the link was in, and × closes
-// for good the document the trail ends with. The module also keeps the documents, which are the files and notes shown. The
-// latest come first, they stay once the panel is put away, and the browser keeps them over a reload.
+// for good the document the trail ends with. The module also keeps the documents, which are the files and notes shown, and a
+// branch's changes with the file they were left at. The latest come first, they stay once the panel is put away, and the
+// browser keeps them over a reload.
 import { count, isRecord, text } from '../model/narrow.js';
 
 /**
@@ -68,14 +69,29 @@ import { count, isRecord, text } from '../model/narrow.js';
  */
 
 /**
+ * A list that is kept among the documents, a branch's changes, and what was changed in the file shown of it last, if one was. place:
+ * where that was left, or else the list.
  * @template List
- * @typedef {FileStep | NoteStep<List> | NoteKept} Doc
+ * @template [Change=ChangeTarget]
+ * @typedef {{ kind: 'changes', of: string, list: List, picked: Change | undefined, place?: ReadingPlace | undefined }} ChangesDoc
+ */
+
+/**
+ * Such changes as the browser kept them over a reload. The panel has to ask for them again. path: of that file.
+ * @typedef {{ kind: 'changes', of: string, list: undefined, name: string, path: string | undefined, place?: ReadingPlace | undefined }} ChangesKept
+ */
+
+/**
+ * @template List
+ * @template [Change=ChangeTarget]
+ * @typedef {FileStep | NoteStep<List> | NoteKept | ChangesDoc<List, Change> | ChangesKept} Doc
  */
 
 /**
  * A document as the browser keeps it. The name is what its card shows.
  * @typedef {{ key: string, kind: 'file', name: string, path: string, line: number | undefined, endLine: number | undefined, place: ReadingPlace | undefined }
- *   | { key: string, kind: 'note', name: string, id: string, session: string, place: ReadingPlace | undefined }} KeptDoc
+ *   | { key: string, kind: 'note', name: string, id: string, session: string, place: ReadingPlace | undefined }
+ *   | { key: string, kind: 'changes', name: string, of: string, path: string | undefined, place: ReadingPlace | undefined }} KeptDoc
  */
 
 /** @typedef {{ read: () => unknown, write: (docs: readonly KeptDoc[]) => void }} KeptDocs — where the browser keeps them */
@@ -88,8 +104,10 @@ import { count, isRecord, text } from '../model/narrow.js';
  * @property {StepTaken<List, Change> | undefined} shown — what is on the screen: nothing while the panel is put away
  * @property {StepTaken<List, Change> | undefined} under — what it lies over: the document, or the list, with the link that led to it.
  *   Nothing for what was opened from outside, or picked in a list opened so
- * @property {string | undefined} doc — the key of the document shown. A list has none, nor has a file's change.
- * @property {readonly string[]} docs — the keys of those on the panel: the one shown, and the one under it
+ * @property {string | undefined} doc — the key of the document shown: over a file's change that of the changes it is of. Another list
+ *   has none.
+ * @property {readonly string[]} docs — the keys of those on the panel: the one shown, the one under it, and the changes whose list
+ *   stands beside
  * @property {List | undefined} beside — the list that stands at the left of the file shown, or of a file's change
  * @property {readonly StepTaken<List, Change>[]} behind — the steps Back leads through, the nearest last
  */
@@ -102,8 +120,9 @@ import { count, isRecord, text } from '../model/narrow.js';
  * @template List
  * @template [Change=ChangeTarget]
  * @typedef {object} PanelTrail
- * @property {(step: Step<List, Change>) => void} open — Shows something opened from outside the panel. The way back starts over,
- *   but a list that stands beside the file shown stays there for another file. A note opens where it was last read.
+ * @property {(step: Step<List, Change>, picked?: ChangeStep<Change>) => void} open — Shows something opened from outside the panel. The
+ *   way back starts over, but a list that stands beside the file shown stays there for another file. A note opens where it was last
+ *   read. picked: a list opens with this picked in it already, as it was left.
  * @property {(step: Step<List, Change>, from?: number) => void} follow — Follows a link: what it leads to lies over what the link is
  *   in, and Back returns there. A link to the very file it is in is no step: that file is shown again.
  * @property {(step: Step<List, Change>, how?: { from?: number | undefined, line?: number | undefined }) => void} jump — Goes on from a
@@ -121,8 +140,8 @@ import { count, isRecord, text } from '../model/narrow.js';
  * @property {() => void} clear — Shows nothing, whatever lies over what. The documents are kept.
  * @property {(key: string) => void} forget — Forgets a document. If it is the one shown, it is left as by putAway.
  * @property {() => PanelNow<List, Change>} now
- * @property {() => readonly (Doc<List> & { key: string, name: string })[]} docs — The documents, the latest first. A key is
- *   "file:" and a path, or "note:" and an id.
+ * @property {() => readonly (Doc<List, Change> & { key: string, name: string })[]} docs — The documents, the latest first. A key is
+ *   "file:" and a path, "note:" and an id, or "changes:" and what they are of.
  * @property {() => readonly List[]} lists — The lists and notes that the reader can come to: on the screen, a step back, or
  *   put away among the documents. Each is told once.
  */
@@ -133,8 +152,10 @@ const mostDocs = 8;
 const mostBehind = 50;
 
 /**
- * @template {{ name: () => string, beside: boolean }} List — beside: whether it stays beside a file picked in it
- * @template [Change=ChangeTarget]
+ * @template {{ name: () => string, beside: boolean, asDocument?: { of: string, name: () => string } | undefined }} List — beside: whether
+ *   it stays beside a file picked in it. asDocument: for one that is kept among the documents, what tells it there from another, and
+ *   the name on its card
+ * @template {{ path: string }} [Change=ChangeTarget]
  * @param {object} panel
  * @param {KeptDocs} panel.kept
  * @param {(visit: number) => Reading | undefined} panel.reader — how a step is read now, none for one that is not drawn: what is
@@ -146,25 +167,22 @@ const mostBehind = 50;
 export function createPanelTrail({ kept, reader, changed, gone }) {
   /** @type {readonly StepTaken<List, Change>[]} */
   let steps = [];
-  /** @type {readonly Doc<List>[]} */
+  /** @type {readonly Doc<List, Change>[]} */
   let docs = docsKept(kept.read());
   let visits = 0;
   /** @param {Step<List, Change>} step @param {{ isOver?: boolean | undefined }} [how] @returns {StepTaken<List, Change>} */
   const taken = (step, { isOver = false } = {}) => ({ ...step, visit: ++visits, isOver });
 
-  /** The document shown. */
-  const documentShown = () => {
-    const shown = steps.at(-1);
-    return shown !== undefined && isDocument(shown) ? shown : undefined;
-  };
+  /** The document that a step shows. @param {StepTaken<List, Change> | undefined} step */
+  const docOf = (step) => step && docShownBy(step, steps);
   const keyShown = () => {
-    const shown = documentShown();
+    const shown = docOf(steps.at(-1));
     return shown === undefined ? undefined : keyOf(shown);
   };
-  /** The documents on the panel: the one shown, and the one under it, if that is another. */
-  const documentsHere = () => {
-    const here = [steps.at(-1), underLast(steps)].flatMap((step) => (step === undefined || !isDocument(step) ? [] : step));
-    return here.filter((step, at) => here.findIndex((one) => keyOf(one) === keyOf(step)) === at);
+  /** The documents that some of the steps show, each once. @param {readonly (StepTaken<List, Change> | undefined)[]} some */
+  const docsOf = (some) => {
+    const shown = some.flatMap((step) => docOf(step) ?? []);
+    return shown.filter((doc, at) => shown.findIndex((one) => keyOf(one) === keyOf(doc)) === at);
   };
   /** @param {string} key */
   const placeKept = (key) => docs.find((doc) => keyOf(doc) === key)?.place;
@@ -191,8 +209,8 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
       const read = drawn.includes(step) ? reader(step.visit) : undefined;
       if (read === undefined) return step;
       const { place = step.place, isEdited, runsScripts } = read;
-      const key = isDocument(step) ? keyOf(step) : undefined;
-      if (key !== undefined && place !== step.place) docs = docs.map((doc) => (keyOf(doc) === key ? { ...doc, place } : doc));
+      const shown = docOf(step);
+      if (shown !== undefined && place !== step.place) docs = docs.map((doc) => (keyOf(doc) === keyOf(shown) ? { ...doc, place } : doc));
       return step.kind === 'file' ? { ...step, place, isEdited, runsScripts } : { ...step, place };
     });
   };
@@ -205,11 +223,10 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
     leave();
     steps = shortened(next(steps));
     if (docs.some((doc) => keyOf(doc) === forgotten)) docs = docs.filter((doc) => keyOf(doc) !== forgotten);
-    const shown = documentShown();
-    if (shown !== undefined) {
-      const here = documentsHere();
+    if (docOf(steps.at(-1)) !== undefined) {
+      const here = docsOf([steps.at(-1), underLast(steps)]);
       const keys = here.map(keyOf);
-      docs = [...here.map(asRead), ...docs.filter((doc) => !keys.includes(keyOf(doc)))].slice(0, mostDocs);
+      docs = [...here, ...docs.filter((doc) => !keys.includes(keyOf(doc)))].slice(0, mostDocs);
     }
     if (docs !== before) kept.write(docs.map(toKeep));
     tell();
@@ -218,9 +235,10 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
   const leaving = (visit) => steps.find((step) => step.visit === visit) ?? steps.at(-1);
 
   return {
-    open: (step) =>
+    open: (step, picked) =>
       go((left) => {
         if (step.kind === 'note') return [taken({ ...step, place: placeKept(keyOf(step)) })];
+        if (picked !== undefined) return [taken(step), taken(picked)];
         const beside = step.kind === 'file' ? listBeside(left) : undefined;
         return beside === undefined ? [taken(step)] : [beside, taken(step)];
       }),
@@ -252,8 +270,8 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
     },
     putAway: (visit) => go((left) => without(left, visit)),
     closeForGood(visit) {
-      const step = leaving(visit);
-      go((left) => without(left, visit), step === undefined || !isDocument(step) ? undefined : keyOf(step));
+      const doc = docOf(leaving(visit));
+      go((left) => without(left, visit), doc === undefined ? undefined : keyOf(doc));
     },
     clear: () => go(() => []),
     forget(key) {
@@ -265,7 +283,7 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
       }, key);
     },
     now() {
-      return { shown: steps.at(-1), under: underLast(steps), doc: keyShown(), docs: documentsHere().map(keyOf), beside: listBeside(steps)?.list, behind: steps.slice(0, -1) };
+      return { shown: steps.at(-1), under: underLast(steps), doc: keyShown(), docs: docsOf([steps.at(-1), underLast(steps), listBeside(steps)]).map(keyOf), beside: listBeside(steps)?.list, behind: steps.slice(0, -1) };
     },
     docs: () => docs.map((doc) => ({ ...doc, key: keyOf(doc), name: docName(doc) })),
     lists,
@@ -273,41 +291,38 @@ export function createPanelTrail({ kept, reader, changed, gone }) {
 }
 
 /**
- * The name of a document: a file's own, or the one a note has now.
- * @param {FileStep | { kind: 'note', list: { name: () => string } } | NoteKept} doc
+ * The name of a document: a file's own, or the one that a note, or a branch's changes, have now.
+ * @param {FileStep | NoteKept | ChangesKept | { kind: 'note' | 'changes', list: { name: () => string, asDocument?: { name: () => string } | undefined } }} doc
  * @returns {string}
  */
 export function docName(doc) {
   if (doc.kind === 'file') return doc.target.path.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? doc.target.path;
-  return doc.list === undefined ? doc.name : doc.list.name();
+  return doc.list === undefined ? doc.name : (doc.list.asDocument ?? doc.list).name();
 }
 
 /**
- * The document a step makes. Its card opens a file as it was last read, even if its text was being edited when it was left,
- * and a page with its scripts off.
- * @template List
- * @param {FileStep | NoteStep<List>} step
- * @returns {FileStep | NoteStep<List>}
- */
-function asRead(step) {
-  if (step.kind === 'file') return { kind: 'file', target: step.target, place: step.place };
-  return { kind: 'note', id: step.id, session: step.session, list: step.list, place: step.place };
-}
-
-/**
- * Whether a step is one of a document. A list is none, and a file's change is none either: the branch goes on changing it.
- * @template List
+ * The document that a step shows, as its card is to open it: a file as it was last read, even if its text was being edited when it was
+ * left, and a page with its scripts off. What was changed in a file is a part of the changes that it was come to from. A list is none,
+ * unless it is kept as one.
+ * @template {{ asDocument?: { of: string } | undefined }} List
  * @template Change
  * @param {StepTaken<List, Change>} step
- * @returns {step is Exclude<StepTaken<List, Change>, { kind: 'list' | 'change' }>}
+ * @param {readonly StepTaken<List, Change>[]} steps — those that it is one of
+ * @returns {FileStep | NoteStep<List> | ChangesDoc<List, Change> | undefined}
  */
-function isDocument(step) {
-  return step.kind === 'file' || step.kind === 'note';
+function docShownBy(step, steps) {
+  if (step.kind === 'file') return { kind: 'file', target: step.target, place: step.place };
+  if (step.kind === 'note') return { kind: 'note', id: step.id, session: step.session, list: step.list, place: step.place };
+  const lists = step.kind === 'list' ? [step] : steps.slice(0, steps.indexOf(step));
+  const list = lists.flatMap((one) => (one.kind === 'list' && one.list.asDocument !== undefined ? one.list : [])).at(-1);
+  if (list?.asDocument === undefined) return undefined;
+  return { kind: 'changes', of: list.asDocument.of, list, picked: step.kind === 'change' ? step.change : undefined, place: step.place };
 }
 
-/** @param {FileStep | { kind: 'note', id: string }} doc */
+/** @param {FileStep | { kind: 'note', id: string } | { kind: 'changes', of: string }} doc */
 function keyOf(doc) {
-  return doc.kind === 'file' ? `file:${doc.target.path}` : `note:${doc.id}`;
+  if (doc.kind === 'file') return `file:${doc.target.path}`;
+  return doc.kind === 'note' ? `note:${doc.id}` : `changes:${doc.of}`;
 }
 
 /**
@@ -404,11 +419,12 @@ function isSameFile(first, second) {
 }
 
 /**
- * @param {Doc<{ name: () => string }>} doc
+ * @param {Doc<{ name: () => string }, { path: string }>} doc
  * @returns {KeptDoc}
  */
 function toKeep(doc) {
   const [key, name] = [keyOf(doc), docName(doc)];
+  if (doc.kind === 'changes') return { key, kind: 'changes', name, of: doc.of, path: doc.list === undefined ? doc.path : doc.picked?.path, place: doc.place };
   if (doc.kind === 'note') return { key, kind: 'note', name, id: doc.id, session: doc.session, place: doc.place };
   const { path, line, endLine } = doc.target;
   return { key, kind: 'file', name, path, place: doc.place, line, endLine };
@@ -417,7 +433,7 @@ function toKeep(doc) {
 /**
  * Reads the documents the browser kept, and leaves out what is none.
  * @param {unknown} kept
- * @returns {(FileStep | NoteKept)[]}
+ * @returns {(FileStep | NoteKept | ChangesKept)[]}
  */
 function docsKept(kept) {
   return Array.isArray(kept) ? kept.map(docKept).filter((doc) => doc !== undefined) : [];
@@ -425,14 +441,15 @@ function docsKept(kept) {
 
 /**
  * @param {unknown} kept
- * @returns {FileStep | NoteKept | undefined}
+ * @returns {FileStep | NoteKept | ChangesKept | undefined}
  */
 function docKept(kept) {
   if (!isRecord(kept)) return undefined;
-  const [path, id, session, name] = [text(kept.path), text(kept.id), text(kept.session), text(kept.name)];
+  const [path, id, session, name, of] = [text(kept.path), text(kept.id), text(kept.session), text(kept.name), text(kept.of)];
   const place = placeRead(kept.place);
   if (kept.kind === 'file' && path !== undefined) return { kind: 'file', target: { path, line: count(kept.line), endLine: count(kept.endLine) }, place };
   if (kept.kind === 'note' && id !== undefined && session !== undefined && name !== undefined) return { kind: 'note', id, session, list: undefined, name, place };
+  if (kept.kind === 'changes' && of !== undefined && name !== undefined) return { kind: 'changes', of, list: undefined, name, path, place };
   return undefined;
 }
 

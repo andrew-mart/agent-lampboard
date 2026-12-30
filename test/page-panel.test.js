@@ -195,6 +195,30 @@ test("What a session's branch changed opens in the side panel: its files, and wh
   assert.deepEqual(page.viewer.asked('POST /api/changes/viewed').map(({ body }) => body), [{ marks: [mark], viewed: true }]);
 });
 
+test("A review is put away as a window is: it stands under the feed by the branch's name, and opens from there at the file it was left at, on a page opened anew too", async (t) => {
+  const page = await openPage(t, { sessions: [limits] }, { at: `#/${limits.id}` });
+  const [start, from, to] = ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)];
+  const changed = (/** @type {string} */ path) => ({ path, status: 'modified', added: 1, removed: 1, mark: path.padEnd(22, 'x'), edits: [{ path, oldPath: path, from, to, isSubmodule: false }] });
+  page.viewer.answers('GET /api/changes', { ok: true, root: limits.cwd, branch: 'feat/limits', isCheckedOut: true, mode: 'own', starts: [], base: { name: 'main', sha: start, how: 'made-from' }, commits: [], files: [changed('src/clock.ts'), changed('src/rate.ts')], branches: [], viewed: [] });
+  page.viewer.answers('GET /api/changes/versions', { ok: true, before: 'perHour = 60;\n', after: 'perHour = 900;\n', isNow: true });
+  /** What the side panel shows, whether over the whole window, and what is put away under the feed. */
+  const where = () => ({ panel: page.texts('.panel-name'), isWhole: page.texts('.file-panel.whole').length === 1, cards: page.texts('.doc-card') });
+
+  await page.press("The branch's changes");
+  await page.press('src/rate.ts');
+  await page.press('Take the whole window');
+  await page.press('Put away: kept under the feed, to open again');
+  const away = where();
+  await page.reload();
+  const anew = where();
+  await page.press('Open feat/limits');
+  const opened = where();
+  await page.press('Close');
+
+  const put = { panel: [], isWhole: false, cards: ['feat/limits'] };
+  assert.deepEqual({ away, anew, opened, closed: where() }, { away: put, anew: put, opened: { panel: ['rate.ts'], isWhole: true, cards: [] }, closed: { ...put, cards: [] } });
+});
+
 test('The branches that a session works on, whichever folder it runs in, stand beside it, and the review is of the one it worked on last, or of the one pressed', async (t) => {
   const another = { ...limits, id: 'b1c2a10b-1111-4222-8333-000000000002', title: 'Another' };
   const page = await openPage(t, { sessions: [limits, another] });

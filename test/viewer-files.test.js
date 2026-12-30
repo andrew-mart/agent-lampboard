@@ -1,6 +1,6 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browsedProjectAt, foldersIn, foldersThere, projectAt } from '../public/view/viewer-files.js';
+import { browsedProjectAt, changesByKey, changesOf, foldersIn, foldersThere, projectAt } from '../public/view/viewer-files.js';
 import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 
 Object.assign(globalThis, { location: { origin: 'https://viewer.example' } });
@@ -42,6 +42,16 @@ test('A folder opened by its path is listed as the path was looked for, in the o
 
   assert.deepEqual([listing?.ok, asked], [true, ['/api/browse?path=/home/ann&order=modified']]);
   assert.notEqual(project.key, projectAt('/home/ann').key);
+});
+
+test("A branch's changes are asked for by the key they were kept by as they were before, whatever they are of; by what is no such key there are none", async () => {
+  /** @type {readonly Parameters<typeof changesOf>[0][]} */
+  const places = [{ kind: 'session', id: 'a1c2a10b-1111-4222-8333-000000000001' }, { kind: 'pane', id: 'w1:p1' }, { kind: 'folder', id: 'D:/dev/shop' }];
+  const way = { mode: /** @type {const} */ ('own'), folder: undefined, branch: undefined, since: undefined, after: undefined };
+  for (const place of places) await changesByKey(changesOf(place).key)?.load(way);
+
+  assert.deepEqual(asked, ['/api/changes?session=a1c2a10b-1111-4222-8333-000000000001&mode=own', '/api/changes?pane=w1:p1&mode=own', '/api/changes?folder=D:/dev/shop&mode=own']);
+  assert.deepEqual(['', 'session:', 'tab:w1', 'D:/dev/shop'].map(changesByKey), [undefined, undefined, undefined, undefined]);
 });
 
 // It gives its language server twenty-five seconds, and eight more to a computer that may be asleep

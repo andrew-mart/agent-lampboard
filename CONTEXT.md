@@ -58,7 +58,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **outline**: the column to the right of the feed: notes, pins, the branches worked on, bookmarks and prompts.
 - **side panel**: the panel at the right edge that shows a file, a note or a list, such as the changes of a branch. Its module is `public/view/file-panel.js`.
 - **leaf**: of the side panel: a file, a file's change, a note or a list, and the head over it. What a link in a document opened is on a leaf of its own, over the document's or beside it.
-- **document put away**: a file or a note that the side panel has shown, kept as a card under the feed until it is closed.
+- **document put away**: a file, a note or the changes of a branch that the side panel has shown, kept as a card under the feed until it is closed.
 - **overlay**: what is open over the page: a menu, a small form, a question, a picture.
 
 ### What a branch changed

@@ -103,6 +103,16 @@ export function changesOf(place) {
   };
 }
 
+/**
+ * The same, by the key of such a source: the browser keeps by it over a reload what was put away.
+ * @param {string} key
+ * @returns {import('./branch-review.js').ChangesSource | undefined} — none: nothing has such a key
+ */
+export function changesByKey(key) {
+  const [, kind, id] = /^(session|pane|folder):(.+)$/s.exec(key) ?? [];
+  return id !== undefined && (kind === 'session' || kind === 'pane' || kind === 'folder') ? changesOf({ kind, id }) : undefined;
+}
+
 /** The folder of what is open, as a request names it. @param {import('../model/herdr.js').Opened} opened */
 function folderAsked({ kind, id }) {
   return kind === 'session' ? { session: id } : { pane: id };
