@@ -2,15 +2,17 @@
 // Antigravity CLI's (agy) conversations, from its home — ~/.gemini/antigravity-cli: a folder each under brain/, its
 // transcript in it (agy.js reads it); the summary agy keeps of each in conversation_summaries.db — its title, its
 // folder, whose subagent it is; and the prompts typed in agy's terminal (history.jsonl), each with the conversation it
-// went to. agy titles a conversation someone works in; a program's run (agy -p) it leaves untitled, and nothing is
-// typed to it. The summaries are read from a copy, made again when agy has written them since: agy keeps the database
+// went to, but for the first one: it was typed before there was a conversation. agy titles a conversation someone works in,
+// by and by; a program's run (agy -p) it leaves untitled, and nothing is typed to it. The summaries are read from a copy, made again when agy has written them since: agy keeps the database
 // open, writing it ahead in its WAL file.
 import { copyFile, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { interpretEntry } from '../public/model/entry.js';
 import { isRecord, text } from '../public/model/narrow.js';
-import { pathOf } from './agy.js';
+import { createAgyReading, pathOf } from './agy.js';
 import { createAttempts } from './attempts.js';
+import { parseLine, readLineAt } from './tail.js';
 
 /**
  * @typedef {{ title: string | undefined, cwd: string | undefined, kind: 'interactive' | 'sdk' }} AgyFacts — what agy
@@ -19,8 +21,12 @@ import { createAttempts } from './attempts.js';
  *   transcript, and what agy says of it
  * @typedef {{ title: string | undefined, cwd: string | undefined, subagent: boolean }} Summary — of a conversation, as agy
  *   keeps it
+ * @typedef {{ text: string, at: number }} Request — what was asked, and when, ms
  * @typedef {ReturnType<typeof createAgyConversations>} AgyConversations
  */
+
+/** A prompt is in agy's history within a second of the conversation that it begins; a slow computer is given more. */
+const sameMomentMs = 60_000;
 
 /** agy keeps its summaries in this database. SQLite keeps two more files beside it while agy has it open. */
 const databaseName = 'conversation_summaries.db';
@@ -33,7 +39,26 @@ export function createAgyConversations(home) {
   /** The summaries read last, and of which state of agy's files: read again once they changed. */
   /** @type {{ stamp: string, summaries: ReadonlyMap<string, Summary> } | undefined} */
   let read;
+  /** What each conversation began with, by its id: its first line, which never changes. @type {Map<string, Request | undefined>} */
+  const begunWith = new Map();
   const attempt = createAttempts();
+
+  /**
+   * Whether somebody typed the first prompt of a conversation.
+   * @param {string} id
+   * @param {readonly Request[]} typedFirst
+   */
+  const isBegunByHand = async (id, typedFirst) => {
+    if (typedFirst.length === 0) return false;
+    if (!begunWith.has(id)) {
+      const line = await readLineAt([{ path: transcriptPath(home, id), end: undefined }], 0).catch(() => undefined);
+      // it is being written
+      if (line === undefined) return false;
+      begunWith.set(id, requestIn(line));
+    }
+    const first = begunWith.get(id);
+    return first !== undefined && typedFirst.some((one) => one.text === first.text && Math.abs(one.at - first.at) < sameMomentMs);
+  };
 
   /** @returns {Promise<ReadonlyMap<string, Summary>>} */
   const summaries = async () => {
@@ -66,7 +91,7 @@ export function createAgyConversations(home) {
           if (info === undefined || !info.isFile()) return [];
           const title = summary?.title;
           /** @type {AgyFacts} */
-          const facts = { title, cwd: summary?.cwd, kind: title !== undefined || typed.has(id) ? 'interactive' : 'sdk' };
+          const facts = { title, cwd: summary?.cwd, kind: title !== undefined || typed.in.has(id) || (await isBegunByHand(id, typed.first)) ? 'interactive' : 'sdk' };
           return [{ id, path, modifiedAt: info.mtimeMs, size: info.size, facts }];
         }),
       );
@@ -160,21 +185,22 @@ function folderOf(uris) {
 }
 
 /**
- * The conversations a prompt was typed to in agy's terminal.
+ * What was typed in agy's terminal.
  * @param {string} file — history.jsonl
- * @returns {Promise<Set<string>>}
+ * @returns {Promise<{ in: ReadonlySet<string>, first: readonly Request[] }>} — in: the conversations that a prompt was typed to; first: the
+ *   prompts that began one, which agy notes with none
  */
 async function typedIn(file) {
   const content = await readFile(file, 'utf8').catch(() => '');
-  return new Set(
-    content.split('\n').flatMap((line) => {
-      try {
-        const entry = JSON.parse(line);
-        const id = isRecord(entry) ? text(entry.conversationId) : undefined;
-        return id === undefined ? [] : [id];
-      } catch {
-        return [];
-      }
-    }),
-  );
+  const entries = content.split('\n').map(parseLine).filter(isRecord);
+  return {
+    in: new Set(entries.flatMap((entry) => text(entry.conversationId) ?? [])),
+    first: entries.flatMap(({ conversationId, display, timestamp }) => (conversationId === undefined && typeof display === 'string' && typeof timestamp === 'number' ? [{ text: display.trim(), at: timestamp }] : [])),
+  };
+}
+
+/** What a conversation began with, by the first line of its transcript. @param {string} line @returns {Request | undefined} */
+function requestIn(line) {
+  const prompt = createAgyReading().translate(parseLine(line)).flatMap(interpretEntry).find((event) => event.kind === 'prompt');
+  return prompt === undefined ? undefined : { text: prompt.text.trim(), at: Date.parse(prompt.at) };
 }

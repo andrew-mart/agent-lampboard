@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readdir, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
-import { agyHome } from '../test-support/agy-home.js';
+import { agyHome, begunAt } from '../test-support/agy-home.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 
@@ -36,6 +36,23 @@ test('agyConversations_Should_ListTopConversationsWithTheirTitleFolderAndWhoRuns
       { id: 'e5', itsTranscript: true, facts: { title: undefined, cwd: undefined, kind: 'sdk' } },
     ],
   );
+});
+
+// agy notes the first prompt typed in its terminal before the conversation has an id, and gives it a title only by and by: till then it
+// is told from a program's run by what was typed, and when. A program may ask the same words another day
+test('agyConversations_Should_TellConversationJustBegunByHand_ByItsFirstPrompt', async () => {
+  const typedAt = Date.parse(begunAt) + 700;
+  const home = await agyHome({
+    conversations: [{ id: 'a1', request: '\nWhy is it counted\ntwice?\n' }, { id: 'b2', request: 'Review the branch' }, { id: 'c3', request: 'Summarize the log' }],
+    typedIn: [],
+    typedFirst: [{ display: 'Why is it counted\ntwice?', timestamp: typedAt }, { display: 'Review the branch', timestamp: typedAt - 86_400_000 }],
+  });
+  const conversations = createAgyConversations(home);
+
+  for (let look = 0; look < 2; look++) {
+    const kinds = Object.fromEntries((await conversations.list()).map(({ id, facts }) => [id, facts.kind]));
+    assert.deepEqual(kinds, { a1: 'interactive', b2: 'sdk', c3: 'sdk' });
+  }
 });
 
 // A file of agy's summaries that cannot be copied — agy writing it keeps it from the copy on Windows (EBUSY) — leaves
