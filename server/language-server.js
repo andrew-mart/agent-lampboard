@@ -2,12 +2,11 @@
 // One language server at work on one project: its program started, told what to read, and asked where a name in a file is
 // defined, implemented and used. It reads the disk itself and watches it; a file asked about is given to it as it is on
 // the disk now, and so are the few asked about before.
-import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isRecord } from '../public/model/narrow.js';
 import { createLspConnection } from './lsp-connection.js';
-import { startProgram } from './program.js';
+import { endTree, startProgram } from './program.js';
 
 /**
  * @typedef {{ line: number, character: number }} Position — both from 0
@@ -162,11 +161,4 @@ function placesOf(answer) {
 /** A Windows drive's letter as paths are mostly written: servers give it small. @param {string} path */
 function upperDrive(path) {
   return /^[a-z]:/.test(path) ? `${path.charAt(0).toUpperCase()}${path.slice(1)}` : path;
-}
-
-/** @param {import('node:child_process').ChildProcess} child — ended with what it started */
-function endTree(child) {
-  if (child.pid === undefined || child.exitCode !== null) return;
-  if (process.platform === 'win32') execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => undefined);
-  else child.kill('SIGKILL');
 }

@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startProgram } from './program.js';
+import { endTree, startProgram } from './program.js';
 
 /** A name is there in two to five seconds. */
 const answerMs = 60_000;
@@ -36,7 +36,7 @@ export function createNamingModel({ rules, env, program = claudeProgram(), withi
       /** @param {string} why @param {unknown} [cause] */
       const fail = (why, cause) => {
         reject(new Error(`${program} -p failed: ${why}`, cause === undefined ? {} : { cause }));
-        child.kill();
+        endTree(child);
       };
       const timer = setTimeout(() => fail(`no answer in ${withinMs / 1000} s`), withinMs);
       const giveUp = () => fail('the viewer is closing');

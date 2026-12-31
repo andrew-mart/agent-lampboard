@@ -2,12 +2,21 @@
 // A program started by its name or its path, its input and output the viewer's. On Windows it may be a .cmd — .NET's
 // tools are, npm's too — which takes the system's shell to start, and is told by its whole path: started by its name
 // alone, in quotes, it takes the folder it is started in for its own.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, extname, join } from 'node:path';
 
 /** What a program's file may end with on Windows, the first found taken. */
 const programKinds = ['.exe', '.cmd', '.bat'];
+
+/** On Windows the child may be the shell running the program. Stop both.
+ * @param {import('node:child_process').ChildProcess} child
+ */
+export function endTree(child) {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => undefined);
+  else child.kill('SIGKILL');
+}
 
 /**
  * @param {readonly string[]} command — the program, and its arguments

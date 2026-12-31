@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createNamingModel } from '../server/naming-model.js';
 import { programOf } from '../test-support/program.js';
 import { tempDir } from '../test-support/temp-dir.js';
@@ -36,7 +37,7 @@ test('The model is asked by Claude Code alone, with the rules and the question',
 
 test('It is told why the model gave no answer', async () => {
   const failing = await inPlaceOfClaude("console.error('no network'); process.exit(1);");
-  const silent = await inPlaceOfClaude('setInterval(() => {}, 1000);');
+  const silent = await inPlaceOfClaude('setTimeout(() => {}, 6000);');
   const closing = new AbortController();
 
   await assert.rejects(createNamingModel({ program: failing, rules: 'r', env: process.env })('Name it', open), /failed: no network/);
@@ -46,3 +47,39 @@ test('It is told why the model gave no answer', async () => {
   closing.abort();
   await assert.rejects(asked, /viewer is closing/);
 });
+
+// On Windows a .cmd launches the program. Stopping the shell alone leaves the program holding the pipes open.
+test('Closing the viewer stops the model even through a launcher', async () => {
+  const file = join(tempDir('model-'), 'pid');
+  const program = await inPlaceOfClaude(`
+    import { writeFileSync } from 'node:fs';
+    writeFileSync(${JSON.stringify(file)}, String(process.pid));
+    setTimeout(() => {}, 6000);
+  `);
+  const closing = new AbortController();
+  const asked = createNamingModel({ program, rules: 'r', env: process.env })('Name it', closing.signal);
+  const stopped = assert.rejects(asked, /viewer is closing/);
+  const pid = await startedIn(file);
+  closing.abort();
+  await stopped;
+  for (let tries = 0; tries < 60; tries++) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      assert.equal(error instanceof Error && 'code' in error && error.code, 'ESRCH');
+      return;
+    }
+    await delay(50);
+  }
+  assert.fail(`The model is still running (pid ${pid})`);
+});
+
+/** @param {string} file */
+async function startedIn(file) {
+  for (let tries = 0; tries < 100; tries++) {
+    const pid = await readFile(file, 'utf8').catch(() => '');
+    if (/^[1-9]\d*$/.test(pid)) return Number(pid);
+    await delay(50);
+  }
+  assert.fail('The model did not start');
+}
