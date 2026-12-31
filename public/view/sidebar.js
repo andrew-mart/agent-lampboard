@@ -150,7 +150,7 @@ export function createSidebar({ layout, state, herdr, folders, address, pathButt
   });
   state.watch(['lit', 'seen', 'sessions', 'minute'], openTabs.show);
   // how long ago each was worked on goes on with the minutes
-  state.watch(['listing', 'rowsAtOnce', 'shown', 'workspaces', 'history', 'layout', 'copies', 'minute'], sessionList.show);
+  state.watch(['listing', 'rowsAtOnce', 'shown', 'workspaces', 'history', 'names', 'layout', 'copies', 'minute'], sessionList.show);
 
   return {
     /** A tab drawn as in herdr's list, its robot going on from where the list's is. */

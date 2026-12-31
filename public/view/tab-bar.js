@@ -22,6 +22,7 @@ import { workspaceIconOf } from './workspace-icon.js';
 /**
  * @typedef {object} TabBarParts
  * @property {import('../model/herdr-commands.js').CarryOut} carryOut — resolves once the page shows the change
+ * @property {import('./herdr-catch-up.js').HerdrCatchUp['nameAnew']} nameAnew — another name made up for the session in a tab, and for the tab
  * @property {Pick<import('./page-address.js').PageAddress, 'go' | 'willLead'>} address — the page's
  * @property {import('./folder-offers.js').Folders} folders
  * @property {(pane: import('../model/herdr.js').HerdrPane) => void} toggleKept — its agent's lamp is kept lit to come back to, or
@@ -31,7 +32,7 @@ import { workspaceIconOf } from './workspace-icon.js';
 
 /**
  * What the bar is drawn from (page-state.js).
- * @typedef {Pick<import('./page-state.js').PageNow, 'lit' | 'opened' | 'seen' | 'lastOpened'>} TabBarNow
+ * @typedef {Pick<import('./page-state.js').PageNow, 'lit' | 'opened' | 'seen' | 'names' | 'lastOpened'>} TabBarNow
  */
 
 /**
@@ -55,7 +56,7 @@ function tabContent(tab) {
  * @param {TabBarParts} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createTabBar({ carryOut, address, folders, toggleKept, corner }, overlays) {
+export function createTabBar({ carryOut, nameAnew, address, folders, toggleKept, corner }, overlays) {
   /** How long each tab has been at work: its robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   const element = h('nav', { className: 'herdr-tab-bar', attrs: { 'aria-label': 'herdr tabs', hidden: '' } });
@@ -321,19 +322,19 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
   };
 
   /**
-   * A plugin of herdr's does on the tab what it offers, which may take it seconds: its button tells that it is at it. Not
-   * done, it is told beside the tab's buttons why, in the plugin's words when it has any.
+   * Something is done on the tab that may take seconds — by a plugin of herdr's, by the viewer's model: its button tells that it is
+   * under way. Not done, it is told beside the tab's buttons why, in the words of whoever did not do it when there are any.
    * @param {HTMLButtonElement} button
-   * @param {import('../model/herdr.js').HerdrTab} tab
-   * @param {import('../model/herdr.js').TabAction} what
+   * @param {string} title — the button's
+   * @param {() => Promise<import('../model/herdr-commands.js').TabActed>} act
    */
-  const startAction = (button, tab, { plugin, action, title }) => {
+  const startAction = (button, title, act) => {
     if (busy) return;
     busy = true;
     const name = button.querySelector('.herdr-tab-item-name') ?? button;
     button.disabled = true;
     name.textContent = `${title}…`;
-    waitInMenu(carryOut('runTabAction', { tab: tab.id, plugin, action }), (outcome) => {
+    waitInMenu(act(), (outcome) => {
       if (outcome.ok) return finish();
       busy = false;
       button.disabled = false;
@@ -400,6 +401,8 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
     const tabIcon = tabNaming(workspace, tab).now.icon;
     // its agent kept lit to come back to — none for a tab with no agent in it, or with its lamps off
     const agent = isUnlit ? undefined : agentPaneOf(tab);
+    // the session that another name can be made up by
+    const named = given?.names.isOffered === true ? agentPaneOf(tab)?.session : undefined;
     return [
       ...(agent === undefined ? [] : [keepButton(agent)]),
       menuItem({
@@ -425,13 +428,21 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
         key: 'F2',
         onPress: () => startNaming(workspace, tab),
       }),
+      ...(named === undefined ? [] : [menuItem({
+        className: 'herdr-tab-name-anew',
+        glyph: icon('wand'),
+        name: 'Regenerate name',
+        label: 'Regenerate name',
+        title: 'Give this tab another name, by what is done in it of late',
+        onPress: (item) => startAction(item, 'Regenerate name', () => nameAnew(named)),
+      })]),
       ...(given?.lit.tabActions ?? []).map((what) => menuItem({
         className: 'herdr-tab-plugin',
         glyph: icon('wand'),
         name: what.title,
         label: what.title,
         title: `${what.title}: ${what.plugin}, a plugin of herdr's`,
-        onPress: (item) => startAction(item, tab, what),
+        onPress: (item) => startAction(item, what.title, () => carryOut('runTabAction', { tab: tab.id, plugin: what.plugin, action: what.action })),
       })),
       menuItem({
         className: 'herdr-tab-duplicate',
@@ -483,7 +494,7 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
       if (busy) return;
       const { lit, opened, seen } = now;
       const place = opened === undefined ? undefined : placeOf(lit, opened);
-      const look = JSON.stringify([place?.workspace, place?.tab.id, [...seen], lit.tabActions]);
+      const look = JSON.stringify([place?.workspace, place?.tab.id, [...seen], lit.tabActions, now.names.isOffered]);
       if (look === shown) return showAges(now);
       shown = look;
       element.hidden = place === undefined;

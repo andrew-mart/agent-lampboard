@@ -16,6 +16,8 @@ import { createHerdrView } from './herdr-view.js';
 import { paneIoOf } from './herdr.js';
 import { csharpKind, typescriptKind } from './language-kinds.js';
 import { createLanguageServers, hasWorkedIn } from './language-servers.js';
+import { createNaming } from './naming.js';
+import { readStory } from './session-story.js';
 import { createTabMemory } from './tab-memory.js';
 import { createTerminals } from './terminal.js';
 import { createLocalVsCode } from './vscode.js';
@@ -31,6 +33,7 @@ import { createLocalVsCode } from './vscode.js';
  * @property {import('./editor.js').OpenEditor | undefined} openInEditor Without it the page offers no editor of the computer's.
  * @property {string | undefined} vscodeCli VS Code's command line, for VS Code in the browser and the computer's own.
  * @property {string | undefined} csharpServer Roslyn's language server. Without it names in C# are looked for as words.
+ * @property {import('./naming.js').NamingParts['ask'] | undefined} nameModel It makes up names for the sessions. Without it they have none.
  * @property {import('./api/computer.js').Power | undefined} power
  * @property {readonly string[]} browse The folders whose files open by a path typed into the page.
  * @property {readonly import('./other-viewer.js').Computer[]} computers The other computers whose files open here.
@@ -44,6 +47,8 @@ import { createLocalVsCode } from './vscode.js';
 const host = '127.0.0.1';
 /** herdr is asked what it shows at most this often: each call may start a process. */
 const herdrRefreshMs = 3000;
+/** So long after it has named the new sessions, the viewer looks for others, whether a page is open or not. */
+const namingPauseMs = 3000;
 /** How often a transcript that a page follows is read, and what every page shows is looked at. */
 const readPace = { pollMs: 400, changesEveryMs: 2000 };
 /**
@@ -70,6 +75,7 @@ export async function startViewer({
   openInEditor,
   vscodeCli,
   csharpServer,
+  nameModel,
   power,
   browse,
   computers,
@@ -97,6 +103,8 @@ export async function startViewer({
     ...languageServerLimits,
   });
 
+  const naming = nameModel === undefined ? undefined : createNaming({ ask: nameModel, sessions, storyOf: storiesOf({ sessions, agents }), herdrView, names: state.sessionNames, tabNames: state.tabNames, now: Date.now });
+
   const server = await startServer({
     host,
     port,
@@ -114,14 +122,17 @@ export async function startViewer({
     desks,
     computer: { ...computer, openInEditor, vscode, power },
     languageServers,
+    naming,
     browse: browse.map((folder) => resolve(wholePath(folder, homedir()))),
     computers,
     connectCodex: () => connectCodex(agentSettings.codex.folder),
     ...readPace,
   });
+  naming?.start(namingPauseMs);
   return {
     port: server.port,
     close() {
+      naming?.close();
       vscode?.close();
       languageServers.close();
       server.close();
@@ -140,5 +151,19 @@ function deskPlaceIn({ sessions, herdrView }) {
     if (session === undefined) return undefined;
     const { sessions: workspaces } = await herdrView.workspacesOf([session]);
     return { startedIn: workFolderOf(session), workspace: workspaces[id] };
+  };
+}
+
+/**
+ * What a session is about, for its name: as its transcript tells it, its title as its agent does where that one does not.
+ * @param {{ sessions: import('./sessions.js').SessionIndex, agents: import('./agents.js').Agents }} known
+ * @returns {import('./naming.js').NamingParts['storyOf']}
+ */
+function storiesOf({ sessions, agents }) {
+  return async (session) => {
+    const file = await sessions.find(session);
+    if (file === undefined) return undefined;
+    const story = await readStory(file);
+    return { ...story, title: story.title ?? (await agents[file.agent].titleOf?.(session)) };
   };
 }

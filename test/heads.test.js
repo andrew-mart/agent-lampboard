@@ -72,6 +72,7 @@ function headsOf(t) {
       carryOut: /** @type {import('../public/model/herdr-commands.js').CarryOut} */ (async (...command) => (done.push(command), { ok: true })),
       toggleKept: ({ id: pane }) => void done.push(['toggleKept', pane]),
       archiveSide: async () => ({ ok: true }),
+      nameAnew: async () => ({ ok: true }),
     },
     settings: { controls: () => [], rareControls: () => [] },
     computer: createComputer(Promise.resolve({ instance: 'current', port: 7788, editor: false, vscode: true, separator: '/', browse: [], computers: [], sleep: 'Desk' })),

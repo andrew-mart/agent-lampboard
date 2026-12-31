@@ -86,6 +86,7 @@ test('parseCommand_Should_ServeAndOpenBrowserByDefault', () => {
     csharpServer: undefined,
     browse: [],
     computers: undefined,
+    nameRules: undefined,
   });
 });
 
@@ -297,6 +298,17 @@ test('parseCommand_Should_ReadFileOfOtherComputers_AndRejectOneNotWhole', () => 
   assert.match(file(['--computers', 'computers.json']) ?? '', /--computers.*computers\.json/);
 });
 
+test('The rules that sessions are named by are read from a whole path', () => {
+  const rules = (/** @type {string} */ path) => {
+    const parsed = parseCommand(['--name-rules', path]);
+    return parsed.ok ? parsed.command.nameRules : parsed.error;
+  };
+  const absolute = join(tempDir('cli-'), 'rules.txt');
+
+  assert.deepEqual([rules(absolute), rules(' ~/rules.txt ')], [absolute, '~/rules.txt']);
+  assert.equal(rules('rules.txt'), 'Invalid --name-rules value "rules.txt": expected the whole path of a text file, such as ~/name-rules.txt.');
+});
+
 // However it was given: by its short name, together with another, in one word with its value — the only way for a value that
 // begins with a dash — or more than once
 test('The viewer in the background, and one that a shortcut starts, are given every option that the command was', () => {
@@ -304,7 +316,7 @@ test('The viewer in the background, and one that a shortcut starts, are given ev
     ...['--palette', 'moss', '--no-herdr', '--public-url', 'https://garden.example.com', '--public-url=https://shed.example.com:8443/'],
     ...['--claude-command', 'my-claude', '--claude-gpt-command', 'my-claude-gpt', '--codex-command', 'codex --yolo', '--agy-command=agy --model "Gemini 4"'],
     ...['--restart-env', 'GARDEN=beans', '--restart-env=SHED=', '--chatgpt-usage-file', '~/quota.json', '--vscode=-code', '--csharp-server', 'roslyn-language-server'],
-    ...['--editor-command', `"${resolve('/opt/Some Editor/editor')}" {path} {line}`, '--browse', resolve('/srv/garden'), '--browse', '~/a shed', '--computers', '~/computers.json'],
+    ...['--editor-command', `"${resolve('/opt/Some Editor/editor')}" {path} {line}`, '--browse', resolve('/srv/garden'), '--browse', '~/a shed', '--computers', '~/computers.json', '--name-rules', '~/rules.txt'],
   ];
 
   for (const given of [['--background', '--port', '7801'], ['-bp', '7801'], ['--restart', '-p7801', '--no-open']]) {
@@ -320,26 +332,34 @@ test('The viewer in the background, and one that a shortcut starts, are given ev
 
 // Told in the terminal it was started from: in the background the mistake would be in the log alone, the viewer that ran
 // stopped already, and the window that a shortcut starts in is closed before anyone reads it
-test('A mistake in the settings of the other computers starts no viewer, stops none and makes no shortcut to one', async (t) => {
-  const file = join(tempDir('cli-'), 'computers.json');
-  await writeFile(file, '[{ "name": "PC" }]');
-  let asked = 0;
-  const running = http.createServer((_, response) => {
-    asked++;
-    response.writeHead(404).end();
+for (const { what, option, content } of [
+  { what: 'the settings of the other computers', option: 'computers', content: '[{ "name": "PC" }]' },
+  // each question to the model would fail
+  { what: 'the rules that sessions are named by, which are not there', option: 'name-rules', content: undefined },
+]) {
+  test(`A mistake in ${what} starts no viewer, stops none and makes no shortcut to one`, async (t) => {
+    const folder = tempDir('cli-');
+    const [file, noOthers] = [join(folder, 'settings'), join(folder, 'no-others.json')];
+    if (content !== undefined) await writeFile(file, content);
+    await writeFile(noOthers, '[]');
+    let asked = 0;
+    const running = http.createServer((_, response) => {
+      asked++;
+      response.writeHead(404).end();
+    });
+    await new Promise((done) => running.listen(0, '127.0.0.1', () => done(undefined)));
+    t.after(() => running.close());
+    const address = running.address();
+    const port = String(typeof address === 'object' && address !== null ? address.port : 0);
+    const told = t.mock.method(console, 'error', () => undefined);
+
+    const exits = [];
+    for (const action of [[], ['--background'], ['--restart'], ['--install-shortcut']]) exits.push(await main([...action, '--no-open', '--port', port, '--computers', noOthers, `--${option}`, file]));
+
+    assert.deepEqual({ exits, asked }, { exits: [2, 2, 2, 2], asked: 0 });
+    for (const { arguments: [line] } of told.mock.calls) assert.ok(String(line).includes(file), String(line));
   });
-  await new Promise((done) => running.listen(0, '127.0.0.1', () => done(undefined)));
-  t.after(() => running.close());
-  const address = running.address();
-  const port = String(typeof address === 'object' && address !== null ? address.port : 0);
-  const told = t.mock.method(console, 'error', () => undefined);
-
-  const exits = [];
-  for (const action of [[], ['--background'], ['--restart'], ['--install-shortcut']]) exits.push(await main([...action, '--no-open', '--port', port, '--computers', file]));
-
-  assert.deepEqual({ exits, asked }, { exits: [2, 2, 2, 2], asked: 0 });
-  for (const { arguments: [line] } of told.mock.calls) assert.ok(String(line).includes(file), String(line));
-});
+}
 
 const binPath = fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url));
 

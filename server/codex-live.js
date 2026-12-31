@@ -285,6 +285,8 @@ export function createCodexThreads({ home, summaryOf, held }) {
       );
       return found.flat();
     },
+    /** The name Codex gave a thread, open or closed. @param {string} id @returns {Promise<string | undefined>} */
+    nameOf: async (id) => (await threadNames(join(home, 'session_index.jsonl'))).get(id),
     /**
      * Whether Codex holds a thread open now, its session's file written yet or not: the thread's lock is there, held.
      * @param {string} id

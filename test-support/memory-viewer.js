@@ -30,13 +30,14 @@ import { createMemoryLine, notFound, ofSession, refusal } from './memory-line.js
  *   desks?: readonly import('./memory-desks.js').DeskKnown[],
  *   files?: Readonly<Record<string, string>>,
  *   subagents?: Readonly<Record<string, readonly Entry[]>>,
+ *   names?: Readonly<Record<string, string>>,
  * }} Knows — what the viewer knows as the page opens; herdr: its workspaces and tabs — none: herdr is not there; groups: the
  *   workspaces of each group, by its name; files: the text of each on the viewer's computer, by its path; subagents: the
- *   transcript of each, by its id
+ *   transcript of each, by its id; names: the short names it made up for the sessions, by their ids; none, it makes up none
  */
 
 /** What a page asks its viewer for as it opens, whatever it opens with. */
-export const askedAtOnce = ['sessions', 'workspaces', 'history', 'herdr', 'seen', 'kept', 'last-opened'].map((what) => `GET /api/${what}`);
+export const askedAtOnce = ['sessions', 'workspaces', 'history', 'herdr', 'seen', 'kept', 'last-opened', 'session-names'].map((what) => `GET /api/${what}`);
 
 let idsMade = 0;
 
@@ -111,7 +112,7 @@ const waysToRewind = new Map([['both', true], ['conversation', true], ['code', f
  * @param {{ now: () => number, settled: () => Promise<void>, order: string }} page — now: its clock; settled: once the page
  *   has done with what it was told; order: a name for the order its answers come in
  */
-export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = {}, desks = [], files = {}, subagents = {} }, { now, settled, order }) {
+export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = {}, desks = [], files = {}, subagents = {}, names }, { now, settled, order }) {
   const disk = createMemoryDisk(files);
   /** The sessions as the list tells them, and what was said in each — in each subagent too — by their ids. */
   /** @type {Map<string, SessionInfo>} */
@@ -142,6 +143,17 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     return { ok: true };
   };
 
+  /** The short names of the sessions, by their ids. */
+  const shortNames = new Map(Object.entries(names ?? {}));
+  /** Another name for a session, and for its tab. */
+  const nameAnew = ofSession((session) => {
+    if (names === undefined) return { ok: false, error: 'failed', why: 'This viewer makes up no names' };
+    const name = `${shortNames.get(session) ?? 'it'} anew`;
+    shortNames.set(session, name);
+    herdr.nameTabOf(session, name);
+    return { ok: true, name };
+  });
+
   /** Where a session runs, none for one not known. @param {string} id */
   const placeOf = (id) => {
     const folder = listed.get(id)?.cwd;
@@ -159,6 +171,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     seen: () => Object.fromEntries(marks.seen),
     kept: () => Object.fromEntries(marks.kept),
     'last-opened': herdr.lastOpened,
+    'session-names': () => ({ isOffered: names !== undefined, names: Object.fromEntries(shortNames) }),
   };
   /** Counts the times it was started: a version of the list says nothing to a viewer started since. */
   let runs = 1;
@@ -318,6 +331,8 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     'GET /api/seen': topics.seen,
     'GET /api/kept': topics.kept,
     'GET /api/last-opened': topics['last-opened'],
+    'GET /api/session-names': topics['session-names'],
+    'POST /api/session-names/another': nameAnew,
     'POST /api/seen': ({ body }) => mark('seen', body),
     'POST /api/kept': ({ body }) => mark('kept', body),
     'POST /api/last-opened': ({ body: { tab, at } }) => {

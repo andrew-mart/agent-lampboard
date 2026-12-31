@@ -241,8 +241,8 @@ function tabMoved(json) {
   return { ok: true, panes };
 }
 
-/** @param {unknown} json @returns {TabActed} */
-function tabActed(json) {
+/** What came of something done on a tab, or on the session in it, with the viewer's words of why not. @param {unknown} json @returns {TabActed} */
+export function tabActed(json) {
   if (isRecord(json) && json.ok === true) return { ok: true };
   const why = isRecord(json) ? textOf(json.why) : undefined;
   return { ...notDone(json, []), ...(why === undefined ? {} : { why }) };

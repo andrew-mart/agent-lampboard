@@ -8,6 +8,7 @@ import { createContinueButton } from './continue-button.js';
 import { h } from './dom.js';
 import { iconButton } from './icon-button.js';
 import { relabelTables } from './markdown.js';
+import { createNameRow } from './name-row.js';
 import { recall, remember } from './remembered.js';
 import { createRestartRow } from './restart-row.js';
 import { createPaneHeader, createSessionHeader } from './session-header.js';
@@ -21,7 +22,7 @@ import { branchOf, changesOf, projectAt } from './viewer-files.js';
  * What the buttons lead to.
  * @typedef {object} HeadParts
  * @property {Pick<import('./page-state.js').PageState, 'now' | 'watch'>} state
- * @property {Pick<import('./herdr-catch-up.js').HerdrCatchUp, 'carryOut' | 'toggleKept' | 'archiveSide'>} herdr
+ * @property {Pick<import('./herdr-catch-up.js').HerdrCatchUp, 'carryOut' | 'toggleKept' | 'archiveSide' | 'nameAnew'>} herdr
  * @property {Pick<import('./settings.js').Settings, 'controls' | 'rareControls'>} settings — of the view
  * @property {Pick<import('./computer.js').Computer, 'folderButtons' | 'powerButtons'>} computer — the viewer's
  * @property {Pick<import('./file-panel.js').FilePanel, 'showProject' | 'showChanges' | 'showHistory'>} panel — the side panel
@@ -111,6 +112,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
         titleOf: (session) => nameOf({ kind: 'session', id: session }, state.now()),
       });
       const restart = createRestartRow(id, { carryOut: herdr.carryOut, willLead: address.willLead });
+      const name = createNameRow(id, { nameAnew: herdr.nameAnew });
       const system = systemRow();
       const buttons = buttonsOver(opened, folder, { first: [drawerButton('outline', 'list', 'Outline')], openers });
       const header = createSessionHeader({
@@ -120,7 +122,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
         currentBranch: (patience) => branchOf(opened, patience),
         ...buttons.parts,
         chips: sides.chips,
-        details: [tablesRow(id, feed), restart.row, system.row],
+        details: [name.row, tablesRow(id, feed), restart.row, system.row],
         typeCommand,
       }, overlays);
       const watches = [
@@ -132,6 +134,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
         // the history tells which launcher it runs in, for the restart in the other
         state.watch(['layout', 'history'], ({ layout, history: ran }) => restart.show(layout, { isThroughGpt: ran[id]?.claudeGpt === true })),
         state.watch(['layout'], ({ layout }) => header.showRunning(layout)),
+        state.watch(['names'], ({ names }) => name.show(names)),
         // run in a folder of no repository, it may work in others all the same
         state.watch(['workTrees'], ({ workTrees }) => header.element.classList.toggle('works-elsewhere', workTrees.some(({ isOwn }) => !isOwn))),
       ];

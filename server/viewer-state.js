@@ -22,6 +22,7 @@ import { createPromptFiles } from './prompt-files.js';
 import { createRecentIconsFile } from './recent-icons.js';
 import { createSessionHistory } from './session-history.js';
 import { createSessionLists } from './session-lists.js';
+import { keptNameOf, tabNameOf } from './session-names.js';
 import { readSessionStatus } from './session-status.js';
 import { createStateMap, createStateSet } from './state-collections.js';
 import { createStateFile } from './state-file.js';
@@ -68,6 +69,13 @@ export function openViewerState(folder) {
      * aside. If the viewer waited for that, it would lose the ones that run now.
      */
     history: createSessionHistory(at('workspaces.json'), { startsOver: true }),
+    /**
+     * The names of the sessions, by their ids (naming.js): made up by a model, or taken from the herdr tabs that their user named.
+     * Those names stand on the tabs too.
+     */
+    sessionNames: createStateMap(at('session-names.json'), { what: 'names of the sessions', valueOf: keptNameOf, limit: 3000, startsOver: true }),
+    /** The names that herdr's tabs were given by those of their sessions, by the tabs' ids: their user's own are told from them. */
+    tabNames: createStateMap(at('tab-names.json'), { what: 'names given to tabs', valueOf: tabNameOf, limit: 1000, startsOver: true }),
     phrases: createPhrasesFile(at('phrases.json'), { startsOver: true }),
     recentIcons: createRecentIconsFile(at('recent-icons.json'), { startsOver: true }),
     /**

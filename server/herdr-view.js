@@ -12,7 +12,7 @@ import { onOneLine } from '../public/model/herdr.js';
 import { isSessionId } from '../public/model/ids.js';
 import { paneAddress, sessionAddress } from '../public/model/page-address.js';
 import { folderKey } from './folders.js';
-import { movedTo, openedWith, succeeded } from './herdr.js';
+import { movedTo, openedWith, snapshotOf, succeeded } from './herdr.js';
 import { paneShell } from './pane-shell.js';
 import { createPaneTurns } from './pane-turns.js';
 import { createPluginActions } from './plugin-actions.js';
@@ -677,6 +677,17 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
      */
     carryOut: (name, parts) => changedBy(() => commands[name](parts)),
     changedBy,
+    /**
+     * Names a tab, unless it has another name by now than it is taken for: herdr is asked right before, for its user may have named it
+     * since the last look.
+     * @param {{ tab: string, from: string, to: string }} what
+     * @returns {Promise<boolean>} — whether it did
+     */
+    renameTabFrom: ({ tab, from, to }) => changedBy(async () => {
+      const shown = await herdr(['api', 'snapshot']);
+      const isSoStill = succeeded(shown) && snapshotOf(shown.json)?.tabs.find(({ id }) => id === tab)?.label === from;
+      return isSoStill && succeeded(await herdr(['tab', 'rename', tab, to]));
+    }),
     /**
      * Where the sessions ran in herdr, the ones closed since included. An open session's place leaves out when it was
      * last seen — it is seen now: the reply stays the same while nothing changes, and the page's poll of it comes back

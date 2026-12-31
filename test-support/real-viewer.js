@@ -71,6 +71,7 @@ export async function startViewerIn(t, home, parts) {
     openInEditor: undefined,
     vscodeCli: undefined,
     csharpServer: undefined,
+    nameModel: undefined,
     power: undefined,
     browse: [],
     computers: [],
@@ -89,9 +90,10 @@ export async function startViewerIn(t, home, parts) {
 
 /**
  * @param {import('node:test').TestContext} t @param {Knows} knows
+ * @param {Partial<import('../server/viewer.js').ViewerParts>} [parts] - what a test gives it beside
  * @returns {Promise<Ask>}
  */
-export async function startRealViewer(t, knows) {
+export async function startRealViewer(t, knows, parts = {}) {
   // on a Mac the folder of temporary files is a link, and the server tells some paths without it
   const root = await realpath(tempDir('real-viewer-'));
   /** @param {string} text — with paths of the test's */
@@ -103,7 +105,7 @@ export async function startRealViewer(t, knows) {
   // its notes are on desks, as they are now: none are left to be moved there
   await put(join(kept, 'desks-moved.json'), '{}');
   const state = { ...openViewerState(kept), workspaceIcons: iconsByHand() };
-  const origin = await startViewerIn(t, root, { state, herdr: { run, isQuick: true } });
+  const origin = await startViewerIn(t, root, { state, herdr: { run, isQuick: true }, ...parts });
   const ask = askedBy((address, init) => fetch(`${origin}${address}`, { ...init, headers: { ...init.headers, Origin: origin } }));
   return async (request, told = {}, changeId) => {
     const { status, text } = await ask(request, JSON.parse(there(JSON.stringify(told))), changeId);

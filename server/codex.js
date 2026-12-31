@@ -55,8 +55,8 @@ export function createCodexReading() {
         state.cwd = text(payload.cwd);
         state.branch = isRecord(payload.git) ? text(payload.git.branch) : undefined;
         state.sessionId = text(payload.id);
-        // run by a program — codex exec, or a subagent of another session — as Claude Code names its SDK's runs
-        state.entrypoint = payload.source === 'exec' || isRecord(payload.source) || payload.thread_source === 'subagent' ? 'sdk-codex' : 'codex-cli';
+        // run by a program — codex exec, Codex as another agent's tool, or a subagent of another session — as Claude Code names its SDK's runs
+        state.entrypoint = payload.source === 'exec' || payload.source === 'mcp' || isRecord(payload.source) || payload.thread_source === 'subagent' ? 'sdk-codex' : 'codex-cli';
         // a side conversation — /btw — forks the thread it was asked in
         state.sideOf = payload.thread_source === 'tui_side_chat' ? text(payload.forked_from_id) : undefined;
         return [];

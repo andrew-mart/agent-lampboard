@@ -36,6 +36,8 @@ import { readAgyUsage, readChatGptUsage, readCodexUsage, readUsage } from './usa
  *   those with no transcript yet to find them by. Codex does not: it names no folder for one before its first message.
  * @property {(session: string) => Promise<import('../public/model/session-status.js').SessionStatus | undefined>} [statusOf] It
  *   tells the model and the effort that a session is at, when no status line wrote them (session-status.js).
+ * @property {(session: string) => Promise<string | undefined>} [titleOf] It tells the title that it gave a session, where the
+ *   transcript does not.
  * @property {(folder: string | undefined) => Promise<readonly import('./commands.js').SlashCommand[]>} commands It lists what
  *   "/" offers in a session of this folder.
  * @property {() => Promise<import('../public/model/usage.js').Usage | undefined>} usage It tells how much of its account is
@@ -216,6 +218,7 @@ function codex({ folder, command, chatgptUsageFile }, shared) {
     holds: threads.holds,
     // read off its screen: a new model is told there at once, and in the transcript with the next turn
     statusOf: createCodexScreenStatus({ screenOf, models, now: Date.now, rereadMs: codexScreenMs }),
+    titleOf: threads.nameOf,
     commands: (cwd) => codexCommands({ home: folder, user: homedir(), cwd }),
     usage: () =>
       readCodexUsage({

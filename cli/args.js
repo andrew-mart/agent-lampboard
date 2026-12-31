@@ -29,6 +29,7 @@ import { parseEditorCommand } from '../server/editor.js';
  * @property {readonly string[]} browse The folders whose files the page opens by their path.
  * @property {string | undefined} computers The settings file of the other computers whose files open here (computers.js), if not
  *   the one looked for.
+ * @property {string | undefined} nameRules The file with the rules that a model names new sessions by. Without it they get no names.
  */
 
 /** Flags that each select the action of the same name; with none of them — serve. */
@@ -52,6 +53,7 @@ const options = {
   'csharp-server': { type: 'string' },
   browse: { type: 'string', multiple: true, default: [] },
   computers: { type: 'string' },
+  'name-rules': { type: 'string' },
   background: { type: 'boolean', short: 'b', default: false },
   stop: { type: 'boolean', default: false },
   restart: { type: 'boolean', default: false },
@@ -77,6 +79,7 @@ const expected = {
   'csharp-server': "the name or the whole path of the C# language server's program — roslyn-language-server",
   browse: `the whole path of a folder, such as ${process.platform === 'win32' ? 'D:/projects' : '/srv/projects'} or ~/projects`,
   computers: 'the whole path of a settings file, such as ~/computers.json',
+  'name-rules': 'the whole path of a text file, such as ~/name-rules.txt',
 };
 
 /** A command line that is not carried out; its message says why. */
@@ -129,6 +132,7 @@ function commandOf(values) {
     csharpServer: ifGiven(values['csharp-server'], (program) => programIn(program) ?? refuse('csharp-server', program)),
     browse: values.browse.map((folder) => wholePathIn(folder) ?? refuse('browse', folder.trim())),
     computers: ifGiven(values.computers, (file) => wholePathIn(file) ?? refuse('computers', file.trim())),
+    nameRules: ifGiven(values['name-rules'], (file) => wholePathIn(file) ?? refuse('name-rules', file.trim())),
   };
 }
 

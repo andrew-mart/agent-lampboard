@@ -942,6 +942,22 @@ test('focusTab_Should_TakeHerdrToTab_And_TellWhatWasNotDone', async () => {
   assert.deepEqual({ outcomes, changes: herdr.changes }, { outcomes: [{ ok: true }, { ok: false, error: 'failed' }], changes: ['tab focus w2:t2'] });
 });
 
+// A page may have been shown a tab's name seconds ago, and so may the viewer: it names a tab by itself only if herdr has it named so
+// still, or the name that its user has just typed would be gone. The next look at herdr shows the new one
+test('renameTabFrom names a tab only while it has the name it is taken for', async () => {
+  const herdr = tabsHerdr();
+  const view = await tabsView(herdr);
+  const label = async () => (await view.layout()).workspaces.flatMap(({ tabs }) => tabs).find(({ id }) => id === 'w2:t1')?.label;
+  await view.layout();
+  await herdr.run(['tab', 'rename', 'w2:t1', 'prices']);
+
+  const outcomes = [await view.renameTabFrom({ tab: 'w2:t1', from: '1', to: 'checkout' }), await view.renameTabFrom({ tab: 'w2:t9', from: '1', to: 'checkout' })];
+  assert.deepEqual([outcomes, await label()], [[false, false], 'prices']);
+
+  assert.deepEqual([await view.renameTabFrom({ tab: 'w2:t1', from: 'prices', to: 'checkout' }), await label()], [true, 'checkout']);
+  assert.equal(await (await tabsView(tabsHerdr({ fails: true }))).renameTabFrom({ tab: 'w2:t1', from: '1', to: 'checkout' }), false);
+});
+
 /**
  * herdr whose plugins have these actions; what is run of them is recorded, and is over at the second look at its log.
  * @param {readonly object[]} actions

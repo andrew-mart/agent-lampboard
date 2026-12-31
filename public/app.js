@@ -339,6 +339,7 @@ const sidebar = createSidebar({ layout, state, herdr, folders, address, pathButt
 document.body.append(pathOpener.element);
 const tabBar = createTabBar({
   carryOut: herdr.carryOut,
+  nameAnew: herdr.nameAnew,
   address,
   folders,
   toggleKept: herdr.toggleKept,
@@ -570,7 +571,7 @@ state.watch(['lit', 'opened', 'isInSight'], ({ lit, opened, isInSight }) => {
   herdr.showsTab(inTab && placeOf(lit, inTab)?.tab.id);
 });
 // how long ago each was opened goes on with the minutes
-state.watch(['lit', 'opened', 'seen', 'lastOpened', 'minute'], ({ lit, opened, seen, lastOpened }) => tabBar.show({ lit, seen, lastOpened, opened: openInTab({ lit, opened }) }));
+state.watch(['lit', 'opened', 'seen', 'names', 'lastOpened', 'minute'], ({ lit, opened, seen, names, lastOpened }) => tabBar.show({ lit, seen, names, lastOpened, opened: openInTab({ lit, opened }) }));
 state.watch(['history', 'sessions', 'layout', 'shown', 'minute'], historyView.show);
 state.watch(['layout'], ({ layout }) => voices.update(layout));
 // what follows from what herdr and the list tell now

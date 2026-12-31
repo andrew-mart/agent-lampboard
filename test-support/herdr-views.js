@@ -2,6 +2,7 @@
 // (around-view.js). What they ask for is recorded, and done unless a test says otherwise.
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { noNames } from '../public/model/session-names.js';
 import { pageAround } from './around-view.js';
 
 export const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
@@ -66,10 +67,10 @@ export const failed = { ok: false, error: 'failed' };
 /**
  * What the views are drawn from: nothing is opened, searched for, seen or chosen, unless told.
  * @param {import('../public/model/herdr.js').HerdrLayout} lit
- * @param {Partial<import('../public/view/herdr-sidebar.js').SidebarNow>} [told]
- * @returns {import('../public/view/herdr-sidebar.js').SidebarNow}
+ * @param {Partial<import('../public/view/herdr-sidebar.js').SidebarNow & import('../public/view/tab-bar.js').TabBarNow>} [told]
+ * @returns {import('../public/view/herdr-sidebar.js').SidebarNow & import('../public/view/tab-bar.js').TabBarNow}
  */
-export const drawnFrom = (lit, told) => ({ lit, groups: { kind: 'all' }, opened: undefined, recentTabs: [], search: '', sessionOrder: 'lamps', seen: new Map(), lastOpened: new Map(), ...told });
+export const drawnFrom = (lit, told) => ({ lit, groups: { kind: 'all' }, opened: undefined, recentTabs: [], search: '', sessionOrder: 'lamps', seen: new Map(), lastOpened: new Map(), names: noNames, ...told });
 
 /**
  * What the views are given by the page, and all that they ask of it.
@@ -90,6 +91,7 @@ export function partsOfViews({ replies = {}, folders = {}, lists = {} } = {}) {
   return {
     asked,
     carryOut,
+    nameAnew: async () => /** @type {const} */ ({ ok: true }),
     // whoever asks for something waits for it here, and goes on to nothing else
     address: { go: open, willLead: () => (/** @type {string} */ target) => (open(target), true) },
     /** @type {import('../public/view/folder-offers.js').Folders} */

@@ -102,12 +102,12 @@ export function latestSession(sessions, visibility) {
 }
 
 /**
- * The sessions listed that the search finds: it matches the title, the folder, the herdr workspace, and the tab the session
+ * The sessions listed that the search finds: it matches the title, the short name, the folder, the herdr workspace, and the tab the session
  * ran in — its name now or before — and its note, ignoring case; or the start of the session's id.
  * @template {ListItem} T
  * @param {readonly T[]} sessions
- * @param {Visibility & { search: string, workspaces: ReadonlyMap<string, string> }} options
- *   — workspaces: the herdr workspace of each session, by its id; empty without herdr
+ * @param {Visibility & { search: string, workspaces: ReadonlyMap<string, string>, names?: ReadonlyMap<string, string> }} options
+ *   — workspaces: the herdr workspace of each session, by its id; empty without herdr; names: the short names, by the ids too
  * @returns {T[]}
  */
 export function listedSessions(sessions, options) {
@@ -116,7 +116,7 @@ export function listedSessions(sessions, options) {
     if (!visible(session, options)) return false;
     if (wanted === '' || session.id.toLowerCase().startsWith(wanted)) return true;
     const place = options.history[session.id];
-    const found = [session.title, session.cwd, options.workspaces.get(session.id), place?.tab, ...(place?.earlierTabs ?? []), place?.note].join(' ').toLowerCase();
+    const found = [session.title, options.names?.get(session.id), session.cwd, options.workspaces.get(session.id), place?.tab, ...(place?.earlierTabs ?? []), place?.note].join(' ').toLowerCase();
     return found.includes(wanted);
   });
 }

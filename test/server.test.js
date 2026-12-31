@@ -429,6 +429,7 @@ async function withServer(
     browse,
     computers,
     languageServers,
+    naming: undefined,
     connectCodex: connectVoice,
     pollMs: 30,
     changesEveryMs: 40,

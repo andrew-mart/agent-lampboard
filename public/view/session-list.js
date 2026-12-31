@@ -15,7 +15,7 @@ import { createWorkClock } from './work-clock.js';
 import { workspaceIconOf } from './workspace-icon.js';
 import { tintByWorkspace } from './workspace-tint.js';
 
-/** @typedef {Pick<import('./page-state.js').PageNow, 'listing' | 'rowsAtOnce' | 'shown' | 'workspaces' | 'history' | 'layout' | 'copies'>} ListNow */
+/** @typedef {Pick<import('./page-state.js').PageNow, 'listing' | 'rowsAtOnce' | 'shown' | 'workspaces' | 'history' | 'names' | 'layout' | 'copies'>} ListNow */
 
 /** A session written to within this many milliseconds is marked as active. */
 const activeMs = 2 * 60_000;
@@ -96,7 +96,7 @@ export function createSessionList(element, { more }) {
  * @param {ListNow} now
  * @param {number} at — how long ago it was worked on is told as of then
  */
-function factsOf(session, { listing, shown, workspaces, history, layout, copies }, at) {
+function factsOf(session, { listing, shown, workspaces, history, names, layout, copies }, at) {
   const folder = folderName(session.cwd ?? session.project);
   const workspace = workspaces.of.get(session.id);
   const place = history[session.id];
@@ -110,8 +110,8 @@ function factsOf(session, { listing, shown, workspaces, history, layout, copies 
     folder,
     // a workspace named as the folder is not repeated, nor one the head over its group names
     workspace: listing?.isGrouped === true || workspace?.toLowerCase() === folder.toLowerCase() ? undefined : workspace,
-    // the tab it ran in, when it had a name — a number says little — and whether it is closed now
-    tab: place?.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined,
+    // its short name, which its tab has too, or else that of the tab it ran in — a number says little — and whether that is closed now
+    tab: names.of.get(session.id) ?? (place?.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined),
     isClosed: place?.tab !== undefined && !place.open,
     note: place?.note ?? '',
     ago: formatAgo(session.activeAt, at),

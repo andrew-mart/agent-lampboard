@@ -13,6 +13,7 @@ import { herdrAddresses } from './api/herdr.js';
 import { keptAddresses } from './api/kept.js';
 import { meetingAddresses } from './api/meetings.js';
 import { promptAddresses } from './api/prompts.js';
+import { sessionNamesAddresses } from './api/session-names.js';
 import { sessionAddresses } from './api/sessions.js';
 import { vscodeAddresses } from './api/vscode.js';
 import { computersByRequest } from './computers.js';
@@ -42,6 +43,7 @@ import { isTrouble } from './state-file.js';
  *   & import('./api/kept.js').KeptDeps
  *   & import('./api/herdr.js').HerdrDeps
  *   & import('./api/sessions.js').SessionsDeps
+ *   & import('./api/session-names.js').SessionNamesDeps
  *   & import('./api/changes.js').ChangesDeps
  *   & import('./api/meetings.js').MeetingsDeps
  *   & import('./api/files.js').FilesDeps
@@ -75,6 +77,7 @@ export async function startServer({ host, port, publicAddresses, palette, comput
     keptAddresses(deps),
     herdrAddresses(deps),
     sessionAddresses(deps),
+    sessionNamesAddresses(deps),
     changeAddresses(deps),
     meetingAddresses(deps),
     fileAddresses(deps),

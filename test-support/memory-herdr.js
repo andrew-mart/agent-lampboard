@@ -382,6 +382,11 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
       const tab = find((one) => one.id === id)?.tab;
       if (tab !== undefined) tab.openedAt = Math.max(at, tab.openedAt ?? 0);
     },
+    /** The tab that a session runs in is named, if it runs in one. @param {string} session @param {string} name */
+    nameTabOf(session, name) {
+      const tab = find((one) => one.session?.id === session)?.tab;
+      if (tab !== undefined) tab.label = name;
+    },
     /** What a pane's terminal shows. @param {string | null} pane */
     screenOf: (pane) => find((tab) => tab.pane === pane)?.tab.screen,
     /** A tab's id by its name. @param {string} name */

@@ -9,6 +9,7 @@ import { openInEditor } from '../server/editor.js';
 import { wholePath } from '../server/files.js';
 import { reachHerdr } from '../server/herdr-socket.js';
 import { findHerdr, herdrTurnedOff } from '../server/herdr.js';
+import { createNamingModel } from '../server/naming-model.js';
 import { createLocalSystemEditor } from '../server/system-editor.js';
 import { thisComputer } from '../server/this-computer.js';
 import { openViewerState } from '../server/viewer-state.js';
@@ -52,7 +53,7 @@ export async function serve(command, { about, computers, power }) {
   const state = openViewerState(stateDir);
   const { note, ...herdr } = await herdrToUse(command.herdr, state.savedHerdr);
   const agentSettings = agentSettingsOf(command, process.env);
-  const { port, publicAddresses, editor, vscode, csharpServer, browse } = command;
+  const { port, publicAddresses, editor, vscode, csharpServer, browse, nameRules } = command;
   const viewer = await startViewer({
     state,
     agentSettings,
@@ -62,6 +63,7 @@ export async function serve(command, { about, computers, power }) {
     openInEditor: editor === undefined ? createLocalSystemEditor() : (path, line) => openInEditor(editor, path, line),
     vscodeCli: vscode,
     csharpServer,
+    nameModel: nameRules === undefined ? undefined : createNamingModel({ rules: wholePath(nameRules, homedir()), env: process.env }),
     power,
     browse,
     computers,
@@ -77,6 +79,7 @@ export async function serve(command, { about, computers, power }) {
   console.log(note);
   if (vscode !== undefined) console.log(`VS Code: ${vscode} — in the browser at ${url}vscode/ once a page asks for it.`);
   if (csharpServer !== undefined) console.log(`C# language server: ${csharpServer} — started once a name is looked up in a C# file.`);
+  if (nameRules !== undefined) console.log(`New sessions are named by Claude Haiku, through your Claude Code, by the rules in ${nameRules}`);
   if (browse.length > 0) console.log(`Files open by their path in: ${browse.join(', ')}`);
   for (const { name, folders, viewer: there } of computers) console.log(`Files of ${name} — ${folders.join(', ')} — open through the viewer there, ${there.origin}/`);
   return {

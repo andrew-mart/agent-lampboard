@@ -119,6 +119,8 @@ Drag tabs and workspaces to reorder them; the workspace order changes in herdr t
 
 Actions of herdr plugins declared for a tab (`contexts = ["tab"]` in the plugin's manifest) appear in the menu of the active tab. The menu reports when an action fails and why.
 
+New sessions of Claude Code, Codex and Antigravity CLI can name themselves. Write down what a name is to be like in a text file, such as `Reply with a name of one or two English words for the subject of the prompt, or with a single - if it has none`, and start the viewer with `--name-rules ~/name-rules.txt`. It works in the background, with no page open and without herdr. Claude Haiku gets the title of the session or its first prompt, the name of its workspace or folder and the names beside it, through your own Claude Code sign-in. A name consists of up to four words in lowercase Latin letters. It stands in the session list, and on the herdr tab unless you named that yourself. **Regenerate name** in the menu of a tab, or in the details of a session, asks for another one. What a program wrote (`claude -p`, `codex exec`) is never sent. Of older sessions nothing is sent until you write in one again, or ask for its name: only prompts of the last ten minutes before the viewer started count as new.
+
 The sidebar shows five-hour and weekly usage when available. Click the CPU, RAM and GPU meters to inspect processes. For a smaller display, choose **⋯ → Show the computer's meters in percent**.
 
 ![An interactive herdr terminal with workspace lamps and usage meters](docs/terminal.png)
@@ -326,6 +328,7 @@ Expand only the settings you need. See [Development](#development) for checks an
 | `--public-url <url>` | Allow an additional origin behind a login. Repeat for more origins |
 | `--browse <folder>` | Open any file or folder inside this one by its path. Repeat for more folders |
 | `--computers <file>` | Read the list of [other computers](#open-files-on-another-computer) from this file instead of `computers.json` in the settings directory |
+| `--name-rules <file>` | Name new sessions, and the herdr tabs that nobody named, through Claude Haiku by the rules in this text file. Nothing is sent without it |
 | `--no-open` | Skip opening the browser |
 | `--no-herdr` | Disable live workspaces and terminal input |
 | `--palette <name>` | Set the accent and icon to `clay` (default), `sea`, `moss` or `plum` |

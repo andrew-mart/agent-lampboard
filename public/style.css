@@ -3719,6 +3719,17 @@ input.herdr-row-name.failed {
   cursor: pointer;
 }
 
+/* a session's short name, ahead of the button that has another one made up, and why there is none (name-row.js) */
+.head-name-now {
+  align-self: center;
+  color: var(--text);
+}
+
+.head-name-failed {
+  align-self: center;
+  color: var(--danger);
+}
+
 /* where an agy session compacts, beside its restart (restart-row.js: compactAtBox): what is no threshold marked */
 .head-compact {
   width: 13em;

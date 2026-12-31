@@ -63,6 +63,10 @@ const questions = [
   ['POST /api/last-opened', { tab: 'w1:t2', at: opensAt - 60_000 }],
   ['POST /api/last-opened', { tab: 'w1:t2' }],
   ['GET /api/last-opened'],
+  // the short names of the sessions, which neither makes up
+  ['GET /api/session-names'],
+  ['POST /api/session-names/another', there],
+  ['POST /api/session-names/another'],
   // what stands around a session
   ['GET /api/live', there],
   ['GET /api/live', nowhere],

@@ -6,6 +6,7 @@
 import { markOutside } from '../model/folder-filter.js';
 import { everyGroup, groupsShownNow, markHiddenGroups } from '../model/group-filter.js';
 import { keptLit, onCalls, withTabLampsOff } from '../model/lamps.js';
+import { noNames } from '../model/session-names.js';
 import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../model/session-list.js';
 
 /**
@@ -23,6 +24,7 @@ import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../m
  * @property {readonly SessionInfo[]} sessions — those the viewer lists, the latest active first
  * @property {import('../model/session-list.js').Workspaces} workspaces — the herdr workspace of each session
  * @property {import('../model/history.js').History} history — where the sessions ran in herdr
+ * @property {import('../model/session-names.js').SessionNames} names — the short ones of the sessions
  * @property {HerdrLayout} layout — what herdr shows
  * @property {import('../model/lamps.js').SeenPanes} seen — the answers seen
  * @property {import('../model/lamps.js').KeptPanes} kept — the agents kept lit to come back to
@@ -80,6 +82,7 @@ const nothingTold = {
   sessions: [],
   workspaces: { herdr: false, of: new Map(), icons: new Map() },
   history: {},
+  names: noNames,
   layout: { herdr: false, workspaces: [] },
   seen: new Map(),
   kept: new Map(),
@@ -143,10 +146,10 @@ const following = [
   // a search typed starts from the first rows again
   from(['search', 'rowsAtOnce'], ({ rowsAtOnce }) => ({ rowsAtMost: rowsAtOnce })),
   from(
-    ['mode', 'sessions', 'visibility', 'search', 'workspaces', 'byWorkspace', 'rowsAtMost'],
-    ({ mode, sessions, visibility, search, workspaces, byWorkspace, rowsAtMost }) => {
+    ['mode', 'sessions', 'visibility', 'search', 'workspaces', 'names', 'byWorkspace', 'rowsAtMost'],
+    ({ mode, sessions, visibility, search, workspaces, names, byWorkspace, rowsAtMost }) => {
       if (mode === 'herdr') return { listing: undefined };
-      const found = listedSessions(sessions, { ...visibility, search, workspaces: workspaces.of });
+      const found = listedSessions(sessions, { ...visibility, search, workspaces: workspaces.of, names: names.of });
       const isGrouped = byWorkspace && workspaces.herdr;
       const groups = isGrouped ? groupedSessions(found, workspaces.of) : [{ workspace: undefined, sessions: found }];
       return { listing: { ...rowsToDraw(groups, { limit: rowsAtMost, isGrouped }), isGrouped } };

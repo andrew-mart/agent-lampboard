@@ -30,7 +30,7 @@ function listShown(t, told = {}) {
   const state = createPageState({ sessions: [api, docs, web], listChosen: 'sessions', ...inHerdr, ...told });
   const element = document.createElement('nav');
   const list = createSessionList(element, { more: () => undefined });
-  state.watch(['listing', 'rowsAtOnce', 'shown', 'workspaces', 'history', 'layout', 'copies', 'minute'], list.show);
+  state.watch(['listing', 'rowsAtOnce', 'shown', 'workspaces', 'history', 'names', 'layout', 'copies', 'minute'], list.show);
   return { element, changes: state.change };
 }
 
@@ -64,6 +64,7 @@ const facts = [
   { what: 'no workspace under a head that names it', told: { byWorkspace: true }, shows: (row) => row.querySelector('.session-workspace')?.textContent, before: 'shop', after: undefined },
   { what: 'the icon its workspace is given', told: { workspaces: { ...inHerdr.workspaces, icons: new Map([['api', '🧭']]) } }, shows: (row) => row.querySelector('.workspace-icon')?.textContent, before: undefined, after: '🧭' },
   { what: 'the new name of its tab', told: { history: { api: { ...place, tab: 'checks' } } }, shows: (row) => row.querySelector('.session-tab')?.textContent, before: 'tests', after: 'checks' },
+  { what: 'its own short name before that of its tab', told: { names: { isOffered: true, of: new Map([['api', 'checkout']]) } }, shows: (row) => row.querySelector('.session-tab')?.textContent, before: 'tests', after: 'checkout' },
   { what: 'no name of a tab that has a number alone', told: { history: { api: { ...place, tab: '3' } } }, shows: (row) => row.querySelector('.session-tab')?.textContent, before: 'tests', after: undefined },
   { what: 'that its tab is closed', told: { history: { api: { ...place, open: false } } }, shows: (row) => row.querySelector('.session-sub > :last-child')?.textContent, before: '5m', after: 'closed · 5m' },
   { what: 'on hover what it is for', told: { history: { api: { ...place, note: 'The flaky one' } } }, shows: (row) => row.title, before: '', after: 'api\nThe flaky one' },

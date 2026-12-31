@@ -20,6 +20,8 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 
 - **agent**: a coding agent that the viewer works with: `claude`, `codex`, or `agy`, which is Antigravity CLI. A **subagent** is one that an agent starts for a part of its work.
 - **session**: a conversation that an agent keeps under an id, with its folder and its title, running or closed. _Avoid_: chat; thread, which is Codex's own word.
+- **name**: of a session: a word or two that a model made up of what its user wrote in it, or that its user gave its herdr tab. _Avoid_: title, which the agent gives, a sentence mostly.
+- **story**: of a session, for its name: the title, the first prompt and the latest, those of a program left out.
 - **start choice**: the model, and maybe the effort, that new sessions of an agent start with from the page, typed behind the agent's command: those of a session
   where "Use by default" was ticked. An agent without one goes by its own settings, and so does Claude Code through GPT. _Avoid_: default, which is what the agent itself has.
 - **transcript**: the file, or several, that an agent writes a session to, one JSON record on each line.
@@ -82,7 +84,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **The command**: `cli/main.js` (`main`) starts and stops the viewer, `cli/args.js` (`parseCommand`) reads the options, `cli/serve.js` (`serve`) starts a viewer by them.
 - **The viewer**: `server/viewer.js` (`startViewer`) puts it together out of parts. A test gives it made-up ones.
 - **Requests**: `server/app.js` decides who may ask and finds who answers. `server/http.js` describes a group of addresses (`Addresses`) and sends replies and streams.
-  A group is a module of `server/api/`: `prompts.js`, `feeds.js`, `sessions.js`, `herdr.js`, `kept.js`, `files.js`, `changes.js`, `computer.js`, `meetings.js`, `vscode.js`.
+  A group is a module of `server/api/`: `prompts.js`, `feeds.js`, `sessions.js`, `herdr.js`, `kept.js`, `files.js`, `changes.js`, `computer.js`, `meetings.js`, `session-names.js`, `vscode.js`.
 - **Agents**: `server/agents.js` (`createAgents`) has an entry for each (`Agent`): its sessions in herdr's tabs, one of them in its pane, its commands, usage and models.
   An agent's modules are `server/claude-*.js`, `server/codex-*.js`, `server/agy-*.js`: `-tabs` finds its panes and starts it, `-terminal` carries out the page's commands, `-screen` reads its screen.
   One more agent is one more entry there, a line in `server/formats.js` on how to read its transcripts, and its files found in `server/sessions.js`.
@@ -92,6 +94,9 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **herdr**: `server/herdr-view.js` tells what herdr shows (`layout`) and carries out the page's commands to it (`carryOut`). `server/plugin-actions.js` has what its plugins do on a tab. `server/terminal.js` has a pane's terminal for the page.
 - **Transcripts**: `server/sessions.js` (`createSessionIndex`) finds sessions and their files, `server/transcripts.js` (`createTranscripts`) reads what is in one.
   `server/stream.js` (`streamTranscript`) sends a feed and what is added to it, `server/branch.js` tells what was rewound.
+- **Names**: `server/naming.js` (`createNaming`) names the new sessions by itself every few seconds, whether a page is open or not, and has herdr's tabs go by the same names.
+  `server/session-story.js` (`readStory`) reads what a session is about, `server/name-question.js` puts the question, `server/naming-model.js` asks the model by the rules of the user's (`--name-rules`),
+  `server/tab-names.js` (`ownerOf`) tells whose the name of a tab is. The page has them from `server/api/session-names.js`.
 - **What is kept**: `server/state-file.js` (`createStateFile`) keeps a value in a JSON file: `read`, `change`. `server/viewer-state.js` (`openViewerState`) lists all that is kept.
   `server/desks.js` knows which desk a session is at, `server/desk-files.js` the desks' files. `server/told-once.js` (`once`) does once what a page may tell many times.
 - **Files**: `server/files.js` reads and saves a text, `server/project.js` lists and searches a folder, `server/transfer.js` has downloads and uploads, `server/language-servers.js` looks up names.
@@ -186,6 +191,9 @@ The rest is in `public/view/`:
 - **A change that was made is answered as made, though the rest of the answer cannot be read** (`server/api/kept.js`): what else is on the desk, say. The page tells a change that failed again and again,
   and it would be made each time, over what others have changed since.
 - **A JSON file of the viewer's is changed by `server/state-file.js` alone, and one that cannot be read is not written over.** Its user made what is in it.
+- **Nothing that a program wrote goes to the model that makes up names** (`server/session-story.js`): most sessions on a computer may be a program's, and the list of the sessions takes one that it has not read yet for a person's.
+  So each prompt is told by its own record whose it is. An archive is not gone through either: a session counts once its user writes in it (`server/naming.js`).
+- **The viewer names a tab by itself only if herdr has it named so still as it was taken for** (`renameTabFrom` in `server/herdr-view.js`). The model takes seconds, and the name that its user gave the tab meanwhile would be gone.
 - **The files of the agents are only read**, for the agents have them open. `server/agy-conversations.js` copies agy's database before it reads it.
 - **An address under `get` changes nothing** (`server/http.js`): any site can have a browser ask for it. What changes something is taken from the viewer's own page alone (`server/app.js`).
 - **What goes into a shell was given on the command line, or is checked by its shape** (`public/model/ids.js`). Otherwise a page could have any command run.

@@ -4,8 +4,10 @@
 // so that the change shows at once.
 import { parseArchiveReply } from '../model/composer.js';
 import { agentToKeepLit, parseHerdrLayout } from '../model/herdr.js';
+import { tabActed } from '../model/herdr-commands.js';
 import { parseHistory } from '../model/history.js';
 import { answersSeen, keepToggled } from '../model/lamps.js';
+import { parseSessionNames } from '../model/session-names.js';
 import { parseWorkspaces } from '../model/session-list.js';
 import { tellHerdr, tellViewer } from './ask-viewer.js';
 import { createKeptLamps, createSeenAnswers } from './lamp-marks.js';
@@ -32,6 +34,7 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
   const askForLayout = revalidatedPoll('/api/herdr', parseHerdrLayout);
   const askForWorkspaces = revalidatedPoll('/api/workspaces', parseWorkspaces);
   const askForHistory = revalidatedPoll('/api/history', parseHistory);
+  const askForNames = revalidatedPoll('/api/session-names', parseSessionNames);
   const seenAnswers = createSeenAnswers(storageOrNone());
   const keptLamps = createKeptLamps();
   const lastOpened = createLastOpened((times) => state.change({ lastOpened: times }));
@@ -58,7 +61,12 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
     const history = await askForHistory(patience);
     if (history !== undefined) state.change({ history });
   };
-  const ofSessions = pollWhileShown(page, { ask: (patience) => Promise.all([readWorkspaces(patience), readHistory(patience)]), everyMs, first: 'after-a-while' });
+  /** The short names of the sessions, which their tabs have too; a session in no tab has one as well. @param {Patience} patience */
+  const readNames = async (patience) => {
+    const names = await askForNames(patience);
+    if (names !== undefined) state.change({ names });
+  };
+  const ofSessions = pollWhileShown(page, { ask: (patience) => Promise.all([readWorkspaces(patience), readHistory(patience), readNames(patience)]), everyMs, first: 'after-a-while' });
   const ofLayout = pollWhileShown(page, { ask: readLayout, everyMs, first: 'after-a-while' });
 
   /** An agent kept lit to come back to, or its mark taken off: at once here, then on the other devices. @param {HerdrPane} pane */
@@ -71,7 +79,7 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
      */
     changed(topics) {
       const isOf = (/** @type {readonly string[]} */ own) => topics === 'all' || own.some((topic) => topics.includes(topic));
-      if (isOf(['workspaces', 'history'])) ofSessions.poke();
+      if (isOf(['workspaces', 'history', 'session-names'])) ofSessions.poke();
       if (isOf(['herdr', 'seen', 'kept', 'last-opened'])) ofLayout.poke();
     },
     /** What herdr shows is asked for though the page is out of sight, and shows once this is done. */
@@ -95,6 +103,18 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
     async carryOut(name, parts) {
       const outcome = await tellHerdr(name, parts);
       if (outcome.ok) await ofLayout.look();
+      else if (outcome.error === 'no-answer') void ofLayout.look();
+      return outcome;
+    },
+    /**
+     * Another short name made up for a session, and for the tab it runs in: the viewer's model takes seconds. It shows as what a
+     * command does (carryOut).
+     * @param {string} session
+     * @returns {Promise<import('../model/herdr-commands.js').TabActed>}
+     */
+    async nameAnew(session) {
+      const outcome = tabActed(await tellViewer('/api/session-names/another', { session }));
+      if (outcome.ok) await Promise.all([ofLayout.look(), ofSessions.look()]);
       else if (outcome.error === 'no-answer') void ofLayout.look();
       return outcome;
     },

@@ -1,8 +1,8 @@
 // @ts-check
 // The agent-lampboard command: start the viewer (in the foreground or in the background), stop it, create a shortcut.
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { mkdir, open, readFile } from 'node:fs/promises';
+import { constants, readFileSync } from 'node:fs';
+import { access, mkdir, open, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,6 +66,9 @@ Usage: agent-lampboard [options]
       --computers <file>  open files of other computers too, through the viewers that run there:
                         a JSON list of them, each with its folders and the way to its viewer —
                         see the README (default: ${computersFile}, if it is there)
+      --name-rules <file>  name new sessions, and the herdr tabs that nobody named: a word or two made
+                        up by Claude Haiku, through your Claude Code, from the first prompt or the
+                        title of each. This text file tells it what a name is to be like
       --install-shortcut  create a desktop shortcut that starts the viewer (Windows)
                         with the other options given here; add --start-menu
                         to put it into the Start menu instead
@@ -100,32 +103,38 @@ export async function main(argv, launcher) {
       console.log(about.version);
       return 0;
     case 'serve':
-      return withComputers(command, (computers) => serveHere(command, about, computers, launcher?.power));
+      return withSettings(command, (computers) => serveHere(command, about, computers, launcher?.power));
     case 'background':
-      return withComputers(command, () => startInBackground(command, argv, launcher?.entry));
+      return withSettings(command, () => startInBackground(command, argv, launcher?.entry));
     case 'stop':
       return stop(command.port);
     case 'restart':
-      return withComputers(command, async () => {
+      return withSettings(command, async () => {
         const stopped = await stop(command.port);
         return stopped === 0 ? startInBackground(command, argv, launcher?.entry) : stopped;
       });
     case 'install-shortcut':
-      return withComputers(command, () => shortcut(command.startMenu, argv));
+      return withSettings(command, () => shortcut(command.startMenu, argv));
     default:
       return exhaustive(command.action);
   }
 }
 
 /**
- * The viewer started with the other computers' settings, or a shortcut made to one — or, with a mistake in them, nothing
- * started, stopped or made.
+ * The viewer started with the other computers' settings, or a shortcut made to one — or, with a mistake in them, or without the rules
+ * that it is to name sessions by, nothing started, stopped or made.
  * @param {import('./args.js').Command} command
  * @param {(computers: readonly import('../server/other-viewer.js').Computer[]) => Promise<number>} start
  * @returns {Promise<number>}
  */
-async function withComputers(command, start) {
+async function withSettings(command, start) {
   const home = homedir();
+  const { nameRules } = command;
+  const noRules = nameRules === undefined ? undefined : await access(wholePath(nameRules, home), constants.R_OK).then(() => undefined, (error) => `Cannot read the rules for names in ${nameRules}: ${error.message}`);
+  if (noRules !== undefined) {
+    console.error(noRules);
+    return 2;
+  }
   const read = command.computers === undefined ? await readComputers(computersFile, { home, asked: 'by-default' }) : await readComputers(wholePath(command.computers, home), { home, asked: 'by-name' });
   if (read.ok) return start(read.computers);
   console.error(read.error);

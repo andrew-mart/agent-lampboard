@@ -13,10 +13,13 @@ import { markOf } from '../public/model/notes.js';
 import { createListCatchUp } from '../public/view/list-catch-up.js';
 import { createPageState } from '../public/view/page-state.js';
 import { agyStartedId } from '../server/agy-live.js';
+import { herdrTurnedOff } from '../server/herdr.js';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
+import { opensAt } from '../test-support/clock.js';
 import { freePort } from '../test-support/free-port.js';
+import { prompt, session } from '../test-support/memory-viewer.js';
 import { programOf } from '../test-support/program.js';
-import { idleComputer, put, startViewerIn } from '../test-support/real-viewer.js';
+import { idleComputer, put, startRealViewer, startViewerIn } from '../test-support/real-viewer.js';
 import { showing, simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 import { simulatedHerdr } from '../test-support/simulated-herdr.js';
 import { tempDir } from '../test-support/temp-dir.js';
@@ -550,4 +553,60 @@ test('The notes kept before there were desks are on one in the folder worked in,
   assert.deepEqual((await ask(`/api/notes?session=${beans.id}`)).map((/** @type {{ text: string }} */ { text }) => text), ['Buy a hose']);
   assert.match(String(said.mock.calls.at(-1)?.arguments[0]), /^Moved onto 1 desks: 1 notes, 0 files pinned; /);
   assert.match(await readFile(join(home, 'kept', 'desks.json'), 'utf8'), /garden\.json/);
+});
+
+/** A model that names a session by the first word of what it is told of it, and what it was asked. */
+function modelByFirstWord() {
+  /** @type {string[]} */
+  const asked = [];
+  /** @param {string} question */
+  const nameModel = async (question) => {
+    asked.push(question);
+    return `the ${/(?:<prompt>\n|Title of the session: )(\w+)/.exec(question)?.[1]}`;
+  };
+  return { asked, nameModel };
+}
+
+// The names are made up by the transcripts alone: herdr is not there, and no page is open. Most of the sessions on a computer are a
+// program's, and nothing of those goes to the model
+test('A viewer names the sessions of every agent by itself, without a page and without herdr', async (t) => {
+  const home = await newHome();
+  const now = new Date().toISOString();
+  /** @param {string} id @param {string} said @param {object} by */
+  const claude = (id, said, by) => putLines(home, `claude/projects/garden/${id}.jsonl`, { type: 'user', uuid: id, timestamp: now, cwd: garden, message: { role: 'user', content: said }, ...by });
+  await claude(beans.id, 'Beans are dry', { entrypoint: 'cli', promptSource: 'typed' });
+  await claude('7d4e1b20-0000-4333-8444-955566667777', 'Review the branch', { entrypoint: 'sdk-cli', promptSource: 'sdk' });
+  await keptByCodex(home, peas, { type: 'response_item', timestamp: now, ordinal: 1, payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Look at them' }] } });
+  const agy = await agyHome({ conversations: [{ id: apples.id, request: 'Apples fall', summary: { title: 'Fruit', folder: `file://${garden}` } }, { id: 'c2da1db1-0000-4baa-aac2-0f4026b2453a', request: 'Review the branch' }], typedIn: [apples.id] });
+  await cp(agy, join(home, 'gemini/antigravity-cli'), { recursive: true });
+  // asked just now, as the others are
+  for (const id of [apples.id, 'c2da1db1-0000-4baa-aac2-0f4026b2453a']) {
+    const transcript = agyTranscript(join(home, 'gemini/antigravity-cli'), id);
+    await put(transcript, (await readFile(transcript, 'utf8')).replace(/"created_at":"[^"]+"/, `"created_at":"${now}"`));
+  }
+  const { asked, nameModel } = modelByFirstWord();
+
+  const viewer = await startViewerIn(t, home, { herdr: { run: herdrTurnedOff, isQuick: false }, nameModel });
+  await until(async () => asked.length >= 3 && Object.keys(JSON.parse(await readFile(join(home, 'kept/session-names.json'), 'utf8').catch(() => '{}'))).length >= 3);
+
+  assert.deepEqual((await pageOf(viewer).ask('/api/session-names')), { isOffered: true, names: { [beans.id]: 'the beans', [apples.id]: 'the apples', [peas.id]: 'the water' } });
+  assert.equal(asked.length, 3);
+  assert.doesNotMatch(asked.join('\n'), /Review the branch/);
+});
+
+test('A viewer gives herdr the names, and another one when a page asks for it', async (t) => {
+  const minutesAgo = (opensAt - Date.now()) / 60_000;
+  const cart = session({ title: 'Cart', cwd: '/home/ann/shop', minutesAgo, said: [prompt('Fix the cart')] });
+  const shown = session({ title: 'Sale', cwd: '/home/ann/shop', minutesAgo, said: [prompt('Plan the sale')] });
+  let name = 'cart';
+  const ask = await startRealViewer(t, { sessions: [cart, shown], herdr: { shop: { 1: { session: cart }, prices: { session: shown } } } }, { nameModel: async () => name });
+  const read = async (/** @type {string} */ request) => JSON.parse((await ask(request)).text);
+  const labels = async () => (await read('GET /api/herdr')).workspaces[0].tabs.map((/** @type {{ label: string }} */ { label }) => label);
+  await until(async () => (await labels())[0] === 'cart');
+
+  name = 'sale';
+  const reply = await ask('POST /api/session-names/another', { session: shown.id });
+
+  assert.deepEqual(JSON.parse(reply.text), { ok: true, name: 'sale' });
+  assert.deepEqual([await labels(), (await read('GET /api/session-names')).names], [['cart', 'sale'], { [cart.id]: 'cart', [shown.id]: 'sale' }]);
 });
