@@ -29,14 +29,16 @@ window.requestAnimationFrame = (/** @type {FrameRequestCallback} */ draw) => {
   return frame;
 };
 window.cancelAnimationFrame = (/** @type {number} */ frame) => clearTimeout(frames.get(frame));
-Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
 const { createFilePanel } = await import('../public/view/file-panel.js');
 const { pageAround } = await import('../test-support/around-view.js');
 const around = pageAround(window);
-// what a test before left open goes with its panel, and what it had the browser remember
+// what a test before left open goes with its panel, which no key is for any more, and what it had the browser remember
 beforeEach(() => {
+  window.document.dispatchEvent(new window.Event('pointerdown'));
   window.document.body.replaceChildren();
   window.localStorage.clear();
+  // a text is nowhere, unless a test says where
+  Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
 });
 const { icon } = await import('../public/view/icons.js');
 const { lookUpName } = await import('../public/model/name-lookup.js');
@@ -3490,3 +3492,273 @@ for (const { where, isNarrow, goesDown } of [{ where: 'On a phone', isNarrow: tr
     assert.deepEqual([pulled, panel.style.transform, files.isOpen()], [goesDown, '', true]);
   });
 }
+
+// ---------- Finding in what the panel shows (find-bar.js)
+
+/** What a browser lights matches with. jsdom has none of it. */
+const highlighting = () => ({
+  CSS: { highlights: new Map() },
+  Highlight: class extends Set {
+    /** @param {readonly Range[]} ranges */
+    constructor(...ranges) {
+      super(ranges);
+      this.priority = 0;
+    }
+  },
+});
+Object.assign(window, highlighting());
+/** The texts lit as matches in a window: by default the page's own. @param {object} [page] @returns {string[]} */
+const litIn = (page = window) => [...(Reflect.get(page, 'CSS').highlights.get('fv-find') ?? [])].map(String);
+/** The one of them that is come to. @returns {string[]} */
+const litCurrent = () => [...(Reflect.get(window, 'CSS').highlights.get('fv-find-current') ?? [])].map(String);
+
+/** The find bar of a leaf, the top one unless told. @param {HTMLElement} panel @param {string} [name] - of the file the leaf shows */
+function finding(panel, name) {
+  const leaf = [...panel.querySelectorAll('.panel-main')].find((one) => name === undefined || one.querySelector('.panel-name')?.textContent === name);
+  const bar = leaf?.querySelector('.find-bar');
+  const field = bar?.querySelector('input');
+  assert.ok(bar instanceof window.HTMLElement && field instanceof window.HTMLInputElement);
+  return {
+    isOpen: () => !bar.hidden,
+    says: () => bar.querySelector('[role="status"]')?.textContent,
+    /** @param {string} query */
+    async type(query) {
+      field.value = query;
+      field.dispatchEvent(new window.Event('input', { bubbles: true }));
+      await settled();
+    },
+  };
+}
+/**
+ * A key pressed with Ctrl where the cursor is; whether the browser was kept from doing anything of its own on it.
+ * @param {string} key @param {Document} [page]
+ */
+async function pressCtrl(key, page = window.document) {
+  const event = new window.KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true });
+  (page.activeElement ?? page.body).dispatchEvent(event);
+  await settled();
+  return event.defaultPrevented;
+}
+
+test('A document is looked through for words across its formatting, and its source for what is written there', async () => {
+  serveTexts({ 'D:/dev/shop/limits.md': '# Limits\n\nThe **rate** limit is ten.\n\n```\nrate limit = 10\n```\n' });
+  const { panel, open } = filePanel();
+  open('D:/dev/shop/limits.md');
+  await settled();
+  await press(panel, '.panel-find');
+  const { type, says } = finding(panel);
+
+  await type('rate limit');
+  const document = { lit: litIn(), says: says() };
+  await press(panel, '.panel-view-toggle');
+  const source = { lit: litIn(), says: says() };
+  await press(panel, '.panel-close');
+
+  assert.deepEqual([document, source, litIn()], [{ lit: ['rate limit', 'rate limit'], says: '1 of 2' }, { lit: ['rate limit'], says: '1 of 1' }, []]);
+});
+
+test('The button to find is over every file with words in it: none over a picture, over a page with its scripts on, which cannot be read, or over the text edited', async () => {
+  serveTexts({ 'D:/dev/x/page.html': '<p>hi</p>\n', 'D:/dev/x/app.ts': 'export {};\n' });
+  const { panel, open } = filePanel();
+  const isOffered = () => panel.querySelector('.panel-find:not([hidden])') !== null;
+  /** @type {Record<string, boolean>} */
+  const offered = {};
+  for (const name of ['app.ts', 'scan.pdf', 'letter.docx', 'shot.png', 'demo.mp4', 'page.html']) {
+    open(`D:/dev/x/${name}`);
+    await settled();
+    offered[name] = isOffered();
+  }
+  await press(panel, '.panel-scripts');
+  offered['page.html, its scripts on'] = isOffered();
+  await press(panel, '.panel-view-toggle');
+  offered['its source'] = isOffered();
+  await press(panel, '.panel-edit');
+  offered['its source edited'] = isOffered();
+
+  assert.deepEqual(offered, { 'app.ts': true, 'scan.pdf': true, 'letter.docx': true, 'shot.png': false, 'demo.mp4': false, 'page.html': true, 'page.html, its scripts on': false, 'its source': true, 'its source edited': false });
+});
+
+test('Ctrl+F finds in the document opened or pressed last; pressed elsewhere on the page, or writing there, its reader has the search of the browser', async () => {
+  serveTexts(review);
+  const { panel, open } = filePanel();
+  const feed = window.document.body.appendChild(window.document.createElement('article'));
+  const box = window.document.body.appendChild(window.document.createElement('textarea'));
+  /** @type {Record<string, boolean>} */
+  const found = {};
+  const pressFind = async (/** @type {string} */ when) => {
+    const isKept = await pressCtrl('f');
+    found[when] = finding(panel).isOpen();
+    assert.equal(isKept, found[when], `${when}: the browser's own search`);
+    around.escape();
+  };
+  open('D:/dev/shop/review.md');
+  await settled();
+  await pressFind('opened');
+  around.press(feed, { takesFocus: false });
+  await pressFind('the feed pressed');
+  around.press(panel.querySelector('.fv-markdown'), { takesFocus: false });
+  await pressFind('the document pressed');
+  box.focus();
+  await pressFind('writing');
+  box.blur();
+  await pressFind('no more writing');
+  await press(panel, '.panel-close');
+  await pressFind('closed');
+
+  assert.deepEqual(found, { opened: true, 'the feed pressed': false, 'the document pressed': true, writing: false, 'no more writing': true, closed: false });
+});
+
+test('Ctrl+F pressed in a page finds in that page, F3 goes on to the next match, and the keys of the page stay its own', async () => {
+  serveTexts({});
+  const { panel, open } = filePanel();
+  open('D:/dev/shop/docs/report.html');
+  await settled();
+  const light = highlighting();
+  const page = await loadedPage(panel, '<p>Ten a second</p><p>Ten more</p>', { ResizeObserver: noResizes, ...light });
+  // laid out by nobody, as the page around it
+  Object.assign(Reflect.get(page.defaultView ?? {}, 'Element').prototype, { scrollIntoView: noScroll });
+  Object.assign(Reflect.get(page.defaultView ?? {}, 'Range').prototype, { getBoundingClientRect: () => new window.DOMRect() });
+
+  const isOther = await pressCtrl('g', page);
+  const isKept = await pressCtrl('f', page);
+  const { type, says, isOpen } = finding(panel);
+  const opened = isOpen();
+  await type('ten');
+  const first = says();
+  page.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'F3', bubbles: true, cancelable: true }));
+  await settled();
+
+  assert.deepEqual([isOther, isKept, opened, litIn(light), first, says()], [false, true, true, ['Ten', 'Ten'], '1 of 2', '2 of 2']);
+});
+
+test('With two documents side by side Ctrl+F finds in the one pressed last, and the search over the other closes', async () => {
+  const { panel, link } = await reviewOpen();
+  await link('limits');
+  await press(panel, '.panel-pair');
+  await pressCtrl('f');
+  const code = finding(panel, 'limits.ts');
+  await code.type('rate');
+  const overCode = { code: code.isOpen(), lit: litIn() };
+
+  const document = panel.querySelector('.fv-markdown');
+  around.press(document, { takesFocus: false });
+  await pressCtrl('f');
+  const review = finding(panel, 'review.md');
+  await review.type('clock');
+
+  assert.deepEqual([overCode, { code: code.isOpen(), review: review.isOpen(), lit: litIn() }], [{ code: true, lit: ['rate'] }, { code: false, review: true, lit: ['clock'] }]);
+});
+
+test('The matches stay lit, the same one come to, as long lines are wrapped: the text is in other pieces then', async (t) => {
+  serveTexts({ 'D:/dev/x/build.log': `${'one step more\n'.repeat(400)}needle one\n${'one step more\n'.repeat(400)}needle two\n` });
+  const { panel, open } = filePanel();
+  open('D:/dev/x/build.log');
+  await settled();
+  Object.defineProperty(bodyOf(panel), 'clientHeight', { value: 240 });
+  await press(panel, '.panel-find');
+  const { type, says } = finding(panel);
+  await type('needle');
+  panel.querySelector('.find-bar input')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settled();
+
+  await press(panel, '.panel-wrap');
+
+  assert.deepEqual([litIn(), litCurrent(), says()], [['needle', 'needle'], ['needle'], '2 of 2']);
+});
+
+test('A match far along a line that is not wrapped is scrolled to sideways; for the next one, at its beginning, the line is scrolled back', async () => {
+  const far = 'x'.repeat(200);
+  serveTexts({ 'D:/dev/x/build.log': `${far} needle\nneedle\n` });
+  const { panel, open } = filePanel();
+  open('D:/dev/x/build.log');
+  await settled();
+  const body = bodyOf(panel);
+  // jsdom has no layout: a letter is 10px wide, a view 600
+  Object.defineProperties(body, { clientWidth: { value: 600 }, scrollWidth: { value: 2070 } });
+  body.getBoundingClientRect = () => new window.DOMRect(0, 0, 600, 400);
+  window.Range.prototype.getBoundingClientRect = function () {
+    const before = this.startContainer.textContent?.slice(0, this.startOffset).split('\n').at(-1) ?? '';
+    return new window.DOMRect(before.length * 10 - body.scrollLeft, 0, 60, 15);
+  };
+  await press(panel, '.panel-find');
+
+  await finding(panel).type('needle');
+  const atFar = body.scrollLeft;
+  await press(panel, '.find-next');
+
+  assert.deepEqual([atFar, body.scrollLeft], [1740, 0]);
+});
+
+test('Over a page that the browser lets nobody read, its scripts off, the button to find goes once that is known', async () => {
+  const { panel, open } = filePanel();
+  open('D:/dev/shop/docs/report.html');
+  await settled();
+  const isOffered = () => panel.querySelector('.panel-find:not([hidden])') !== null;
+  const loading = isOffered();
+  const frame = panel.querySelector('.panel-body iframe');
+  assert.ok(frame);
+  Object.defineProperty(frame, 'contentWindow', { get: () => { throw new Error('a page of another origin'); } });
+
+  frame.dispatchEvent(new window.Event('load'));
+  await settled();
+
+  assert.deepEqual([loading, isOffered()], [true, false]);
+});
+
+// To measure where a match is in a log of 5 MB takes a browser a millisecond, and a letter is in it 300 000 times
+test('In a long log read to its end the match to begin with is found at once: not each one before it is measured', async () => {
+  serveTexts({ 'D:/dev/x/build.log': 'one more step\n'.repeat(2000) });
+  const { panel, open } = filePanel();
+  open('D:/dev/x/build.log');
+  await settled();
+  const body = bodyOf(panel);
+  body.getBoundingClientRect = () => new window.DOMRect(0, 0, 600, 400);
+  let measured = 0;
+  window.Range.prototype.getBoundingClientRect = function () {
+    measured += 1;
+    const line = (this.startContainer.textContent?.slice(0, this.startOffset).split('\n').length ?? 0) - 1;
+    return new window.DOMRect(0, line * 20 - body.scrollTop, 40, 20);
+  };
+  body.scrollTop = 1500 * 20;
+  await press(panel, '.panel-find');
+
+  await finding(panel).type('step');
+
+  assert.equal(finding(panel).says(), '1501 of 2000');
+  assert.ok(measured < 50, `${measured} measured`);
+});
+
+test('Over a file being edited Ctrl+F opens the search of its editor, though the cursor is not in the text', async () => {
+  serveTexts({ 'D:/dev/x/app.ts': 'export {};\n' });
+  const { panel, open } = filePanel();
+  open('D:/dev/x/app.ts');
+  await settled();
+  await press(panel, '.panel-edit');
+  for (let turn = 0; turn < 100 && panel.querySelector('.cm-editor') === null; turn += 1) await settled();
+
+  const isKept = await pressCtrl('f');
+
+  assert.deepEqual([isKept, panel.querySelector('.cm-search') !== null, finding(panel).isOpen()], [true, true, false]);
+});
+
+test('The matches stay lit as the paths in a document become links, which the viewer is asked about first', async () => {
+  serveTexts({ 'D:/papers/brief.md': 'See src/limits.ts for the limits.\n' });
+  const texts = globalThis.fetch;
+  /** @type {() => void} */
+  let answer = () => undefined;
+  const asked = new Promise((done) => (answer = () => done(undefined)));
+  globalThis.fetch = async (address, init) => {
+    if (address !== '/api/paths/in-document') return texts(address, init);
+    await asked;
+    return Response.json({ files: [{ path: 'src/limits.ts', file: 'D:/dev/shop/src/limits.ts' }] });
+  };
+  const panel = await openedAt('D:/papers/brief.md');
+  await press(panel, '.panel-find');
+  await finding(panel).type('limits');
+
+  answer();
+  await settled();
+
+  assert.equal(panel.querySelector('.panel-body a.file-link')?.textContent, 'src/limits.ts');
+  assert.deepEqual([litIn(), litCurrent()], [['limits', 'limits'], ['limits']]);
+});

@@ -136,6 +136,7 @@ The rest is in `public/view/`:
 - **Around the feed**: `heads.js` chooses the buttons over it, `session-header.js` draws them. `outline-view.js` is the outline, `session-desk.js` the desk in it (`notes-store.js`, `pins-store.js`), `work-trees-view.js` the branches.
 - **The sidebar and the tabs**: `sidebar.js` shows one of two lists, `herdr-sidebar.js` or `session-list.js`. `tab-bar.js` has the tabs over the feed, `tab-switcher.js` is for Ctrl+Tab.
 - **The side panel**: `file-panel.js`, with `panel-trail.js` for what it shows, over what, and where Back leads. `panel-leaf.js` is what each step is shown on. `shown-file.js`, `project-view.js`, `changes-view.js`, `shown-change.js` and `note-panel.js` draw what is in it.
+  The search in a file is `find-bar.js`, over what `searched-document.js` has of the document drawn; the editor and the comparison have CodeMirror's.
   A file linked over a fragment is shown at the line that `placeOfQuoted` of `public/model/quoted-place.js` finds.
   A file's change is compared by `diff-editor.js` (`createDiffEditor`), loaded with the first one: `diff-changes.js` finds the differences, `diff-columns.js` sets the versions side by side.
   Whose the lines are `file-blame.js` puts beside a file, and `change-blame.js` beside both versions of a changed one, where `diff-blame.js` draws it. What stands there, and the commit behind it, is `blame-runs.js` for both.

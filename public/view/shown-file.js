@@ -1,8 +1,8 @@
 // @ts-check
 // The file in the side panel's body: drawn by file-views by what it is, or its text edited in its place (file-editor.js),
 // with the buttons for how it shows — its source or the document, a page's scripts, a document's own colours, long lines
-// wrapped, who last changed each line — and the one that copies its text. One file at a time: what comes late — file-views
-// itself, a text, a blame — is for the file asked for last, or for none.
+// wrapped, who last changed each line — the search in it (find-bar.js), and the one that copies its text. One file at a time:
+// what comes late — file-views itself, a text, a blame — is for the file asked for last, or for none.
 import { videoTypeOfPath } from '../model/file-ref.js';
 import { folderAddress } from '../model/folder-address.js';
 import { pressedAddressTold } from '../model/page-link.js';
@@ -16,12 +16,14 @@ import { createFileBlame } from './file-blame.js';
 import { createFileEditor } from './file-editor.js';
 import { atLine, linkFileRefs, linkRelativeRefs, markFileLink, pageLinkTarget } from './file-links.js';
 import { wrapFileLines } from './file-wrap.js';
+import { createFindBar, isFindKey } from './find-bar.js';
 import { icon } from './icons.js';
 import { keepPlace } from './keep-place.js';
 import { callsListeners, onFileLinkPressed } from './page-presses.js';
 import { panelButton } from './panel-button.js';
 import { readFile } from './read-file.js';
 import { recall, remember } from './remembered.js';
+import { searchedBy, textFinder } from './searched-document.js';
 import { createVideoPlayer } from './video-player.js';
 
 /**
@@ -38,6 +40,7 @@ import { createVideoPlayer } from './video-player.js';
  * @property {readonly HTMLElement[]} looks — the buttons for how it shows, for the panel's head: out of sight while there
  *   is no file for them
  * @property {HTMLElement} copy — the button that copies its text
+ * @property {HTMLElement} over — what comes up over it: the search in it
  * @property {readonly HTMLElement[]} under — what comes up under it: a name a finger selected, the commit behind a line
  * @property {(step: FileStep) => void} show — as it was left; with no place to show it from, from its line or its beginning
  * @property {() => void} reload — read and drawn again
@@ -46,6 +49,8 @@ import { createVideoPlayer } from './video-player.js';
  *   while its text is edited
  * @property {() => void} remakeEditor — a markdown file being edited made anew in the notes' editor chosen now, its text
  *   kept
+ * @property {(event: KeyboardEvent) => boolean} hears — a key pressed over it: whether it was for the search in it
+ * @property {() => void} closeFind
  */
 
 /**
@@ -72,6 +77,8 @@ const coloursKeys = { pdf: 'viewer.pdfColours', docx: 'viewer.docxColours' };
  * @param {HTMLElement} parts.body — the panel's, which scrolls the file
  * @param {(message: string) => void} parts.say — a word to the reader, over the file
  * @param {(path: string) => void} parts.onFolder — the file turned out to be a folder
+ * @param {() => void} parts.onFind — the search in it is about to open
+ * @param {() => void} parts.onFindDone — the search is closed: the cursor, which was in it, goes to the file
  * @param {(target: FileTarget) => void} parts.onLink — a link to a file pressed in an HTML page
  * @param {import('./file-editor.js').OnName} parts.onName — a name in the code, or in the text edited, gone from
  * @param {(as: { isText: boolean, isEdited: boolean }) => void} parts.onDress — known what the file is, and as what it
@@ -84,7 +91,7 @@ const coloursKeys = { pdf: 'viewer.pdfColours', docx: 'viewer.docxColours' };
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {ShownFile}
  */
-export function createShownFile({ body, say, onFolder, onLink, onName, onDress, onPlaced, markdownEditor, notesEngine, edited }, overlays) {
+export function createShownFile({ body, say, onFolder, onFind, onFindDone, onLink, onName, onDress, onPlaced, markdownEditor, notesEngine, edited }, overlays) {
   // a document drawn, or its text: one button, showing and named for the view it switches to
   const viewButton = panelButton('file-code', 'Show the source', 'panel-view-toggle');
   // a page's scripts: off until asked
@@ -101,9 +108,11 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
   blame.setAttribute('aria-label', 'Blame');
   // the file's text copied — the text edited, while it is edited here
   const copy = panelButton('copy', "Copy the file's text", 'panel-copy');
+  const finding = createFindBar({ onOpen: onFind, onDone: onFindDone }, overlays);
   const looks = [scripts, dim, viewButton, edit, wrap, blame];
   const undress = () => {
     for (const button of [...looks, copy]) button.hidden = true;
+    finding.offer(false);
   };
   undress();
 
@@ -133,6 +142,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
     isWrapped = !isWrapped;
     drawing.unwrap?.();
     drawing.unwrap = isWrapped ? wrapFileLines(body, file) : undefined;
+    void finding.relight();
     showWrap();
     remember(wrapKey, isWrapped ? 'on' : '');
   });
@@ -252,7 +262,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
     // paths in the document's text open in the panel too: whole ones, and those from a folder it does not tell
     decorate(page) {
       linkFileRefs(page);
-      void linkRelativeRefs(page, target.path).catch((error) => console.warn("A document's paths were not linked", error));
+      void linkRelativeRefs(page, target.path).then(finding.relight, (error) => console.warn("A document's paths were not linked", error));
     },
     text(path) {
       const pending = reading ?? host.text(path);
@@ -288,6 +298,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
 
   /** What was drawn let go of: what still comes for it is for no one. */
   const release = () => {
+    finding.over(undefined);
     drawing.unwrap?.();
     drawing.letGoOfPlace?.();
     drawing.view?.dispose();
@@ -326,6 +337,8 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
     scripts.title = runsScripts ? "Stop the page's scripts" : "Run the page's scripts — in a sandbox, out of reach of this page";
     coloured = kind === 'pdf' || kind === 'docx' ? kind : undefined;
     showColours();
+    // a page that runs its scripts is out of reach, and cannot be read
+    finding.offer(!isEdited && kind !== 'image' && kind !== 'video' && !(kind === 'html' && mode === 'document' && runsScripts));
     onDress({ isText, isEdited });
   };
 
@@ -358,7 +371,7 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
     const reading = quoted === undefined ? undefined : host.text(linked.path);
     if (reading !== undefined) body.replaceChildren(h('div', { className: 'panel-message', text: 'Loading…' }));
     void Promise.all([fileViews(), reading]).then(
-      ([{ hasSource, kindOfPath, renderFile }, read]) => {
+      ([{ domFinder, hasSource, kindOfPath, queryPattern, renderFile }, read]) => {
         if (drawing !== mine) return;
         const target = quoted !== undefined && read?.ok ? aimAtQuoted(linked, quoted, read.text) : linked;
         const kind = videoTypeOfPath(target.path) === undefined ? kindOfPath(target.path) : 'video';
@@ -367,10 +380,11 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
         // on a touch screen a page's frame grows as tall as the page and the panel scrolls it: an iPhone scrolls no
         // frame in the sheet, the swipe going to the session behind it
         const frames = isByTouch() ? 'grow' : 'scroll';
-        /** @param {import('file-views').PageScroll} [scroll] */
-        const ready = (scroll) => {
+        /** @param {import('file-views').DocumentView} [page] */
+        const ready = (page) => {
           if (drawing !== mine) return;
-          mine.place = () => ({ view, scrollTop: scroll?.get() ?? body.scrollTop });
+          const scroll = page?.scroll ?? { get: () => body.scrollTop, set: (/** @type {number} */ top) => void (body.scrollTop = top) };
+          mine.place = () => ({ view, scrollTop: scroll.get() });
           const isCode = body.querySelector('.fv-text > .fv-code') !== null;
           wrap.hidden = !isCode;
           blame.hidden = !isCode;
@@ -378,9 +392,12 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
           if (isCode && recall(blameKey) === 'on') void showBlame(target);
           if (isCode && isWrapped) mine.unwrap = wrapFileLines(body, target);
           if (kind === 'markdown' && view === 'document') mine.letGoOfPlace = keepPlace(window, body);
-          if (scrollTop === undefined) return;
-          if (scroll) scroll.set(scrollTop);
-          else body.scrollTop = scrollTop;
+          if (scrollTop !== undefined) scroll.set(scrollTop);
+          const text = body.querySelector('.fv-code > code, .fv-markdown, .fv-docx');
+          const finder = page?.finder ?? (text === null ? undefined : textFinder(domFinder, { text, scroller: body }));
+          // a picture has no words, and a page may be one that the browser lets nobody read
+          if (finder === undefined) finding.offer(false);
+          else finding.over(searchedBy({ finder, queryPattern, root: page?.keys?.document.documentElement ?? body, scroll }));
         };
         body.scrollTop = 0;
         if (kind === 'video') {
@@ -394,12 +411,16 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
         mine.view = drawn;
         if (kind === 'image') body.querySelector('img')?.addEventListener('load', () => ready(), { once: true });
         void drawn.document.then((page) => {
-          if (page) ready(page.scroll);
+          if (page) ready(page);
           const inPage = page?.keys?.document.defaultView ?? undefined;
           if (inPage === undefined) return;
           onFileLinkPressed(inPage, followAddress);
           // where its reader goes in it must be heard of: led back to where they were before, they would lose their place
           if (callsListeners(inPage)) mine.letGoOfPlace = keepPlace(inPage);
+          // its keys are heard there alone
+          inPage.addEventListener('keydown', (event) => {
+            if (drawing === mine && finding.hears(event)) event.preventDefault();
+          });
         });
       },
       () => {
@@ -451,8 +472,9 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
   });
 
   return {
-    looks,
+    looks: [finding.button, ...looks],
     copy,
+    over: finding.element,
     under: [names.bar, blameBeside.card],
     show({ target, place, isEdited: wasEdited = false, runsScripts: ranScripts = false }) {
       file = target;
@@ -470,6 +492,8 @@ export function createShownFile({ body, say, onFolder, onLink, onName, onDress, 
     },
     reader: () => ({ place: drawing.place?.(), isEdited, runsScripts }),
     remakeEditor: () => void editor.remake(),
+    hears: (event) => (isEdited ? isFindKey(event) && editor.find() : finding.hears(event)),
+    closeFind: finding.close,
   };
 }
 

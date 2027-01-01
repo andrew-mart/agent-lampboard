@@ -28,6 +28,7 @@ import { createShownFile } from './shown-file.js';
  * What a press on a leaf asks of the panel.
  * @typedef {object} LeafPresses
  * @property {(target: FileTarget) => void} onLink — a link to a file in what the leaf shows
+ * @property {() => void} onFind — the search in the file is about to open
  * @property {(path: string) => void} onFolder — no press: the file turned out to be a folder
  * @property {(target: FileTarget) => void} onPlaced — no press either: the line where the fragment quoted under the link is in the file
  * @property {import('./file-editor.js').OnName} onName — a name in the code gone from
@@ -118,10 +119,17 @@ export function createPanelLeaf(parts, presses, overlays) {
     note.hidden = false;
   };
   const body = h('div', { className: 'panel-body' });
+  const focus = () => {
+    body.tabIndex = -1;
+    body.addEventListener('blur', () => body.removeAttribute('tabindex'), { once: true });
+    body.focus({ preventScroll: true });
+  };
   const file = createShownFile({
     body,
     say,
     onFolder: presses.onFolder,
+    onFind: presses.onFind,
+    onFindDone: focus,
     onLink: presses.onLink,
     onName: presses.onName,
     onDress({ isText, isEdited }) {
@@ -166,7 +174,7 @@ export function createPanelLeaf(parts, presses, overlays) {
     h('div', { className: 'panel-grip', attrs: { 'aria-hidden': 'true' } }),
     h('header', { className: 'panel-head' }, [treeToggle, back, title, tools, pairToggle, putAway, whole, close]),
   ]);
-  const element = h('div', { className: 'panel-main' }, [top, note, computer.silence, body, ...file.under]);
+  const element = h('div', { className: 'panel-main' }, [top, note, computer.silence, file.over, body, ...file.under]);
 
   /** What it shows. @type {Step | undefined} */
   let step;
@@ -342,11 +350,10 @@ export function createPanelLeaf(parts, presses, overlays) {
      * The cursor goes to what it shows, for the keys to scroll that and Esc to be heard: a page in a frame keeps its keys. No
      * press puts it there, it takes the cursor this once.
      */
-    focus() {
-      body.tabIndex = -1;
-      body.addEventListener('blur', () => body.removeAttribute('tabindex'), { once: true });
-      body.focus({ preventScroll: true });
-    },
+    focus,
+    /** A key pressed over it: whether it was for the search in the file. @param {KeyboardEvent} event */
+    hears: (event) => step?.kind === 'file' && file.hears(event),
+    closeFind: file.closeFind,
     /** A list was read again: its title and summary with it, if it is the one shown. @param {{ element: HTMLElement }} list */
     listRead(list) {
       if ((step?.kind === 'list' || step?.kind === 'note') && isOf(list)) drawTitle(step.list);

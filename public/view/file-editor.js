@@ -117,9 +117,9 @@ const saveRefusals = {
  * @param {{ makeEditor: MakeEditor, onName: OnName, notesEngine: NotesEngine, files: EditedFiles }} deps — makeEditor:
  *   CodeMirror in the page, a stand-in in tests; onName: the name at the cursor looked up in the project; notesEngine:
  *   switched over a markdown file, the page makes it anew (remake)
- * @returns {{ element: HTMLElement, open: (target: FileTarget) => Promise<void>, leave: () => void, remake: () => Promise<void>, text: () => string | undefined }}
- *   — text: the text being edited, saved or not; none while no file is; remake: the markdown file being edited made anew
- *   in the notes' editor chosen now
+ * @returns {{ element: HTMLElement, open: (target: FileTarget) => Promise<void>, leave: () => void, remake: () => Promise<void>, find: () => boolean, text: () => string | undefined }}
+ *   — remake: the markdown file being edited made anew in the notes' editor chosen now; find: opens the editor's own search, and
+ *   says whether it has one; text: the text being edited, saved or not; none while no file is
  */
 export function createFileEditor({ makeEditor, onName, notesEngine, files }) {
   const save = h('button', { className: 'code-edit-save', text: 'Save', title: 'Save (Ctrl+S)', attrs: { type: 'button' } });
@@ -321,7 +321,13 @@ export function createFileEditor({ makeEditor, onName, notesEngine, files }) {
   save.addEventListener('click', () => void saveNow());
   undo.addEventListener('click', () => editing?.words.editor()?.undo());
   redo.addEventListener('click', () => editing?.words.editor()?.redo());
-  find.addEventListener('click', () => editing?.words.editor()?.search());
+  const findInText = () => {
+    const editor = editing?.words.editor();
+    if (editor?.tools !== 'code') return false;
+    editor.search();
+    return true;
+  };
+  find.addEventListener('click', findInText);
   /** @param {NameIntent} intent */
   const lookUp = (intent) => {
     if (editing === undefined) return;
@@ -337,7 +343,7 @@ export function createFileEditor({ makeEditor, onName, notesEngine, files }) {
   implementations.addEventListener('click', () => lookUp('implementations'));
   uses.addEventListener('click', () => lookUp('uses'));
   notesSwitch.addEventListener('click', () => notesEngine.switch());
-  return { element, open, leave, remake, text: () => editing?.words.now() };
+  return { element, open, leave, remake, find: findInText, text: () => editing?.words.now() };
 }
 
 /**

@@ -3,7 +3,7 @@
 // them (note-editor-cm.js, note-editor-blocks.js) — for the file panel's editor (file-editor.js): saved as files are,
 // by Save or Ctrl+S, not as a note is, a second after the typing stops — the session may be writing the file too. It
 // looks as a note open in the side panel does.
-import { h } from './dom.js';
+import { h, isCtrlWith } from './dom.js';
 import { emptyNoteSays } from './note-editor.js';
 
 /**
@@ -19,7 +19,7 @@ export async function mountMarkdownFileEditor(host, { text, onChange, onSave }, 
   const box = h('div', { className: 'note-editor markdown-file' }, [place]);
   // Ctrl+S saves, as it does in the code editor. It is heard in the box: the host stays, and has the next file's editor in it
   box.addEventListener('keydown', (event) => {
-    if (!isCtrlS(event)) return;
+    if (!isCtrlWith(event, 's')) return;
     event.preventDefault();
     onSave();
   });
@@ -36,14 +36,4 @@ export async function mountMarkdownFileEditor(host, { text, onChange, onSave }, 
     focus: mounted.focus,
     dispose: mounted.dispose,
   };
-}
-
-/**
- * Whether a key is Ctrl+S, ⌘S on a Mac: by the letter it writes, as the browser's own keys go, or, under a layout with other
- * letters than Latin ones, by its place: Ctrl+Ы. AltGr, which writes one more letter, comes as Ctrl and Alt on Windows.
- * @param {KeyboardEvent} event
- */
-function isCtrlS({ ctrlKey, metaKey, altKey, key, code }) {
-  if (altKey || !(ctrlKey || metaKey)) return false;
-  return key.toLowerCase() === 's' || (code === 'KeyS' && !/^[a-z]$/i.test(key));
 }

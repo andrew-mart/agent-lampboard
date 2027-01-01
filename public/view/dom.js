@@ -73,6 +73,18 @@ export function isEnterMeant({ key, keyCode, isComposing, repeat }) {
   return key === 'Enter' && !repeat && (isComposing ? keyCode === 13 : keyCode !== 229);
 }
 
+/**
+ * Whether a key is Ctrl and a letter, ⌘ and it on a Mac: by the letter it writes, as the browser's own keys go, or, under a layout
+ * with other letters than Latin ones, by its place: Ctrl+Ы is Ctrl+S. AltGr, which writes one more letter, comes as Ctrl and Alt on
+ * Windows.
+ * @param {Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'key' | 'code'>} event
+ * @param {string} letter — a small Latin one
+ */
+export function isCtrlWith({ ctrlKey, metaKey, altKey, key, code }, letter) {
+  if (altKey || !(ctrlKey || metaKey)) return false;
+  return key.toLowerCase() === letter || (code === `Key${letter.toUpperCase()}` && !/^[a-z]$/i.test(key));
+}
+
 /** Whether the page shows its dark theme: the one chosen, or else the system's. */
 export function isDark() {
   const { theme } = document.documentElement.dataset;

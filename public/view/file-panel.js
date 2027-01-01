@@ -10,7 +10,7 @@ import { goalsOf, onlyGoal } from '../model/name-lookup.js';
 import { samePath } from '../model/paths.js';
 import { folderOrderOf } from '../model/project.js';
 import { createChangesView } from './changes-view.js';
-import { h, isNarrow } from './dom.js';
+import { h, isField, isNarrow } from './dom.js';
 import { watchPullDown } from './edge-swipe.js';
 import { createEditedFiles } from './file-editor.js';
 import { createLinksView } from './links-view.js';
@@ -249,6 +249,8 @@ export function createFilePanel(parts, overlays) {
     }, {
       onLink: (target) => followFrom(leaf, target),
       onFolder: (path) => go(trail.instead, filesOf(path)),
+      // the browser lights what one search has found: that of another leaf closes
+      onFind: () => leaves.filter((other) => other !== leaf).forEach((other) => other.closeFind()),
       onPlaced: (target) => trail.aim(target, leaf.visit()),
       onName: (intent, place) => void findName(leaf, intent, place),
       onLinks: (path) => showLinks(leaf, path),
@@ -314,6 +316,23 @@ export function createFilePanel(parts, overlays) {
     });
   leavesElement.append(...leaves.map((leaf) => leaf.element), between);
   panel.replaceChildren(edge(panelWidth, 320, 'of-one'), edge(pairWidth, 2 * narrowestLeaf, 'of-pair'), side, besideFiles(sideWidth, 'of-panel'), besideFiles(windowSideWidth, 'of-window'), leavesElement);
+
+  /** The leaf that its reader is at: pressed last, or opened. None once they have pressed elsewhere on the page. */
+  /** @type {PanelLeaf | undefined} */
+  let pressed;
+  const leafOf = (/** @type {EventTarget | null} */ target) => leaves.find((leaf) => target instanceof window.Node && leaf.element.contains(target));
+  document.addEventListener('pointerdown', ({ target }) => {
+    pressed = target instanceof window.Node && panel.contains(target) ? (leafOf(target) ?? leaves[0]) : undefined;
+  }, { capture: true });
+  /** The leaf that a key is for: the one with the cursor in it, or the one its reader is at, unless they are writing elsewhere. */
+  const leafRead = () => {
+    const cursor = document.activeElement;
+    return leafOf(cursor) ?? (cursor !== null && isField(cursor) ? undefined : pressed);
+  };
+  // the browser would look through all of the page, and neither through a page in a frame nor through a PDF's pages not drawn yet
+  document.addEventListener('keydown', (event) => {
+    if (!event.defaultPrevented && leafRead()?.hears(event) === true) event.preventDefault();
+  });
 
   /** The project's files shown last: shown again as they were left for the same project. */
   /** @type {ProjectFiles | undefined} */
@@ -381,6 +400,7 @@ export function createFilePanel(parts, overlays) {
     // no way back while something it opened is there: it would take that away
     beneath?.stand({ behind: [], under: undefined, isPaired, tree, isWhole: undefined, actions: under?.kind === 'list' || under?.kind === 'note' ? under.list.actions : undefined });
     for (const leaf of leaves) leaf.element.classList.toggle('under', leaf === beneath);
+    if (isAnother) pressed = top;
     onDocs();
   };
   /**

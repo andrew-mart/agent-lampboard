@@ -9440,6 +9440,81 @@ a.file-link:hover {
   color: var(--text-2);
 }
 
+/* Finding in the document (find-bar.js): a row between the panel's head and the document, which stays where it is as that is scrolled */
+.find-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.find-bar[hidden] {
+  display: none;
+}
+
+.find-field {
+  flex: 1;
+  min-width: 0;
+  max-width: 460px;
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  outline: none;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px var(--font-ui);
+}
+
+.find-field:focus {
+  border-color: var(--accent);
+}
+
+.find-status {
+  flex: none;
+  min-width: 5.5em;
+  padding: 0 6px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.find-previous svg {
+  transform: rotate(180deg);
+}
+
+.find-bar .icon-button[disabled] {
+  background: none;
+  opacity: 0.35;
+  cursor: default;
+}
+
+.find-close {
+  margin-left: auto;
+}
+
+.panel-find[aria-expanded="true"] {
+  color: var(--accent);
+}
+
+/* A PDF's words are on a canvas, and what lights them lies over it. Multiplied, it colours the page around the words and leaves them
+   as black as they are, or as white in the dark theme, where the page is inverted */
+.find-bar:not([hidden]) ~ .panel-body .fv-pdf-page .textLayer {
+  mix-blend-mode: multiply;
+}
+
+.find-bar:not([hidden]) ~ .panel-body .fv-pdf-page .textLayer span::highlight(fv-find) {
+  background-color: #ffe25a;
+}
+
+.find-bar:not([hidden]) ~ .panel-body .fv-pdf-page .textLayer span::highlight(fv-find-current) {
+  background-color: #ff9632;
+}
+
 /* The file panel's views (file-views) in the viewer's colours and fonts. */
 .panel-body {
   --fv-text: var(--text);
