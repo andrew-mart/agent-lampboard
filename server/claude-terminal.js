@@ -2,12 +2,12 @@
 // Claude Code in a herdr pane, as the page drives it.
 import { briefLooks, hasDrawn, isSameDrawn, settleOn, settleWhileChanging, startsDrawn, withoutStyles } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, hasPanelUnderEdge, isBoxCovered, readBtw, withBoxUncovered, withoutBoxUnderPanel } from './btw.js';
-import { choiceDialog, claudeBox } from './claude-dialog.js';
+import { choiceDialog, claudeBox, questionOverDraft } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { claudeKeeper } from './claude-stash.js';
 import { holdsQueued, inputBox, isBoxAtTheEdge, isBoxForShell, isBoxInPart, mayAskBehindDraft, plainScreen, shownInBox, tellsOfStash, textInBox } from './claude-screen.js';
 import { asTyped, backspacesFor, wordsOf } from './claude-typing.js';
-import { answerDialog, answerWhileShown, toldOf, typeAnswer } from './dialog-answer.js';
+import { answerDialog, answerWhileShown, sameAnswer, toldOf, typeAnswer } from './dialog-answer.js';
 import { byLetters, clearDraft, emptyBox, erase, erasedLooks, holdsAlone, isAtItsEnd, isEmpty, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy, openMenu } from './rewind.js';
 import { createStashes, questionBehindDraft, showQuestion } from './stash.js';
@@ -61,7 +61,12 @@ function claudeTerminal(pane, waitingSince) {
         return asked === undefined ? undefined : since(asked);
       },
     },
-    /** What the page is told of a question that waits behind a draft. */
+    /** A question that waits for a draft to be gone, as it stands over that. @param {string} screen */
+    overDraft(screen) {
+      const asked = questionOverDraft(screen);
+      return asked && since(asked);
+    },
+    /** What the page is told of one that is out of view behind the draft. */
     behindDraft: since(questionBehindDraft('Claude Code')),
   };
 }
@@ -99,7 +104,7 @@ export function claudeSessions({ stashKey }) {
         const screen = await terminal.read();
         if (screen !== undefined) stash.look(screen);
         const isBehind = status === 'waiting' && mayAskBehindDraft(screen ?? '');
-        const dialog = terminal.box.dialogOf(screen ?? '') ?? (isBehind ? terminal.behindDraft : undefined);
+        const dialog = terminal.box.dialogOf(screen ?? '') ?? (isBehind ? terminal.overDraft(screen ?? '') ?? terminal.behindDraft : undefined);
         // its queue is in its transcript, and shows in the page's feed
         return { status, dialog, queued: [], draftKey: stash.keyBack(), waitsForTyping: stash.isWaiting() };
       },
@@ -305,16 +310,37 @@ async function takeBackQueue(terminal, { sent, queue }) {
 }
 
 /**
- * An answer to what Claude Code asks, or to that one of its waits behind a draft. The rewind's confirmation answered so — /rewind typed in
- * the page's box — the message Claude Code puts back into its box goes to the page's, taken out of the terminal's, as a rewind from the
- * page gives it.
+ * An answer to what Claude Code asks. What waits for a draft to be gone is shown in the place of the box before, the draft put by.
  * @param {ClaudeTerminal} terminal
  * @param {import('../public/model/dialog.js').DialogAnswer} answer
  * @param {import('./composer.js').RewindMenu} menu
  * @returns {Promise<import('./composer.js').AnswerOutcome>}
  */
 async function answerClaude(terminal, answer, menu) {
-  if (answer.dialog === toldOf(terminal.behindDraft).id) return showQuestion(terminal, { isWaiting: mayAskBehindDraft });
+  const show = () => showQuestion(terminal, { isWaiting: mayAskBehindDraft });
+  if (answer.dialog === toldOf(terminal.behindDraft).id) return show();
+  const seen = await terminal.read();
+  const told = terminal.overDraft(seen ?? '');
+  if (told === undefined) return answerShown(terminal, answer, { menu, seen });
+  if (toldOf(told).id !== answer.dialog) return { ok: false, error: 'no-dialog' };
+  const shown = await show();
+  if (!shown.ok) return shown;
+  const open = await settleOn(terminal, (screen) => terminal.box.dialogOf(screen) !== undefined);
+  const now = open === undefined ? undefined : terminal.box.dialogOf(open);
+  const again = now && sameAnswer(answer, { told, now });
+  return again === undefined ? { ok: false, error: 'no-dialog' } : answerShown(terminal, again, { menu, seen: open });
+}
+
+/**
+ * An answer to what Claude Code asks in the place of its box. The rewind's confirmation answered so — /rewind typed in
+ * the page's box — the message Claude Code puts back into its box goes to the page's, taken out of the terminal's, as a rewind from the
+ * page gives it.
+ * @param {ClaudeTerminal} terminal
+ * @param {import('../public/model/dialog.js').DialogAnswer} answer
+ * @param {{ menu: import('./composer.js').RewindMenu, seen: string | undefined }} look — seen: the screen as it was looked at just now
+ * @returns {Promise<import('./composer.js').AnswerOutcome>}
+ */
+async function answerShown(terminal, answer, { menu, seen }) {
   return answerWhileShown(terminal, answer, async (typing) => {
     const { screen, option } = typing;
     const putBackBy = messagePutBackBy(screen, option?.number);
@@ -327,5 +353,5 @@ async function answerClaude(terminal, answer, menu) {
     // Claude Code writes a summary into the transcript, so there is no rewind to note
     const outcome = putBackBy === 'summarize-from' ? typed : { ...typed, rewind: message.rewind };
     return (await clearBox(terminal)) ? { ...outcome, prompt: message.prompt } : outcome;
-  });
+  }, { seen });
 }

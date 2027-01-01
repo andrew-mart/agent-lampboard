@@ -358,12 +358,27 @@ const linesBetween = 4;
  * @param {string} screen
  */
 export function mayAskBehindDraft(screen) {
-  const shown = shownInBox(screen);
-  if (shown === undefined || (shown === '' && !isBoxCutAbove(screen))) return false;
+  return topOfDraft(screen) === 0 || linesOverDraft(screen) !== undefined;
+}
+
+/**
+ * What stands over a draft in the box that something asked waits for, down to the words that say so. The question comes last there.
+ * @param {string} screen
+ * @returns {readonly string[] | undefined} — none: nothing waits, or what is over the box is out of view
+ */
+export function linesOverDraft(screen) {
   const lines = screen.split('\n');
-  const rules = lastRules(lines);
-  const top = rules.length === 2 || isBoxAtTheEdge(screen) ? (rules[0] ?? 0) : 0;
-  return top === 0 || waitsForDraft.test(joined(lines.slice(Math.max(0, top - linesBetween), top)));
+  const top = topOfDraft(screen) ?? 0;
+  const at = lines.findLastIndex((_, at) => at < top && at >= top - linesBetween && waitsForDraft.test(joined(lines.slice(at, top))));
+  return at === -1 ? undefined : lines.slice(0, at);
+}
+
+/** Where the rule over a draft in the box is, 0 if that is out of view; none: there is no draft. @param {string} screen */
+function topOfDraft(screen) {
+  const shown = shownInBox(screen);
+  if (shown === undefined || (shown === '' && !isBoxCutAbove(screen))) return undefined;
+  const rules = lastRules(screen.split('\n'));
+  return rules.length === 2 || isBoxAtTheEdge(screen) ? (rules[0] ?? 0) : 0;
 }
 
 /** A line that stands in a list for the rows the terminal has no room for, over those in view or under them. */

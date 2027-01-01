@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { choiceDialog, claudeBox } from '../server/claude-dialog.js';
+import { choiceDialog, claudeBox, questionOverDraft } from '../server/claude-dialog.js';
 import { factsOf } from '../test-support/dialogs.js';
 
 const rule = '─'.repeat(60);
@@ -181,6 +181,49 @@ test('choiceDialog_Should_ReadQuestionsInTabs_And_TheRowUnderAnswersThatGoesOn',
 // Where no cursor shows nobody knows what a digit would come to: it may be typed into one's own words
 test('Numbered answers with the cursor on none are not told of', () => {
   assert.equal(choiceDialog([rule, '  Ask · Beds', '', '  Which bed?', '    1. Sunny', '    2. Type something else', '', '  ↑/↓ to navigate · esc to cancel'].join('\n')), undefined);
+});
+
+// As Claude Code 2.1.358 draws them: over a draft there is no cursor, and other words in the place of the keys. The conversation may have a list
+// in the column of the answers
+const box = [rule, '❯ half a thought', rule, '  ⏵⏵ auto mode on (shift+tab to cycle)'];
+const asked = [
+  {
+    what: 'a question',
+    lines: [rule, '  Ask · Colour', '', '  Which colour do you prefer for the garden gate?', '  ❯ 1. Red', '       Warm and loud', '    2. Green', '       Goes with the hedge', '    3. Type something else', ''],
+    keys: '  ↑/↓ to navigate · enter to select · esc to cancel',
+    over: ['', '  Send or clear your message to answer · ctrl+s to stash', '                                        ◐ medium · /effort'],
+  },
+  {
+    what: 'one of several, of several answers',
+    lines: [rule, '  Ask  Sizes   Colour   Submit', '', '  Which sizes of pots?', '  ❯ 1. [✔] Small', '           For herbs', '    2. [ ] Large', '           For trees', '    3. [ ] Type something else', '       Next', ''],
+    keys: '  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel',
+    over: ['', '  Send or clear your message to answer · ctrl+s to stash', ''],
+  },
+  {
+    what: 'whether to run a command',
+    lines: [rule, ' Bash command', ' Download the list of seeds', '╌'.repeat(60), ' curl -s https://example.com -o seeds.html', '╌'.repeat(60), ' Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and don’t ask again for: curl *', '   3. No', ''],
+    keys: ' tab to amend · esc to cancel',
+    // a narrow terminal breaks the line
+    over: ['  Send or clear your message', '  to answer · ctrl+s to stash', ''],
+  },
+];
+const conversation = ['● The plan for today:', '    1. Mend the gate', '    2. Sow the herbs', ''];
+for (const { what, lines, keys, over } of asked) {
+  const overDraft = [...conversation, ...lines.map((line) => line.replace('❯', ' ')), ...over, ...box];
+
+  test(`What stands over a draft is told as it will be once that is gone: ${what}`, () => {
+    assert.deepEqual(questionOverDraft(overDraft.join('\n')), choiceDialog([...conversation, ...lines, keys].join('\n')));
+  });
+
+  test(`Nothing is told of what stands over a draft with its beginning out of view: ${what}`, () => {
+    assert.equal(questionOverDraft(overDraft.slice(conversation.length + 1).join('\n')), undefined);
+  });
+}
+
+test('A question that the conversation quotes stands over no draft', () => {
+  const quoted = ['● It looks so:', rule, '  Which colour do you prefer?', '    1. Red', '    2. Green', '', '  Send or clear your message to answer', '', '  And so it goes on', '  for some more lines', '  of the answer.', ''];
+
+  assert.equal(questionOverDraft([...quoted, ...box].join('\n')), undefined);
 });
 
 // What is asked may begin with a number as its answers do, and so may what is told of one: neither stands in the column of theirs

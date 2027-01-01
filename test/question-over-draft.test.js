@@ -10,17 +10,48 @@ import { showing, simulatedClaude, simulatedCodex, withoutKey } from '../test-su
  * @typedef {import('../test-support/simulated-agents.js').SimulatedAgent} SimulatedAgent
  */
 
-// A draft in the box has the keys, and what the agent asks waits till that is gone: Claude Code shows the question over the box, or a part of
-// it, or none of it over a tall draft; Codex keeps one that it asks as it works out of sight. The page tells that there is one, for its
-// reader to have it shown in the place of the box
+// A draft in the box has the keys, and what the agent asks waits till that is gone. Claude Code shows it over the box meanwhile, and so the page
+// has it to answer: the draft is in the way of the answer alone
 const rows = (/** @type {number} */ count) => Array.from({ length: count }, (_, at) => `Water bed ${at + 1}`).join('\n');
 const drafts = ['half a thought', '!npm test', rows(30)];
+const overDrafts = [
+  ...drafts.map((box) => ({ where: 'Claude Code', box, terminal: simulatedClaude({ shows: 'question', box }) })),
+  ...drafts.slice(0, 2).map((box) => ({ where: 'Claude Code on the terminal\'s own screen', box, terminal: simulatedClaude({ shows: 'question', box, isOnOwnScreen: true }) })),
+];
+for (const { where, box, terminal } of overDrafts) {
+  test(`${where}: a question over a draft is told with its answers, and answered at one press, the draft back after that: ${box.split('\n')[0]}`, async () => {
+    const composer = claudeIs('waiting')(terminal);
+    const asked = await dialogOf(composer);
+
+    const answered = await composer.answer(session, pressing(asked, 'Green'), async () => []);
+
+    assert.deepEqual([asked?.lines, asked?.options.map(({ label }) => label)], [['Which colour do you prefer?'], ['Red', 'Green', 'Type something.']]);
+    assert.deepEqual([answered, terminal.sent.slice(0, 2)], [{ ok: true }, ['ctrl+s', '2']]);
+    assert.deepEqual([terminal.box(), await toldKey(composer)], [box, undefined]);
+  });
+}
+
+for (const { what, name, words, keys } of [
+  { what: 'one\'s own words', name: 'Type something.', words: 'Teal', keys: ['3', 'Teal', 'enter'] },
+  { what: 'the way out of it', name: 'Cancel (Esc)', words: '', keys: ['esc'] },
+]) {
+  test(`Claude Code: a question over a draft takes ${what}`, async () => {
+    const terminal = simulatedClaude({ shows: 'question', box: 'half a thought' });
+    const composer = claudeIs('waiting')(terminal);
+
+    const answered = await composer.answer(session, pressing(await dialogOf(composer), name, words), async () => []);
+
+    assert.deepEqual([answered, terminal.sent.slice(0, 1 + keys.length), terminal.box()], [{ ok: true }, ['ctrl+s', ...keys], 'half a thought']);
+  });
+}
+
+// A tall draft on the terminal's own screen leaves nothing of the question in view, and Codex keeps one that it asks as it works out of sight.
+// The page tells that there is one, for its reader to have it shown in the place of the box
 /** @type {readonly { agent: string, box: string, terminal: SimulatedAgent, over: (agent: SimulatedAgent) => Composer, answers: readonly string[] }[]} */
-const behindDrafts = drafts.flatMap((box) => [
-  { agent: 'Claude Code', box, terminal: simulatedClaude({ shows: 'question', box }), over: claudeIs('waiting'), answers: ['Red', 'Green', 'Type something.'] },
-  { agent: 'Claude Code on the terminal\'s own screen', box, terminal: simulatedClaude({ shows: 'question', box, isOnOwnScreen: true }), over: claudeIs('waiting'), answers: ['Red', 'Green', 'Type something.'] },
-  ...codexes.map(([agent, codexIs]) => ({ agent, box, terminal: simulatedCodex({ box, isAtWork: true, asksLater: true }), over: codexIs('busy'), answers: ['The sunny one', 'The other'] })),
-]);
+const behindDrafts = [
+  { agent: 'Claude Code', box: rows(30), terminal: simulatedClaude({ shows: 'question', box: rows(30), isOnOwnScreen: true }), over: claudeIs('waiting'), answers: ['Red', 'Green', 'Type something.'] },
+  ...drafts.flatMap((box) => codexes.map(([agent, codexIs]) => ({ agent, box, terminal: simulatedCodex({ box, isAtWork: true, asksLater: true }), over: codexIs('busy'), answers: ['The sunny one', 'The other'] }))),
+];
 for (const { agent, box, terminal, over, answers } of behindDrafts) {
   test(`${agent}: a question that waits behind a draft is shown for the page to answer, and the draft is back after that: ${box.split('\n')[0]}`, async () => {
     const composer = over(terminal);
@@ -68,21 +99,26 @@ for (const [what, status, over] of noQuestions) {
 }
 
 // It was answered in the terminal, say, or taken back
-for (const [what, gone] of /** @type {const} */ ([['before it is to be shown', 0], ['as the draft is put by for it', 1]])) {
-  test(`Claude Code: a question behind a draft that is gone ${what} is told so, and the draft is in the box`, async () => {
+/** @type {readonly [what: string, isAsked: (looked: import('../test-support/simulated-agents.js').Looked) => boolean, isPutBy: boolean][]} */
+const goneQuestions = [
+  ['before the answer', () => false, false],
+  ['as the draft is put by for the answer', ({ sent }) => sent === 0, true],
+];
+for (const [what, isAsked, isPutBy] of goneQuestions) {
+  test(`Claude Code: a question over a draft that is gone ${what} is told so, and the draft is in the box`, async () => {
     const terminal = simulatedClaude({ box: 'half a thought' });
     const asking = ['● Working on it', rule, 'Which colour do you prefer?', '  1. Red', '', '  Send or clear your message to answer', '', rule, '❯ half a thought', rule, '  ⏵⏵ auto mode on'];
-    const waiting = pressing(await dialogOf(claudeIs('waiting')(showing(terminal, () => asking))), 'Show the question');
+    const answer = pressing(await dialogOf(claudeIs('waiting')(showing(terminal, () => asking))), 'Red');
 
-    const told = await claudeIs('waiting')(showing(terminal, ({ look }) => (look <= gone ? asking : undefined))).answer(session, waiting, async () => []);
+    const told = await claudeIs('waiting')(showing(terminal, (looked) => (isAsked(looked) ? asking : undefined))).answer(session, answer, async () => []);
 
-    assert.deepEqual([told, terminal.box(), terminal.sent.length > 0], [{ ok: false, error: 'no-dialog' }, 'half a thought', gone > 0]);
+    assert.deepEqual([told, terminal.box(), terminal.sent.length > 0], [{ ok: false, error: 'no-dialog' }, 'half a thought', isPutBy]);
   });
 }
 
 // It has the place of the box as soon as the draft is out
 test('Claude Code: a question that comes up right behind the key that puts the draft by is shown', async () => {
-  const terminal = simulatedClaude({ shows: 'question', box: 'half a thought', trouble: { at: 1, what: 'asked' } });
+  const terminal = simulatedClaude({ shows: 'question', box: rows(30), isOnOwnScreen: true, trouble: { at: 1, what: 'asked' } });
   const composer = claudeIs('waiting')(terminal);
 
   const opened = await composer.answer(session, pressing(await dialogOf(composer), 'Show the question'), async () => []);
@@ -109,11 +145,38 @@ test('Claude Code: an answer to what was asked before leaves the draft under the
   assert.deepEqual([answered, terminal.sent, terminal.box()], [{ ok: false, error: 'no-dialog' }, [], 'half a thought']);
 });
 
-test('Claude Code: a question behind a draft that cannot be put by stays there, and the page is told why', async () => {
+test('Claude Code: a question over a draft is answered though it is drawn a moment after the draft is put by', async () => {
+  const terminal = simulatedClaude({ shows: 'question', box: 'half a thought' });
+  const answer = pressing(await dialogOf(claudeIs('waiting')(terminal)), 'Green');
+  let late = 0;
+  const drawnLate = showing(terminal, ({ sent }) => (sent === 1 && terminal.box() === '' && ++late <= 12 ? ['● Working on it', ''] : undefined));
+
+  const answered = await claudeIs('waiting')(drawnLate).answer(session, answer, async () => []);
+
+  assert.deepEqual([answered, terminal.sent.slice(0, 2)], [{ ok: true }, ['ctrl+s', '2']]);
+});
+
+// A "Yes" that was meant for one command would let another one run
+for (const { what, question, second } of [
+  { what: 'another question with the same answers', question: 'Which colour for the fence?', second: 'Green' },
+  { what: 'the same question with other answers', question: 'Which colour do you prefer?', second: 'Teal' },
+]) {
+  test(`Claude Code: an answer to a question over a draft is not given to ${what} that stands there once the draft is put by`, async () => {
+    const terminal = simulatedClaude({ shows: 'question', box: 'half a thought' });
+    const answer = pressing(await dialogOf(claudeIs('waiting')(terminal)), 'Green');
+    const askedAnew = ['● Working on it', rule, question, '❯ 1. Red', `  2. ${second}`, '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
+
+    const answered = await claudeIs('waiting')(showing(terminal, ({ sent }) => (sent > 0 ? askedAnew : undefined))).answer(session, answer, async () => []);
+
+    assert.deepEqual([answered, terminal.sent], [{ ok: false, error: 'no-dialog' }, ['ctrl+s']]);
+  });
+}
+
+test('Claude Code: a question over a draft that cannot be put by is not answered, and the page is told why', async () => {
   const terminal = simulatedClaude({ shows: 'question', box: 'half a thought', stash: 'Mind the mice' });
   const composer = claudeIs('waiting')(terminal);
 
-  const opened = await composer.answer(session, pressing(await dialogOf(composer), 'Show the question'), async () => []);
+  const answered = await composer.answer(session, pressing(await dialogOf(composer), 'Green'), async () => []);
 
-  assert.deepEqual([opened, terminal.sent, terminal.box()], [{ ok: false, error: 'box-not-empty' }, [], 'half a thought']);
+  assert.deepEqual([answered, terminal.sent, terminal.box()], [{ ok: false, error: 'box-not-empty' }, [], 'half a thought']);
 });

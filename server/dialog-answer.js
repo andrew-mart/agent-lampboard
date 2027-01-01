@@ -74,16 +74,46 @@ export function answerDialog(terminal, answer) {
  * @param {AgentTerminal} terminal
  * @param {DialogAnswer} answer
  * @param {(typing: Typing) => Promise<DialogReply>} give
+ * @param {{ seen?: string | undefined }} [look] - seen: the screen as it was looked at just now; it is looked at, unless told
  * @returns {Promise<DialogReply>}
  */
-export async function answerWhileShown(terminal, { dialog, pressed, words }, give) {
-  const screen = await terminal.read();
+export async function answerWhileShown(terminal, { dialog, pressed, words }, give, { seen } = {}) {
+  const screen = seen ?? (await terminal.read());
   const asked = screen === undefined ? undefined : terminal.box.dialogOf(screen);
   if (screen === undefined || asked === undefined || idOf(asked) !== dialog) return { ok: false, error: 'no-dialog' };
   const steps = stepsOf(asked, pressed) ?? [];
   // nothing to press there; or words where none are taken, or none where they are
   if (steps.length === 0 || steps.includes('words') !== (words !== '')) return { ok: false, error: 'no-dialog' };
   return give({ asked, screen, option: 'option' in pressed ? asked.options[pressed.option] : undefined, steps, words });
+}
+
+/**
+ * An answer to a question that the terminal has drawn anew since the page was told of it, maybe with more of it in view: the same one there.
+ * @param {DialogAnswer} answer
+ * @param {{ told: TerminalDialog, now: TerminalDialog }} question — told: the one answered
+ * @returns {DialogAnswer | undefined} — none: another question stands there, or it has no such answer
+ */
+export function sameAnswer({ pressed, words }, { told, now }) {
+  if (!asksStill(now, told)) return undefined;
+  const again = pressedIn(now, { told, pressed });
+  return again && { dialog: idOf(now), pressed: again, words };
+}
+
+/**
+ * What was pressed, by its place in the question drawn anew.
+ * @param {TerminalDialog} now
+ * @param {{ told: TerminalDialog, pressed: import('../public/model/dialog.js').Pressed }} before
+ * @returns {import('../public/model/dialog.js').Pressed | undefined}
+ */
+function pressedIn(now, { told, pressed }) {
+  if ('level' in pressed) return undefined;
+  if ('way' in pressed) {
+    const way = now.ways.findIndex(({ label }) => label === told.ways[pressed.way]?.label);
+    return way === -1 ? undefined : { way };
+  }
+  const meant = told.options[pressed.option];
+  const option = now.options.findIndex(({ number, label }) => number === meant?.number && label === meant?.label);
+  return option === -1 ? undefined : { option };
 }
 
 /**
