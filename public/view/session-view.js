@@ -87,6 +87,9 @@ import { createToolRow } from './tool-view.js';
  * @property {(change: () => void) => void} keepPlace — runs a change that resizes the feed (a font, wide tables), the reader kept at
  *   the same message
  * @property {(id: string) => boolean} scrollToAnchor — whether the message is in the feed
+ * @property {(where: { place: string | undefined, at: number | undefined }) => Promise<void>} goToPlace — the feed goes to a tool call,
+ *   "call:" and its id, or to a message, "entry:" and its record's; with neither there, to what was said last by then. What is not
+ *   loaded yet is loaded first
  * @property {() => readonly HTMLElement[]} promptElements
  * @property {() => boolean} hasEarlier — the session opened with its latest part, the rest is not loaded
  * @property {() => Promise<void>} loadEarlier — more of it
@@ -591,6 +594,21 @@ export function mountSession({
     }, smoothScrollMs);
     scroller.scrollTo({ top, behavior: 'smooth' });
   };
+  /** The feed goes to an element of it, and shows by a flash where it landed. @param {HTMLElement} target */
+  const show = (target) => {
+    const top = scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - jumpMarginPx;
+    // what was unfolded to show it makes the feed longer: following its end, it would be gone from there at once
+    stuck = stuck && top >= scroller.scrollHeight - scroller.clientHeight - stickPx;
+    jump.hidden = stuck;
+    // Long jump: most of the way instantly, the last screen smoothly, so the direction is visible.
+    const distance = top - scroller.scrollTop;
+    if (Math.abs(distance) > scroller.clientHeight * 2) scroller.scrollTop = top - Math.sign(distance) * scroller.clientHeight;
+    goSmoothly(top);
+    // The highlight shows exactly where the jump landed; the animation restarts via a reflow.
+    target.classList.remove('flash');
+    void target.offsetWidth;
+    target.classList.add('flash');
+  };
   const onScroll = () => {
     const up = scroller.scrollTop < scrolledTo;
     scrolledTo = scroller.scrollTop;
@@ -647,19 +665,21 @@ export function mountSession({
       unsubscribe?.();
       unsubscribeChecks?.();
     },
+    async goToPlace({ place, at }) {
+      const find = () => (place?.startsWith('call:') ? feed.revealCall(place.slice('call:'.length)) : place?.startsWith('entry:') ? anchors.ofRecord(place.slice('entry:'.length)) : undefined);
+      const isEarlier = () => at === undefined || at < anchors.firstAt();
+      let target = find();
+      while (target === undefined && !earlier.hidden && isEarlier()) {
+        await loadEarlier();
+        target = find();
+      }
+      target ??= at === undefined ? undefined : anchors.lastBy(at);
+      if (target !== undefined) show(target);
+    },
     scrollToAnchor(id) {
       const target = anchors.find(id);
-      if (target === undefined) return false;
-      const top = scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - jumpMarginPx;
-      // Long jump: most of the way instantly, the last screen smoothly, so the direction is visible.
-      const distance = top - scroller.scrollTop;
-      if (Math.abs(distance) > scroller.clientHeight * 2) scroller.scrollTop = top - Math.sign(distance) * scroller.clientHeight;
-      goSmoothly(top);
-      // The highlight shows exactly where the jump landed; the animation restarts via a reflow.
-      target.classList.remove('flash');
-      void target.offsetWidth;
-      target.classList.add('flash');
-      return true;
+      if (target !== undefined) show(target);
+      return target !== undefined;
     },
     promptElements: () => prompts,
     restore(place) {
@@ -745,7 +765,7 @@ function metaWithStatus(meta, status) {
  * @param {((prompt: Anchor) => void) | undefined} onRewind — offers to rewind to a prompt; undefined in a subagent feed
  */
 function createAnchors(bookmarks, checks, onRewind) {
-  /** @type {Map<string, { element: HTMLElement, buttons: readonly HTMLButtonElement[], checkButtons: readonly HTMLButtonElement[] }>} */
+  /** @type {Map<string, { element: HTMLElement, buttons: readonly HTMLButtonElement[], checkButtons: readonly HTMLButtonElement[], at: number }>} */
   const registry = new Map();
   const press = (/** @type {HTMLButtonElement} */ button, /** @type {boolean} */ on) => {
     button.classList.toggle('on', on);
@@ -819,7 +839,7 @@ function createAnchors(bookmarks, checks, onRewind) {
       const copy = copyMessageButton(text);
       if (anchor.kind === 'prompt') holder.prepend(copy);
       else content.before(copy);
-      registry.set(anchor.id, { element: holder, buttons, checkButtons });
+      registry.set(anchor.id, { element: holder, buttons, checkButtons, at: Date.parse(anchor.at) });
       return holder;
     },
     refresh() {
@@ -830,6 +850,11 @@ function createAnchors(bookmarks, checks, onRewind) {
     },
     /** @param {string} id */
     find: (id) => registry.get(id)?.element,
+    /** A record of an answer may have several texts. @param {string} uuid @returns {HTMLElement | undefined} */
+    ofRecord: (uuid) => (registry.get(uuid) ?? [...registry].find(([id]) => id.startsWith(`${uuid}:`))?.[1])?.element,
+    /** What was said last by a moment. @param {number} moment @returns {HTMLElement | undefined} */
+    lastBy: (moment) => [...registry.values()].findLast(({ at }) => at <= moment)?.element,
+    firstAt: () => registry.values().next().value?.at ?? Infinity,
     clear: () => registry.clear(),
   };
 }
@@ -904,6 +929,8 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
   /** A call row and the group it sits in: the result arrives later and changes the group layout. */
   /** @type {Map<string, { row: import('./tool-view.js').ToolRow, group: ActivityGroup }>} */
   const tools = new Map();
+  /** The call whose output came last: what a file read brings with it follows that. @type {string} */
+  let answered = '';
   /** @type {ActivityGroup[]} */
   const groups = [];
   // Groups whose rows changed while a batch of entries is applied: each is laid out once at the end of the batch,
@@ -1015,7 +1042,15 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       }
       case 'tool-result': {
         const placed = tools.get(event.toolUseId);
+        answered = event.toolUseId;
         placed?.row.applyResult(event);
+        if (placed !== undefined) changed.add(placed.group);
+        break;
+      }
+      case 'rules-came':
+      case 'hook-said': {
+        const placed = tools.get(event.toolUseId ?? answered);
+        placed?.row.applyCame(event);
         if (placed !== undefined) changed.add(placed.group);
         break;
       }
@@ -1127,6 +1162,11 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
     /** The feed is shown no longer: what is followed in its rows is let go of. */
     dispose: () => rowsLife.abort(),
     isWorking: () => working,
+    /** The row of a tool call, its group unfolded; none if the call is not in the feed. @param {string} id @returns {HTMLElement | undefined} */
+    revealCall(id) {
+      const placed = tools.get(id);
+      return placed === undefined ? undefined : placed.group.reveal(placed.row);
+    },
     lastActivity: () => lastActivity,
     /**
      * A prompt sent from the page, shown until Claude Code writes it down: it may have by now.
@@ -1164,7 +1204,8 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
 }
 
 /**
- * @typedef {{ element: HTMLElement, appendThinking: (build: () => HTMLElement) => void, appendTool: (row: import('./tool-view.js').ToolRow) => void, refresh: () => void }} ActivityGroup
+ * @typedef {{ element: HTMLElement, appendThinking: (build: () => HTMLElement) => void, appendTool: (row: import('./tool-view.js').ToolRow) => void, refresh: () => void, reveal: (row: import('./tool-view.js').ToolRow) => HTMLElement }} ActivityGroup — reveal:
+ *   unfolds the group for one of its rows to be seen
  */
 
 /**
@@ -1242,8 +1283,13 @@ function createActivityGroup() {
   return {
     element,
     appendThinking: (build) => add(build, () => ({ kind: 'thinking' })),
-    appendTool: (row) => add(row.mount, () => ({ kind: 'tool', family: row.family, state: row.state() })),
+    appendTool: (row) => add(row.mount, () => ({ kind: 'tool', family: row.family, state: row.state(), rules: row.rules() })),
     refresh,
+    reveal(row) {
+      expanded = true;
+      refresh();
+      return row.mount();
+    },
   };
 }
 

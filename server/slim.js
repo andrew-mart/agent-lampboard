@@ -54,17 +54,34 @@ export function slimEntry(raw, scope, at) {
   return slim;
 }
 
+/** So much of what a hook said goes with the entry. */
+const hookWordsAtMost = 2000;
+
 /**
- * Of the attachments, the feed needs only a message sent while the agent was working (queued_command in prompt mode);
- * the others — the system prompt, hook output, reminders — are internal and heavy.
+ * Of the attachments, the feed needs a message sent while the agent was working (queued_command in prompt mode), and what came into the
+ * context with a tool call: which rules, and the words of a hook. The others — the system prompt, reminders — are internal and heavy.
  * @param {Record<string, unknown>} raw
  * @returns {Record<string, unknown> | undefined}
  */
 function slimAttachment(raw) {
-  const attachment = raw.attachment;
-  if (!isRecord(attachment) || attachment.type !== 'queued_command' || attachment.commandMode !== 'prompt') return undefined;
-  const { type, commandMode, origin, prompt } = attachment;
-  return { type: raw.type, uuid: raw.uuid, timestamp: raw.timestamp, attachment: { type, commandMode, origin, prompt } };
+  const attachment = isRecord(raw.attachment) ? shownOf(raw.attachment) : undefined;
+  return attachment && { type: raw.type, uuid: raw.uuid, timestamp: raw.timestamp, attachment };
+}
+
+/** @param {Record<string, unknown>} attachment @returns {Record<string, unknown> | undefined} */
+function shownOf({ type, commandMode, origin, prompt, path, hookName, toolUseID, content }) {
+  switch (type) {
+    case 'queued_command':
+      return commandMode === 'prompt' ? { type, commandMode, origin, prompt } : undefined;
+    case 'nested_memory':
+      return { type, path };
+    case 'hook_additional_context': {
+      const words = (Array.isArray(content) ? content : [content]).join('\n');
+      return { type, hookName, toolUseID, content: words.length > hookWordsAtMost ? `${words.slice(0, hookWordsAtMost)}…` : words };
+    }
+    default:
+      return undefined;
+  }
 }
 
 /**

@@ -30,7 +30,7 @@ const bare = () => ({ currentBranch: async () => undefined, leading: window.docu
  * @param {Partial<Parameters<typeof createSessionHeader>[0]>} [parts]
  */
 function headerOf(t, parts = {}) {
-  const header = createSessionHeader({ sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb', agent: 'claude', place: { title: undefined, cwd: undefined }, ...bare(), chips: [], typeCommand: async () => true, ...parts }, page.overlays);
+  const header = createSessionHeader({ sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb', agent: 'claude', place: { title: undefined, cwd: undefined }, ...bare(), chips: [], typeCommand: async () => true, openHarness: undefined, ...parts }, page.overlays);
   t.after(header.dispose);
   return header;
 }
@@ -112,6 +112,25 @@ test('sessionHeader_Should_ShowGptModelAndItsReportedContextWindow', (t) => {
 
   header.onMeta({ model: 'gpt-6-sol', contextTokens: 0, contextWindow: 1_050_000 });
   assert.equal(header.element.querySelector('.fact-context')?.getAttribute('title'), 'Context: 0 of 1.05M — 1.05M left');
+});
+
+test('The context among the facts of a session leads to what it consists of, before the first answer too, the details staying closed', (t) => {
+  let opened = 0;
+  const header = headerOf(t, { openHarness: () => void (opened += 1) });
+  const details = header.element.querySelector('.head-details');
+  assert.ok(details instanceof window.HTMLElement);
+  const press = () => {
+    const context = header.element.querySelector('.head-facts .fact-context');
+    page.press(context);
+    return [context?.tagName, context?.textContent, context?.getAttribute('data-level')];
+  };
+
+  const before = press();
+  header.onMeta({ model: 'gpt-6-sol', contextTokens: 420_000, contextWindow: 1_050_000 });
+  const after = press();
+
+  assert.deepEqual([before, after], [['BUTTON', 'Context', null], ['BUTTON', '420k/1.05M', 'calm']]);
+  assert.deepEqual([opened, details.hidden], [2, true]);
 });
 
 // The session's id is in view at a glance — its first eight characters, as a commit's short hash — and in full in the

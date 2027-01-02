@@ -98,6 +98,14 @@ test('slimEntry_Should_KeepMessageSentWhileAgentWorkedAndDropOtherAttachments', 
   assert.equal(slimEntry(hook, 'main', lineStart), undefined);
 });
 
+test('What came into the context with a tool call goes on: the path of the rules, and the words of a hook, cut where they are long', () => {
+  /** @param {Record<string, unknown>} attachment */
+  const slimmed = (attachment) => slimEntry({ type: 'attachment', uuid: 'a1', timestamp: at, cwd: '/shop', rendered: [{ content: 'as the model has it' }], attachment }, 'main', lineStart)?.attachment;
+
+  assert.deepEqual(slimmed({ type: 'nested_memory', path: '/shop/api/CLAUDE.md', displayPath: 'api/CLAUDE.md', content: { path: '/shop/api/CLAUDE.md', type: 'Project', content: 'Api rules.' } }), { type: 'nested_memory', path: '/shop/api/CLAUDE.md' });
+  assert.deepEqual(slimmed({ type: 'hook_additional_context', hookName: 'PostToolUse:Bash', hookEvent: 'PostToolUse', toolUseID: 't1', content: ['Two warnings.', 'x'.repeat(5000)] }), { type: 'hook_additional_context', hookName: 'PostToolUse:Bash', toolUseID: 't1', content: `Two warnings.\n${'x'.repeat(1986)}…` });
+});
+
 test('slimEntry_Should_SkipServiceRecordsAndSidechainOfMainTranscript', () => {
   const sidechain = { type: 'user', uuid: 's1', timestamp: at, isSidechain: true, message: { role: 'user', content: 'hi' } };
 

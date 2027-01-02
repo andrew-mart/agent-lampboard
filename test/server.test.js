@@ -20,6 +20,7 @@ import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { lockForReading } from '../test-support/file-system.js';
 import { gitRepo } from '../test-support/git-repo.js';
 import { haveHomeAt } from '../test-support/home-folder.js';
+import { createHarnessSwitches } from '../server/harness-switches.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { folderAddress } from '../public/model/folder-address.js';
 import { readReply } from '../public/model/herdr-commands.js';
@@ -429,6 +430,8 @@ async function withServer(
     browse,
     computers,
     languageServers,
+    harness: { of: async () => undefined, textAt: async () => undefined },
+    harnessSwitches: createHarnessSwitches({ claudeFolder: root, hooksOff: state.hooksOff, askCodex: () => Promise.reject(new Error('Codex is not asked in these tests')) }),
     naming: undefined,
     connectCodex: connectVoice,
     pollMs: 30,

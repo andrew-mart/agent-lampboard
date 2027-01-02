@@ -89,8 +89,8 @@ function headsOf(t) {
     change();
   };
   const over = {
-    'a session': () => heads.overSession(id, { feed: { scroller, agent: 'claude', view: { keepPlace } }, typeCommand: async () => true, openers: [Object.assign(window.document.createElement('button'), { title: 'Clear the terminal' })] }),
-    'another session': () => heads.overSession('7a0e', { feed: { scroller, agent: 'claude', view: { keepPlace } }, typeCommand: async () => true, openers: [] }),
+    'a session': () => heads.overSession(id, { feed: { scroller, agent: 'claude', view: { keepPlace } }, typeCommand: async () => true, openers: [Object.assign(window.document.createElement('button'), { title: 'Clear the terminal' })], openHarness: () => void done.push(['harness']) }),
+    'another session': () => heads.overSession('7a0e', { feed: { scroller, agent: 'claude', view: { keepPlace } }, typeCommand: async () => true, openers: [], openHarness: undefined }),
     'a terminal': () => heads.overTerminal('w2:p2'),
   };
   return {
@@ -181,12 +181,15 @@ for (const what of /** @type {const} */ (['a session', 'a terminal'])) {
   });
 }
 
-test('What is used rarely stands in the view menu with its words: VS Code, what the box of a session gives, and what puts the computer to sleep', async (t) => {
-  const { names, element } = headsOf(t).head('a session');
+test("What is used rarely stands in the view menu with its words: VS Code, the session's harness, what its box gives, and what puts the computer to sleep", async (t) => {
+  const { done, head } = headsOf(t);
+  const { names, element, button } = head('a session');
   const { names: overTerminal } = headsOf(t).head('a terminal');
   await settled();
+  button('Harness').click();
 
-  assert.deepEqual(names('.head-rare button'), ["Open the session's folder in VS Code", 'Clear the terminal', 'Put Desk to sleep…']);
+  assert.deepEqual(names('.head-rare button'), ["Open the session's folder in VS Code", 'Harness: context, rules, skills, MCP, hooks', 'Clear the terminal', 'Put Desk to sleep…']);
+  assert.deepEqual(done, [['harness']]);
   assert.deepEqual(names('.head-rare [hidden], .head-rare [hidden] button'), [], 'none of them hidden');
   assert.deepEqual([...element.querySelectorAll('.head-rare .head-tool-label')].map((words) => words.textContent), names('.head-rare button'));
   assert.deepEqual(overTerminal('.head-rare button'), ["Open the session's folder in VS Code", 'Put Desk to sleep…']);

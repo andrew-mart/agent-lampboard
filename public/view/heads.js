@@ -37,6 +37,7 @@ import { branchOf, changesOf, projectAt } from './viewer-files.js';
  * @property {Pick<import('./feed-column.js').Feed, 'scroller' | 'agent'> & { view: Pick<import('./session-view.js').MountedSession, 'keepPlace'> }} feed
  * @property {(command: string) => Promise<boolean>} typeCommand — a command typed into its terminal, whether that took it
  * @property {readonly HTMLButtonElement[]} openers — buttons of the session's box used rarely, for the view menu
+ * @property {(() => void) | undefined} openHarness — what its context consists of and what it works with, into the side panel
  */
 
 /**
@@ -100,7 +101,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
      * @param {string} id
      * @param {HeadedSession} session
      */
-    overSession(id, { feed, typeCommand, openers }) {
+    overSession(id, { feed, typeCommand, openers, openHarness }) {
       /** @type {Opened} */
       const opened = { kind: 'session', id };
       const folder = () => folderOf(opened, state.now());
@@ -114,7 +115,9 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
       const restart = createRestartRow(id, { carryOut: herdr.carryOut, willLead: address.willLead });
       const name = createNameRow(id, { nameAnew: herdr.nameAnew });
       const system = systemRow();
-      const buttons = buttonsOver(opened, folder, { first: [drawerButton('outline', 'list', 'Outline')], openers });
+      // the context among the facts leads there too, but a narrow column has no room for it
+      const harness = openHarness === undefined ? [] : [onPress(iconButton('head-harness', 'gauge', 'Harness: context, rules, skills, MCP, hooks'), openHarness)];
+      const buttons = buttonsOver(opened, folder, { first: [drawerButton('outline', 'list', 'Outline')], openers: [...harness, ...openers] });
       const header = createSessionHeader({
         sessionId: id,
         agent: feed.agent,
@@ -124,6 +127,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
         chips: sides.chips,
         details: [name.row, tablesRow(id, feed), restart.row, system.row],
         typeCommand,
+        openHarness,
       }, overlays);
       const watches = [
         buttons.letGo,

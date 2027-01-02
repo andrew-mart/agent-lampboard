@@ -4,14 +4,20 @@
 // computer is — gives that in place of the real thing.
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
-import { createAgents } from './agents.js';
+import { createAgents, holderOf } from './agents.js';
 import { startServer } from './app.js';
+import { claudeHarness, readsBothRules, settingsOf } from './claude-harness.js';
+import { askingCodex } from './codex-asking.js';
 import { connectCodex } from './codex-connection.js';
+import { codexSetUps } from './codex-harness.js';
 import { createComposer } from './composer.js';
+import { createContextReading } from './context-reading.js';
 import { createDeskFiles } from './desk-files.js';
 import { moveNotesOntoDesks } from './desk-migration.js';
 import { createDesks, workFolderOf } from './desks.js';
 import { wholePath } from './files.js';
+import { createHarnessSwitches } from './harness-switches.js';
+import { createHarness } from './harness.js';
 import { createHerdrView } from './herdr-view.js';
 import { paneIoOf } from './herdr.js';
 import { csharpKind, typescriptKind } from './language-kinds.js';
@@ -105,6 +111,8 @@ export async function startViewer({
 
   const naming = nameModel === undefined ? undefined : createNaming({ ask: nameModel, sessions, storyOf: storiesOf({ sessions, agents }), herdrView, names: state.sessionNames, tabNames: state.tabNames, now: Date.now });
 
+  const ofCodex = codexSetUps((talk) => askingCodex(() => connectCodex(agentSettings.codex.folder), talk), { now: Date.now });
+
   const server = await startServer({
     host,
     port,
@@ -126,6 +134,8 @@ export async function startViewer({
     browse: browse.map((folder) => resolve(wholePath(folder, homedir()))),
     computers,
     connectCodex: () => connectCodex(agentSettings.codex.folder),
+    harness: harnessOf({ agentSettings, sessions, transcripts, agents, ofCodex, hooksOff: state.hooksOff }),
+    harnessSwitches: createHarnessSwitches({ claudeFolder: agentSettings.claude.folder, hooksOff: state.hooksOff, askCodex: ofCodex.change }),
     ...readPace,
   });
   naming?.start(namingPauseMs);
@@ -152,6 +162,35 @@ function deskPlaceIn({ sessions, herdrView }) {
     const { sessions: workspaces } = await herdrView.workspacesOf([session]);
     return { startedIn: workFolderOf(session), workspace: workspaces[id] };
   };
+}
+
+/**
+ * What the agents of the sessions work with (harness.js).
+ * @param {object} known
+ * @param {import('./agents.js').AgentSettings} known.agentSettings
+ * @param {import('./sessions.js').SessionIndex} known.sessions
+ * @param {import('./transcripts.js').Transcripts} known.transcripts
+ * @param {import('./agents.js').Agents} known.agents
+ * @param {ReturnType<typeof codexSetUps>} known.ofCodex
+ * @param {import('./viewer-state.js').ViewerState['hooksOff']} known.hooksOff
+ */
+function harnessOf({ agentSettings: { claude, codex }, sessions, transcripts, agents, ofCodex, hooksOff }) {
+  return createHarness({
+    sessions,
+    reading: createContextReading({ find: sessions.find, rewoundFrom: async (session) => (await transcripts.of(session).read())?.rewoundFrom, codexHome: codex.folder }),
+    agents: {
+      claude: {
+        config: claude.folder,
+        setUp: async (cwd) => claudeHarness({ config: claude.folder, stateFile: claude.stateFile, cwd, hooksOff: await hooksOff.tryRead() }),
+        readsBoth: async (cwd) => readsBothRules(await settingsOf({ config: claude.folder, cwd })),
+      },
+      codex: { config: codex.folder, setUp: ofCodex.of, readsBoth: async () => false },
+    },
+    agentOf: async (session) => {
+      const holder = await holderOf(agents, session);
+      return holder === agents.codex ? 'codex' : holder === agents.agy ? 'agy' : 'claude';
+    },
+  });
 }
 
 /**

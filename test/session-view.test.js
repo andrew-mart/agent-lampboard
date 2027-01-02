@@ -30,6 +30,9 @@ class FakeFeed {
   }
 }
 
+/** Those that hear of the size of the feed: jsdom lays nothing out, and tells no one. @type {Set<() => void>} */
+const resized = new Set();
+
 Object.assign(globalThis, {
   window,
   document: window.document,
@@ -40,8 +43,16 @@ Object.assign(globalThis, {
   HTMLAnchorElement: window.HTMLAnchorElement,
   matchMedia: () => ({ matches: false }),
   ResizeObserver: class {
-    observe() {}
-    disconnect() {}
+    /** @param {() => void} hear */
+    constructor(hear) {
+      this.hear = hear;
+    }
+    observe() {
+      resized.add(this.hear);
+    }
+    disconnect() {
+      resized.delete(this.hear);
+    }
   },
 });
 const { mountSession } = await import('../public/view/session-view.js');
@@ -1356,4 +1367,108 @@ test("A subagent's transcript the viewer does not give is told of in its place",
   const row = await askForTranscript(view.element);
 
   assert.match(row.querySelector('.notice')?.textContent ?? 'nothing said', /the viewer did not answer/);
+});
+
+// jsdom lays nothing out and scrolls nowhere
+window.Element.prototype.scrollTo = () => undefined;
+/** What the feed went to last, in sight: it shows that by a flash, which each time is taken away here. @param {HTMLElement} feed */
+function flashed(feed) {
+  const lit = [...feed.querySelectorAll('.flash')].filter((element) => element.closest('[hidden]') === null);
+  for (const element of lit) element.classList.remove('flash');
+  return lit.map(({ textContent }) => textContent).join('\n');
+}
+/** @param {string} uuid @param {string} id @param {string} name @param {Record<string, unknown>} input @param {string} [timestamp] */
+const call = (uuid, id, name, input, timestamp = at) => ({ type: 'assistant', uuid, timestamp, message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+
+/** @param {string} uuid @param {string} id @param {string} [timestamp] */
+const result = (uuid, id, timestamp = at) => ({ type: 'user', uuid, timestamp, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'done' }] } });
+
+test('A call that brought the rules of a folder, or at which a hook spoke, says so in its row, and with what once it is opened', async (t) => {
+  /** @param {string} uuid @param {Record<string, unknown>} attachment */
+  const came = (uuid, attachment) => ({ type: 'attachment', uuid, timestamp: at, attachment });
+  const entries = [
+    prompt('p1', 'Fix it'),
+    call('c1', 't1', 'Read', { file_path: '/shop/api/a.js' }),
+    result('r1', 't1'),
+    came('n1', { type: 'nested_memory', path: '/shop/api/CLAUDE.md' }),
+    call('c2', 't2', 'Bash', { command: 'npm test' }),
+    result('r2', 't2'),
+    came('h1', { type: 'hook_additional_context', hookName: 'PostToolUse:Bash', toolUseID: 't2', content: 'Two warnings.' }),
+  ];
+  const { view, source } = await mounted(t, undefined);
+  source.emit('entries', entries);
+  source.emit('ready');
+  await settled();
+  const summary = view.element.querySelector('.activity-header');
+  assert.ok(summary instanceof window.HTMLElement);
+  const told = summary.textContent;
+  summary.click();
+  const rows = [...view.element.querySelectorAll('.tool')].filter((row) => row instanceof window.HTMLDetailsElement);
+  const marks = rows.map((row) => [...row.querySelectorAll('.tool-extra')].map((mark) => `${mark.textContent}|${mark.getAttribute('title')}`));
+  for (const row of rows) {
+    row.open = true;
+    row.dispatchEvent(new window.Event('toggle'));
+  }
+  const inside = rows.map((row) => row.querySelector('.tool-came')?.textContent);
+
+  assert.match(told ?? '', /1 command, 1 read, 1 file of rules/);
+  assert.deepEqual(marks, [['+ CLAUDE.md|Rules that came with it: /shop/api/CLAUDE.md'], ['|PostToolUse:Bash hook: Two warnings.']]);
+  assert.deepEqual(inside, ['Rules that came with it: api/CLAUDE.md', 'PostToolUse:Bash hook:Two warnings.']);
+});
+
+test('The feed goes to a call, its group unfolded, or to a message; what is not there is looked for by its moment', async (t) => {
+  const [asked, worked, done] = ['2026-10-09T07:00:00.000Z', '2026-10-09T07:02:00.000Z', '2026-10-09T07:03:00.000Z'];
+  const entries = [{ ...prompt('p1', 'Fix it'), timestamp: asked }, call('c1', 't1', 'Bash', { command: 'echo one' }, worked), result('r1', 't1', worked), call('c2', 't2', 'Bash', { command: 'echo two' }, worked), result('r2', 't2', worked), { ...answer('a1', 'Fixed.'), timestamp: done }];
+  const { view, source } = await mounted(t, undefined);
+  source.emit('entries', entries);
+  source.emit('ready');
+  await settled();
+  /** @param {{ place?: string, at?: string }} where */
+  const landedOn = async ({ place, at: moment }) => {
+    await view.goToPlace({ place, at: moment === undefined ? undefined : Date.parse(moment) });
+    return flashed(view.element);
+  };
+
+  assert.match(await landedOn({ place: 'call:t2' }), /echo two/);
+  assert.match(await landedOn({ place: 'entry:a1' }), /Fixed\./);
+  assert.match(await landedOn({ place: 'call:gone', at: '2026-10-09T07:02:30.000Z' }), /Fix it/);
+});
+
+test('Gone to from the end of the feed, a place stays in view as its group unfolds: the feed follows its end no more', async (t) => {
+  const { view, source } = await mounted(t, undefined);
+  source.emit('entries', [prompt('p1', 'Fix it'), call('c1', 't1', 'Bash', { command: 'echo one' }), result('r1', 't1'), call('c2', 't2', 'Bash', { command: 'echo two' }), result('r2', 't2')]);
+  source.emit('ready');
+  await settled();
+  const scroller = view.element.parentElement;
+  assert.ok(scroller);
+  Object.defineProperties(scroller, { scrollHeight: { value: 5000 }, clientHeight: { value: 500 } });
+  const grow = () => {
+    for (const hear of resized) hear();
+    return scroller.scrollTop;
+  };
+  const followed = grow();
+  scroller.scrollTop = 100;
+  await view.goToPlace({ place: 'call:t1', at: undefined });
+
+  assert.deepEqual([followed, grow()], [5000, 100]);
+});
+
+test('A place in the part of the feed that is not loaded is gone to once that part is in', async (t) => {
+  const { view, feeds } = await mounted(t, undefined);
+  const latest = prompt('p9', 'Latest question');
+  /** @param {FakeFeed | undefined} feed @param {number} count @param {readonly unknown[]} entries */
+  const tell = async (feed, count, entries) => {
+    for (const [type, data] of /** @type {const} */ ([['open', null], ['earlier', { count }], ['entries', entries], ['ready', null]])) feed?.emit(type, data);
+    await settled();
+  };
+  // the latest entries, and the tail that is asked for after them
+  await tell(feeds[0], 2500, [latest]);
+  await tell(feeds[1], 500, [latest]);
+
+  const going = view.goToPlace({ place: 'call:t1', at: Date.parse('2026-10-09T07:01:00.000Z') });
+  await settled();
+  await tell(feeds[2], 0, [call('c1', 't1', 'Bash', { command: 'echo one' }, '2026-10-09T07:01:00.000Z'), latest]);
+  await going;
+
+  assert.match(flashed(view.element), /echo one/);
 });

@@ -14,6 +14,7 @@ import { changePins, parsePins } from '../public/model/pins.js';
 import { startChoiceOf } from '../public/model/start-choices.js';
 import { createBranchParents, createViewedChanges } from './changes-kept.js';
 import { createDiagnosticsLog } from './diagnostics.js';
+import { hooksOffFile } from './harness-switches.js';
 import { parseSavedHerdr } from './herdr.js';
 import { meetingStore } from './meeting-store.js';
 import { createPhrasesFile } from './phrases.js';
@@ -119,6 +120,8 @@ export function openViewerState(folder) {
     }),
     /** The prompts that came to their agents cut short. A page takes them as it opens the session, seldom long after. */
     cutPrompts: createHeldCuts(at('cut-prompts.json'), { startsOver: true }),
+    /** The hooks that were turned off on the page, taken out of the agent's settings until they are put back. */
+    hooksOff: hooksOffFile(at('hooks-off.json')),
     /** The herdr that the viewer was started in last (findHerdr in herdr.js). */
     savedHerdr: createStateFile(at('herdr.json'), { what: 'remembered herdr', empty: undefined, parse: parseSavedHerdr, startsOver: true }),
 

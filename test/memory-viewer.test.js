@@ -78,6 +78,13 @@ const questions = [
   ['GET /api/prompts', { ...there, first: '0' }],
   ['GET /api/prompts', there],
   ['GET /api/agy-compact', there],
+  // its harness, of which nothing is set up
+  ['GET /api/harness', there],
+  ['GET /api/harness', nowhere],
+  ['GET /api/harness'],
+  ['GET /api/harness/text', { ...there, line: 9_000_000, part: 0 }],
+  ['GET /api/harness/text', { ...there, line: 'first', part: 0 }],
+  ['POST /api/harness/switch', { ...there, of: 'hook', key: 'hook:Stop:none', isOn: false }],
   ['GET /api/branch', there],
   ['GET /api/branch', { pane: 'w1:p2' }],
   ['GET /api/branch'],

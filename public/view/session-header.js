@@ -42,6 +42,7 @@ import { createSessionModelPicker } from './session-model-picker.js';
  * @property {SessionPlace} place
  * @property {readonly HTMLElement[]} chips — the page's own among the facts, first: in view on a phone too
  * @property {(command: string) => Promise<boolean>} typeCommand — a command typed into its terminal, whether that took it
+ * @property {(() => void) | undefined} openHarness — what its context consists of and what it works with, shown; none where that is not known
  */
 
 /**
@@ -173,7 +174,7 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
  * @param {HeaderParts & OfSession} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createSessionHeader({ sessionId, agent, place, currentBranch, leading, navigation, folds, tools, rare, rareOpeners, chips, details: ownRows, typeCommand }, overlays) {
+export function createSessionHeader({ sessionId, agent, place, currentBranch, leading, navigation, folds, tools, rare, rareOpeners, chips, details: ownRows, typeCommand, openHarness }, overlays) {
   /** @type {SessionMeta} */
   let meta = {};
   let where = place;
@@ -186,7 +187,7 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, le
     frame.title.textContent = meta.customTitle ?? meta.title ?? where.title ?? 'Session';
     document.title = `${frame.title.textContent} — Agent Lampboard`;
     const gauge = meta.model === undefined || meta.contextTokens === undefined ? undefined : contextGauge({ model: meta.model, tokens: meta.contextTokens, extended: meta.extendedContext === true, window: meta.contextWindow });
-    frame.facts.replaceChildren(...chips, ...factChips({ sessionId, cwd: where.cwd, branch, meta, gauge, modelTrigger: modelPicker.trigger }), frame.detailsToggle);
+    frame.facts.replaceChildren(...chips, ...factChips({ sessionId, cwd: where.cwd, branch, meta, gauge, modelTrigger: modelPicker.trigger, openHarness }), frame.detailsToggle);
     frame.details.replaceChildren(...detailRows({ sessionId, agent, cwd: where.cwd, branch, meta, gauge }), ...ownRows);
   };
 
@@ -322,17 +323,18 @@ export function createPaneHeader({ paneId, title: initialTitle, folder: initialF
 
 /**
  * The facts in one line: each short, the full values are in the details.
- * @param {Facts & { modelTrigger: HTMLButtonElement }} facts — modelTrigger: the model to choose from, hidden while there is no
- *   choice
+ * @param {Facts & { modelTrigger: HTMLButtonElement, openHarness: (() => void) | undefined }} facts — modelTrigger: the model to choose
+ *   from, hidden while there is no choice
  * @returns {HTMLElement[]}
  */
-function factChips({ sessionId, cwd, branch, meta, gauge, modelTrigger }) {
+function factChips({ sessionId, cwd, branch, meta, gauge, modelTrigger, openHarness }) {
   const chips = [];
   if (cwd !== undefined) chips.push(chip('folder', 'fact-folder', [h('span', { text: folderName(cwd) })], cwd));
   if (branch !== undefined) chips.push(chip('branch', 'fact-branch', [h('span', { text: branch })], `Branch ${branch}`));
   if (!modelTrigger.hidden) chips.push(modelTrigger);
   else if (meta.model !== undefined) chips.push(chip('model', 'fact-model', [h('span', { text: modelName(meta.model) }), ...effortTag(meta.effort)], meta.model));
-  if (gauge !== undefined) chips.push(contextChip(gauge));
+  if (openHarness !== undefined) chips.push(contextButton(gauge, openHarness));
+  else if (gauge !== undefined) chips.push(contextChip(gauge));
   if (meta.costUsd !== undefined) chips.push(h('span', { className: 'fact fact-cost', text: `$${meta.costUsd.toFixed(2)}`, title: 'Cost of the session' }));
   // its first characters tell it from the others, as a commit's short hash does
   chips.push(h('span', { className: 'fact fact-session', title: `Session ${sessionId}` }, [h('span', { text: sessionId.slice(0, 8) })]));
@@ -352,6 +354,19 @@ function chip(iconName, className, content, tooltip) {
 /** @param {string | undefined} effort */
 function effortTag(effort) {
   return effort === undefined ? [] : [h('span', { className: 'fact-dim', text: effort })];
+}
+
+/**
+ * The same as a button that leads to what the context consists of: there before the first answer too, for what the session works with.
+ * @param {ContextGauge | undefined} gauge
+ * @param {() => void} open
+ */
+function contextButton(gauge, open) {
+  const chip = gauge === undefined ? h('span', {}, [icon('gauge'), h('span', { text: 'Context' })]) : contextChip(gauge);
+  const button = h('button', { className: 'fact fact-context fact-context-pick', title: `${chip.title === '' ? 'Context' : chip.title}. Press for what it consists of, and for the rules, skills, MCP servers, hooks and plugins`, attrs: { type: 'button' } }, [...chip.childNodes]);
+  if (chip.dataset.level !== undefined) button.dataset.level = chip.dataset.level;
+  button.addEventListener('click', open);
+  return button;
 }
 
 /**

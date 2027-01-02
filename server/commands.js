@@ -14,6 +14,15 @@ import { codexBuiltIns } from './codex-builtins.js';
  *   its arguments; about: what it does; source: built-in, personal, project, or the plugin's name
  */
 
+/**
+ * A command with the file that it is told in.
+ * @typedef {SlashCommand & { path: string, isForUser: boolean }} CommandFile — isForUser: its user alone may call it, not the agent
+ *
+ * A plugin of Claude Code's as the settings have it. id: with its marketplace, "docs@official"; folder: where it is installed, none for
+ * one that is not.
+ * @typedef {{ id: string, name: string, marketplace: string | undefined, isOn: boolean, folder: string | undefined, version: string | undefined }} ClaudePlugin
+ */
+
 /** How much of a description goes with a command: the menu shows a line of it. */
 const aboutLength = 200;
 
@@ -23,20 +32,58 @@ const aboutLength = 200;
  * @returns {Promise<SlashCommand[]>} — by name
  */
 export async function claudeCommands({ config, cwd }) {
+  const builtIn = claudeBuiltIns.map((command) => ({ ...command, source: 'built-in' }));
+  const names = new Set(builtIn.map(({ name }) => name));
+  const { own, ofPlugins } = await claudeFiles({ config, cwd });
+  return firstByName([...own, ...builtIn, ...ofPlugins.filter(({ name }) => !names.has(name))]).map(withoutFile).sort(nameOrder);
+}
+
+/**
+ * The skills and the command files that a session of Claude Code has here, each with its file.
+ * @param {{ config: string, cwd: string | undefined }} where
+ * @returns {Promise<readonly CommandFile[]>} — of a name the first: that is the one called by it
+ */
+export async function claudeCommandFiles(where) {
+  const { own, ofPlugins } = await claudeFiles(where);
+  return firstByName([...own, ...ofPlugins]);
+}
+
+/** @param {{ config: string, cwd: string | undefined }} where */
+async function claudeFiles({ config, cwd }) {
   const project = cwd === undefined ? undefined : join(cwd, '.claude');
   // of a name, the first stays: the user's own skill before the project's, a skill before a command file
-  const found = [
+  const own = [
     ...(await skillsIn(join(config, 'skills'), 'personal', '')),
     ...(project === undefined ? [] : await skillsIn(join(project, 'skills'), 'project', '')),
     ...(await commandsIn(join(config, 'commands'), 'personal', '')),
     ...(project === undefined ? [] : await commandsIn(join(project, 'commands'), 'project', '')),
-    ...claudeBuiltIns.map((command) => ({ ...command, source: 'built-in' })),
-    ...(await pluginCommands(config, cwd)),
   ];
-  /** @type {Map<string, SlashCommand>} */
+  return { own, ofPlugins: await pluginCommands(config, cwd) };
+}
+
+/**
+ * The skills of the user's claude.ai account, of which Claude Code keeps copies: whether a session has them, it alone tells.
+ * @param {{ config: string }} where
+ * @returns {Promise<readonly CommandFile[]>}
+ */
+export async function claudeSyncedSkills({ config }) {
+  const synced = join(config, 'skills', 'synced');
+  // one folder for each account and organization
+  const accounts = (await readdir(synced).catch(() => [])).filter((name) => !name.startsWith('.'));
+  return firstByName((await Promise.all(accounts.map((account) => skillsIn(join(synced, account), 'claude.ai', 'anthropic-skills:')))).flat());
+}
+
+/** @template {SlashCommand} Command @param {readonly Command[]} commands @returns {Command[]} */
+function firstByName(commands) {
+  /** @type {Map<string, Command>} */
   const byName = new Map();
-  for (const command of found) if (!byName.has(command.name)) byName.set(command.name, command);
-  return [...byName.values()].sort(nameOrder);
+  for (const command of commands) if (!byName.has(command.name)) byName.set(command.name, command);
+  return [...byName.values()];
+}
+
+/** @param {SlashCommand} command @returns {SlashCommand} */
+function withoutFile({ name, hint, about, source }) {
+  return { name, hint, about, source };
 }
 
 /**
@@ -45,7 +92,7 @@ export async function claudeCommands({ config, cwd }) {
  * @param {string} folder
  * @param {string} source
  * @param {string} prefix — a plugin's name and a colon, or nothing
- * @returns {Promise<SlashCommand[]>}
+ * @returns {Promise<CommandFile[]>}
  */
 async function skillsIn(folder, source, prefix) {
   const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
@@ -57,13 +104,14 @@ async function skillsIn(folder, source, prefix) {
  * @param {string} folder — holding SKILL.md
  * @param {string} source
  * @param {string} prefix
- * @returns {Promise<SlashCommand | undefined>} — none for a folder with no SKILL.md
+ * @returns {Promise<CommandFile | undefined>} — none for a folder with no SKILL.md
  */
 async function skillAt(folder, source, prefix) {
-  const read = await readFile(join(folder, 'SKILL.md'), 'utf8').catch(() => undefined);
+  const path = join(folder, 'SKILL.md');
+  const read = await readFile(path, 'utf8').catch(() => undefined);
   if (read === undefined) return undefined;
   const { fields, body } = frontmatter(read);
-  return commandOf(`/${prefix}${fields.name ?? basename(folder)}`, fields, body, source);
+  return { ...commandOf(`/${prefix}${fields.name ?? basename(folder)}`, fields, body, source), path, isForUser: fields['disable-model-invocation'] === 'true' };
 }
 
 /**
@@ -71,7 +119,7 @@ async function skillAt(folder, source, prefix) {
  * @param {string} folder
  * @param {string} source
  * @param {string} prefix
- * @returns {Promise<SlashCommand[]>}
+ * @returns {Promise<CommandFile[]>}
  */
 async function commandsIn(folder, source, prefix) {
   const entries = await readdir(folder, { withFileTypes: true, recursive: true }).catch(() => []);
@@ -81,7 +129,7 @@ async function commandsIn(folder, source, prefix) {
       const path = join(entry.parentPath, entry.name);
       const { fields, body } = frontmatter(await readFile(path, 'utf8').catch(() => ''));
       const name = relative(folder, path).slice(0, -'.md'.length).split(sep).join(':');
-      return commandOf(`/${prefix}${name}`, fields, body, source);
+      return { ...commandOf(`/${prefix}${name}`, fields, body, source), path, isForUser: fields['disable-model-invocation'] === 'true' };
     }),
   );
 }
@@ -104,9 +152,19 @@ function commandOf(name, fields, body, source) {
  * installed them, laid out as each plugin's manifest says: /<plugin>:<name>.
  * @param {string} config
  * @param {string | undefined} cwd
- * @returns {Promise<SlashCommand[]>}
+ * @returns {Promise<CommandFile[]>}
  */
 async function pluginCommands(config, cwd) {
+  const plugins = await claudePlugins({ config, cwd });
+  return (await Promise.all(plugins.map(({ name, isOn, folder }) => (isOn && folder !== undefined ? pluginAt(folder, name) : [])))).flat();
+}
+
+/**
+ * The plugins that the settings name, the user's or the project's: what the project says of one goes before the user's.
+ * @param {{ config: string, cwd: string | undefined }} where
+ * @returns {Promise<readonly ClaudePlugin[]>}
+ */
+export async function claudePlugins({ config, cwd }) {
   const settings = [join(config, 'settings.json'), ...(cwd === undefined ? [] : [join(cwd, '.claude', 'settings.json'), join(cwd, '.claude', 'settings.local.json')])];
   /** @type {Map<string, boolean>} */
   const turnedOn = new Map();
@@ -115,27 +173,24 @@ async function pluginCommands(config, cwd) {
     if (isRecord(enabled)) for (const [key, on] of Object.entries(enabled)) if (typeof on === 'boolean') turnedOn.set(key, on);
   }
   const installed = (await readJson(join(config, 'plugins', 'installed_plugins.json')))?.plugins;
-  if (!isRecord(installed)) return [];
-  const lists = await Promise.all(
-    [...turnedOn].flatMap(([key, on]) => {
-      const place = on ? installedFor(installed[key], cwd) : undefined;
-      return place === undefined ? [] : [pluginAt(place, key.replace(/@.*$/, ''))];
-    }),
-  );
-  return lists.flat();
+  return [...turnedOn].map(([id, isOn]) => {
+    const [name = id, marketplace] = id.split('@');
+    const install = isRecord(installed) ? installedFor(installed[id], cwd) : undefined;
+    return { id, name, marketplace, isOn, folder: text(install?.installPath), version: text(install?.version) };
+  });
 }
 
 /**
- * Where a plugin is installed for the user — or for this project.
+ * How a plugin is installed for the user — or for this project.
  * @param {unknown} installs
  * @param {string | undefined} cwd
- * @returns {string | undefined}
+ * @returns {Record<string, unknown> | undefined}
  */
 function installedFor(installs, cwd) {
   if (!Array.isArray(installs)) return undefined;
   const forHere = (/** @type {unknown} */ install) => isRecord(install) && (install.scope === 'user' || (cwd !== undefined && typeof install.projectPath === 'string' && resolve(install.projectPath) === resolve(cwd)));
   const install = installs.find(forHere);
-  return isRecord(install) ? text(install.installPath) : undefined;
+  return isRecord(install) ? install : undefined;
 }
 
 /**
@@ -143,7 +198,7 @@ function installedFor(installs, cwd) {
  * are the default skills/ and commands/.
  * @param {string} folder
  * @param {string} fallbackName — the plugin's key's, when its manifest names none
- * @returns {Promise<SlashCommand[]>}
+ * @returns {Promise<CommandFile[]>}
  */
 async function pluginAt(folder, fallbackName) {
   const manifest = await readJson(join(folder, '.claude-plugin', 'plugin.json'));
@@ -174,11 +229,11 @@ function pathsOf(value, standard) {
  * @param {string} file
  * @returns {Promise<Record<string, unknown> | undefined>}
  */
-async function readJson(file) {
+export async function readJson(file) {
   const read = await readFile(file, 'utf8').catch(() => undefined);
   if (read === undefined) return undefined;
   try {
-    const json = JSON.parse(read);
+    const json = JSON.parse(read.replace(/^\uFEFF/, '')); // the mark that some editors put at its head
     return isRecord(json) ? json : undefined;
   } catch {
     return undefined; // not JSON: as if it were not there
@@ -239,7 +294,7 @@ export async function codexCommands({ home, user, cwd }) {
   /** @type {Map<string, SlashCommand>} */
   const byName = new Map();
   for (const skill of skills) if (!byName.has(skill.name)) byName.set(skill.name, skill);
-  return [...prompts, ...codexBuiltIns.map((command) => ({ ...command, source: 'built-in' })), ...byName.values()].sort(nameOrder);
+  return [...prompts, ...codexBuiltIns.map((command) => ({ ...command, source: 'built-in' })), ...byName.values()].map(withoutFile).sort(nameOrder);
 }
 
 /** @param {SlashCommand} a @param {SlashCommand} b */
@@ -276,10 +331,7 @@ export async function agyCommands({ config, cwd }) {
     ...(await Promise.all(project.flatMap((folder) => agyProjectFolders.map((dotted) => agySkillsOf(join(folder, dotted), 'project'))))).flat(),
     ...(await agySkillsOf(config, 'personal')),
   ];
-  /** @type {Map<string, SlashCommand>} */
-  const byName = new Map();
-  for (const command of found) if (!byName.has(command.name)) byName.set(command.name, command);
-  return [...byName.values()].sort(nameOrder);
+  return firstByName(found).map(withoutFile).sort(nameOrder);
 }
 
 /**

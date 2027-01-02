@@ -420,6 +420,8 @@ function createPromptBox(session, page) {
       if (asked?.refused !== undefined && whatCan(held).drive) void ask(asked.question);
     },
     closeSideQuestion: side.close,
+    /** A question of the page's own asked aside: what is in the box stays there. @param {string} question */
+    ask: (question) => void ask(question),
     ...commands,
   };
 }

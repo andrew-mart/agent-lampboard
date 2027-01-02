@@ -21,6 +21,15 @@
   --usage-room-alpha: 0.35;
   /* how strongly a usage meter's line glows */
   --usage-glow: 0.7;
+  /* what a session's context consists of: in this order beside each other, told apart by the colour-blind too */
+  --share-output: #257de0;
+  --share-calls: #f47230;
+  --share-words: #00b894;
+  --share-thinking: #f2a600;
+  --share-rules: #ee7fac;
+  --share-skills: #008a17;
+  --share-mcp: #6a4ce2;
+  --share-hooks: #ec4647;
   /* a table's columns in the file panel (file-views, --fv-csv-…): their colours this light and strong */
   --csv-lightness: 0.5;
   --csv-chroma: 0.15;
@@ -93,6 +102,15 @@
     --usage-room-chroma: 0.7;
     --usage-room-alpha: 0.45;
     --usage-glow: 1;
+    /* what a session's context consists of: in this order beside each other, told apart by the colour-blind too */
+    --share-output: #338ced;
+    --share-calls: #e76624;
+    --share-words: #00a888;
+    --share-thinking: #d28e05;
+    --share-rules: #e24d8b;
+    --share-skills: #0aac23;
+    --share-mcp: #9887ef;
+    --share-hooks: #eb6263;
     --csv-lightness: 0.8;
     --csv-chroma: 0.12;
     --bg-code: #1e1d1c;
@@ -149,6 +167,15 @@
   --usage-room-chroma: 0.7;
   --usage-room-alpha: 0.45;
   --usage-glow: 1;
+  /* what a session's context consists of: in this order beside each other, told apart by the colour-blind too */
+  --share-output: #338ced;
+  --share-calls: #e76624;
+  --share-words: #00a888;
+  --share-thinking: #d28e05;
+  --share-rules: #e24d8b;
+  --share-skills: #0aac23;
+  --share-mcp: #9887ef;
+  --share-hooks: #eb6263;
   --csv-lightness: 0.8;
   --csv-chroma: 0.12;
   --bg-code: #1e1d1c;
@@ -5064,6 +5091,39 @@ summary::-webkit-details-marker {
   color: var(--text-4);
   font-size: 12px;
   white-space: nowrap;
+}
+
+/* what came into the context with a call: rules of its folder, the words of a hook */
+.tool-extras {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+
+.tool-extras:empty {
+  display: none;
+}
+
+.tool-extra {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tool-extra .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.tool-came {
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.tool-came .output {
+  margin-top: 4px;
 }
 
 .tool-status {
@@ -16830,6 +16890,627 @@ div.blame-run {
   font-size: 11.5px;
   line-height: 16px;
   pointer-events: none;
+}
+
+/* A session's harness in the side panel (harness-view.js): its tabs stay at the top, each thing is a row that unfolds. */
+.harness {
+  padding-bottom: 24px;
+  font-size: 13px;
+}
+
+.harness-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  padding: 8px 12px 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  scrollbar-width: none;
+}
+
+.harness-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.harness-tab:hover {
+  color: var(--text);
+}
+
+.harness-tab[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.harness-count {
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.harness-said {
+  margin: 10px 16px 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  color: var(--text-2);
+}
+
+.harness-said[hidden] {
+  display: none;
+}
+
+.harness-body {
+  padding: 12px 16px 0;
+}
+
+.harness-total {
+  color: var(--text-2);
+}
+
+.harness-total strong {
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.share-bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  margin: 8px 0 14px;
+}
+
+.share-part,
+.share-room {
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 2px;
+}
+
+.share-room {
+  background: var(--bg-selected);
+}
+
+.share-part:first-child {
+  border-radius: 4px 2px 2px 4px;
+}
+
+.share-bar > :last-child {
+  border-radius: 2px 4px 4px 2px;
+}
+
+.share-part,
+.share-mark {
+  background: var(--share, var(--text-old));
+}
+
+.share-mark {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+
+[data-share="output"] {
+  --share: var(--share-output);
+}
+
+[data-share="calls"] {
+  --share: var(--share-calls);
+}
+
+[data-share="words"] {
+  --share: var(--share-words);
+}
+
+[data-share="thinking"] {
+  --share: var(--share-thinking);
+}
+
+[data-share="rules"] {
+  --share: var(--share-rules);
+}
+
+[data-share="skills"] {
+  --share: var(--share-skills);
+}
+
+[data-share="mcp"] {
+  --share: var(--share-mcp);
+}
+
+[data-share="hooks"] {
+  --share: var(--share-hooks);
+}
+
+.harness-section {
+  margin-bottom: 18px;
+}
+
+.harness-heading {
+  margin: 0 0 4px;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* the name of an event, which is written as it is */
+.harness-heading.of-name {
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.harness-row-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.harness-row-head {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 6px 2px 0;
+  border-radius: 6px;
+}
+
+.harness-row-line > .harness-row-head {
+  cursor: pointer;
+}
+
+.harness-row-line > .harness-row-head:hover {
+  background: var(--bg-hover);
+}
+
+.harness-caret {
+  flex: none;
+  color: var(--text-old);
+}
+
+.harness-caret .icon {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.12s;
+}
+
+.harness-row.open > .harness-row-line .harness-caret .icon {
+  transform: rotate(90deg);
+}
+
+.harness-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.harness-name:hover {
+  text-decoration: underline;
+}
+
+.harness-dim,
+.harness-share {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.harness-share,
+.harness-row-head > .harness-size:first-of-type {
+  margin-left: auto;
+}
+
+.harness-size {
+  flex: none;
+  min-width: 38px;
+  margin-left: auto;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.harness-share + .harness-size,
+.harness-dim + .harness-size {
+  margin-left: 0;
+}
+
+.harness-name + .harness-dim {
+  margin-left: auto;
+}
+
+/* where there is no room it gives way to the name before it */
+.harness-tag {
+  flex: 0 20 auto;
+  overflow: hidden;
+  min-width: 2.6em;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.harness-tag + .harness-dim {
+  margin-left: auto;
+}
+
+@container file-panel (max-width: 480px) {
+  .harness-tag.of-whom {
+    display: none;
+  }
+}
+
+.harness-words {
+  margin: -2px 0 5px 20px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.harness-row-more {
+  margin-left: 20px;
+}
+
+.harness-row.open > .harness-row-more {
+  padding-bottom: 8px;
+}
+
+.harness-about {
+  margin: 2px 0 6px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.harness-body > .harness-about {
+  margin-bottom: 12px;
+}
+
+.harness-command {
+  display: block;
+  margin: 2px 0 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.harness-text {
+  max-height: 50vh;
+  margin: 2px 0 6px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--bg-code);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* how it stands: on, half on, something the matter, off */
+.harness-mark {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--text-old);
+  border-radius: 50%;
+}
+
+.harness-mark[data-state="on"] {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.harness-mark[data-state="half"] {
+  border-color: var(--ok);
+}
+
+.harness-mark[data-state="warn"] {
+  border-color: var(--warning);
+  background: var(--warning);
+}
+
+.harness-mark[data-state="bad"] {
+  border-color: var(--danger);
+  background: var(--danger);
+}
+
+.harness-advice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.harness-advice:not(:disabled) {
+  cursor: pointer;
+}
+
+.harness-advice:not(:disabled):hover {
+  background: var(--bg-selected);
+}
+
+.harness-advice .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  color: var(--warning);
+}
+
+.harness-more,
+.harness-ask,
+.harness-state {
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.harness-more:hover,
+.harness-ask:hover,
+.harness-state:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.harness-state {
+  flex: none;
+  min-width: 74px;
+}
+
+.harness-state:disabled {
+  border-color: transparent;
+  color: var(--text-old);
+  cursor: default;
+}
+
+.harness-ask {
+  margin: -6px 0 18px;
+}
+
+.harness-toggle {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 28px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.harness-track {
+  position: relative;
+  width: 30px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--border-strong);
+}
+
+.harness-track::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg-elev);
+  content: "";
+  transition: transform 0.12s;
+}
+
+.harness-toggle[aria-checked="true"] > .harness-track {
+  background: var(--ok);
+}
+
+.harness-toggle[aria-checked="true"] > .harness-track::after {
+  transform: translateX(12px);
+  background: #fff;
+}
+
+.harness-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.harness-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.harness-kind .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--text-3);
+}
+
+.harness-kind:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.harness-kind[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.harness-firing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* beside the rows that unfold: under their icons */
+.harness-firing.of-event {
+  padding-left: 20px;
+}
+
+.harness-firing:hover {
+  background: var(--bg-hover);
+}
+
+.harness-firing > .icon,
+.harness-row-head > .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+}
+
+.harness-why {
+  flex: 1;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.harness-failed {
+  flex: none;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.harness-go {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  opacity: 0.55;
+}
+
+.harness-go:hover {
+  opacity: 1;
+}
+
+/* How the context grew: as high as each request was long. */
+.context-chart-plot {
+  position: relative;
+  height: 120px;
+  margin-top: 6px;
+  border-bottom: 1px solid var(--border-strong);
+  cursor: pointer;
+}
+
+.context-chart-drawing {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.context-chart-area {
+  fill: color-mix(in srgb, var(--share-output) 18%, transparent);
+}
+
+.context-chart-line {
+  fill: none;
+  stroke: var(--share-output);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.context-chart-compacted {
+  stroke: var(--text-old);
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.context-chart-pointer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--text-2);
+  pointer-events: none;
+}
+
+.context-chart-pointer[hidden] {
+  display: none;
+}
+
+.context-chart-told {
+  min-height: 34px;
+  margin-top: 5px;
+  color: var(--text-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* what the context consists of is a press away from how full it is */
+.fact-context-pick {
+  border: 1px solid var(--border);
+  font: inherit;
+  cursor: pointer;
+}
+
+.fact-context-pick:hover {
+  background: var(--bg-selected);
 }
 
 /* Drawer buttons and their backdrop exist only on a narrow screen. */

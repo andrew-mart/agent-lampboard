@@ -4,7 +4,8 @@ import { countOf } from './format.js';
 
 /**
  * @typedef {import('./tool.js').ToolFamily} ToolFamily
- * @typedef {{ kind: 'thinking' } | { kind: 'tool', family: ToolFamily, state: 'pending' | 'done' | 'error' }} ActivityItem
+ * @typedef {{ kind: 'thinking' } | { kind: 'tool', family: ToolFamily, state: 'pending' | 'done' | 'error', rules?: number }} ActivityItem — rules:
+ *   how many files of rules came with the call
  * @typedef {{ kind: 'summary', parts: readonly string[], errors: string | undefined, expanded: boolean }} SummaryHeader
  * @typedef {SummaryHeader | { kind: 'fold', hidden: string } | { kind: 'unfold' } | { kind: 'none' }} ActivityHeader
  * @typedef {{ header: ActivityHeader, visible: readonly boolean[] }} ActivityLayout
@@ -91,9 +92,10 @@ function summaryHeader(items, expanded) {
     return count === 0 ? [] : [countOf(count, noun)];
   });
   const errors = tools.filter((item) => item.state === 'error').length;
+  const rules = tools.reduce((sum, item) => sum + (item.rules ?? 0), 0);
   return {
     kind: 'summary',
-    parts: thoughts === 0 ? parts : [...parts, countOf(thoughts, 'thinking')],
+    parts: [...parts, ...(rules === 0 ? [] : [countOf(rules, 'rulesFile')]), ...(thoughts === 0 ? [] : [countOf(thoughts, 'thinking')])],
     errors: errors === 0 ? undefined : countOf(errors, 'error'),
     expanded,
   };

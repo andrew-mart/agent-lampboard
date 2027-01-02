@@ -9,6 +9,7 @@ import { changeAddresses } from './api/changes.js';
 import { computerAddresses } from './api/computer.js';
 import { feedAddresses } from './api/feeds.js';
 import { fileAddresses } from './api/files.js';
+import { harnessAddresses } from './api/harness.js';
 import { herdrAddresses } from './api/herdr.js';
 import { keptAddresses } from './api/kept.js';
 import { meetingAddresses } from './api/meetings.js';
@@ -45,6 +46,7 @@ import { isTrouble } from './state-file.js';
  *   & import('./api/sessions.js').SessionsDeps
  *   & import('./api/session-names.js').SessionNamesDeps
  *   & import('./api/changes.js').ChangesDeps
+ *   & import('./api/harness.js').HarnessDeps
  *   & import('./api/meetings.js').MeetingsDeps
  *   & import('./api/files.js').FilesDeps
  *   & import('./api/computer.js').ComputerDeps
@@ -79,6 +81,7 @@ export async function startServer({ host, port, publicAddresses, palette, comput
     sessionAddresses(deps),
     sessionNamesAddresses(deps),
     changeAddresses(deps),
+    harnessAddresses(deps),
     meetingAddresses(deps),
     fileAddresses(deps),
     computerAddresses(deps),

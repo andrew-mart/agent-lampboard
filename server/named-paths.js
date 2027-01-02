@@ -2,6 +2,7 @@
 // The files and folders that an agent's tools name, by their whole paths: what a file tool is given, what stands in a command, or in
 // what a subagent is told to do. A text that the agent writes into a file, or cuts out of one, names nothing: a path in it is what the
 // text tells of.
+import { posix, win32 } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
 
 /** @typedef {{ path: string, isEdit: boolean }} NamedPath — isEdit: a tool that edits files was given it */
@@ -41,6 +42,27 @@ export function pathsNamed(record, computer) {
   // a file named from that folder on
   const isEdit = calls.some(({ name, input }) => editTools.has(String(name)) && isRecord(input) && isFromFolder(text(input.file_path), computer));
   return [{ path: cwd, isEdit }, ...named];
+}
+
+/** Words of a command with a slash in them, which may be a path from the folder on: no whole path, and no part of an address. */
+const fromFolder = /(?<![\w.:/\\~$@-])(?:\.{1,2}[\\/])*[\w.@+-]+(?:[\\/][\w.@+-]+)+/g;
+/** What a command writes into a file, or gives to a program to read. */
+const hereDocument = /<<-?\s*(["']?)(\w+)\1[\s\S]*?\n\s*\2(?=\s|$)/g;
+
+/**
+ * What the commands of a record may name from the folder that they ran in: "cat src/cart.js" in /shop names /shop/src/cart.js. Whether
+ * that is there, only the disk tells.
+ * @param {unknown} record — of a transcript, in Claude Code's form
+ * @param {OfComputer} computer
+ * @returns {readonly string[]}
+ */
+export function pathsFrom(record, { platform }) {
+  const cwd = isRecord(record) ? text(record.cwd) : undefined;
+  if (cwd === undefined || !isRecord(record) || !isRecord(record.message) || !Array.isArray(record.message.content)) return [];
+  const commands = record.message.content.filter(isRecord).flatMap(({ input }) => (isRecord(input) ? (text(input.command) ?? []) : []));
+  const words = commands.flatMap((command) => [...command.replace(hereDocument, ' ').matchAll(fromFolder)].map(([path]) => path));
+  const { resolve } = platform === 'win32' ? win32 : posix;
+  return [...new Set(words.map((path) => resolve(cwd, path)))];
 }
 
 /** @param {string} name @param {Record<string, unknown>} input @param {OfComputer} computer @returns {readonly NamedPath[]} */

@@ -27,9 +27,9 @@ const abandonedMs = 60 * 60_000;
  * Windows lets nobody take the place of a file that another program has open, as a virus scanner has each new one for a moment, or
  * whoever reads it. It is tried again so often, after such a pause.
  */
-const whileOpen = { tries: 10, pauseMs: 50 };
+export const whileOpen = { tries: 10, pauseMs: 50 };
 /** @param {unknown} error */
-const isOpenElsewhere = (error) => isRecord(error) && ['EPERM', 'EACCES', 'EBUSY'].includes(String(error.code));
+export const isOpenElsewhere = (error) => isRecord(error) && ['EPERM', 'EACCES', 'EBUSY'].includes(String(error.code));
 
 /** The file cannot be read or written, or it is broken. The log has been told of it. */
 class Trouble extends Error {}
@@ -270,7 +270,7 @@ export async function fileBehind(path) {
  * @param {string} beside
  * @param {string} content
  */
-async function writeBeside(target, beside, content) {
+export async function writeBeside(target, beside, content) {
   await mkdir(dirname(target), { recursive: true });
   const mode = await modeOf(target);
   // the content reaches the disk before the rename does, or a power cut could leave the file there with nothing in it

@@ -65,6 +65,14 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **document put away**: a file, a note or the changes of a branch that the side panel has shown, kept as a card under the feed until it is closed.
 - **overlay**: what is open over the page: a menu, a small form, a question, a picture.
 
+### What a session works with
+
+- **harness**: of a session: what its agent works with besides the conversation: its rules, skills, MCP servers, hooks and plugins. _Avoid_: setup, tools.
+- **rules**: the files that an agent reads by itself to go by them: CLAUDE.md, AGENTS.md and the like, and the index of its memory. _Avoid_: instructions.
+- **piece**: of the context: what came into it from one place at one moment: a file of rules, a skill's line in their list, a prompt, what a tool gave. All of a kind are a **share** of it, those of one tool, file or server a **source**.
+- **firing**: a rule, a skill, a server or a hook come into use at some moment, mostly with a tool call. The page says event.
+- **set up**: said of what the agent's settings and files have, whether the session has it or not.
+
 ### What a branch changed
 
 - **work tree**: git's: a folder where a branch is checked out; a repository may have several. A session **runs in** one folder, and **works in** every work tree
@@ -84,7 +92,7 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
 - **The command**: `cli/main.js` (`main`) starts and stops the viewer, `cli/args.js` (`parseCommand`) reads the options, `cli/serve.js` (`serve`) starts a viewer by them.
 - **The viewer**: `server/viewer.js` (`startViewer`) puts it together out of parts. A test gives it made-up ones.
 - **Requests**: `server/app.js` decides who may ask and finds who answers. `server/http.js` describes a group of addresses (`Addresses`) and sends replies and streams.
-  A group is a module of `server/api/`: `prompts.js`, `feeds.js`, `sessions.js`, `herdr.js`, `kept.js`, `files.js`, `changes.js`, `computer.js`, `meetings.js`, `session-names.js`, `vscode.js`.
+  A group is a module of `server/api/`: `prompts.js`, `feeds.js`, `sessions.js`, `herdr.js`, `kept.js`, `files.js`, `changes.js`, `computer.js`, `harness.js`, `meetings.js`, `session-names.js`, `vscode.js`.
 - **Agents**: `server/agents.js` (`createAgents`) has an entry for each (`Agent`): its sessions in herdr's tabs, one of them in its pane, its commands, usage and models.
   An agent's modules are `server/claude-*.js`, `server/codex-*.js`, `server/agy-*.js`: `-tabs` finds its panes and starts it, `-terminal` carries out the page's commands, `-screen` reads its screen.
   One more agent is one more entry there, a line in `server/formats.js` on how to read its transcripts, and its files found in `server/sessions.js`.
@@ -105,6 +113,10 @@ The code, its comments and the commits use these words. _Avoid_ names a word tha
   `server/commit-changes.js` (`createCommitChanges`) remembers what the commits changed, git being slow to tell it.
   `server/file-versions.js` (`fileVersions`) reads a file before and after, `server/blame.js` (`versionBlame`) tells whose the lines of either were. `server/changes-kept.js` keeps the marks of what was viewed, and the parents chosen by hand.
   In which work trees a session works `server/work-trees.js` tells (`createWorkTrees`, `workTreesOffered`), by the paths in its transcript (`server/named-paths.js`).
+- **What a session works with**: `server/harness.js` (`createHarness`) puts together what is set up, what the context has of it, and when it came into use (`server/harness-firings.js`).
+  The context is read from the transcript by `server/context-reading.js`: `server/claude-context.js` and `server/codex-context.js` tell the pieces that a record brought, `server/context-ledger.js` (`keepLedger`) how many tokens each takes.
+  What is set up `server/claude-harness.js` reads from Claude Code's files, and `server/codex-harness.js` asks of Codex's app server; `server/rules-files.js` looks for the rules on the disk, those that the session does not see among them.
+  `server/harness-switches.js` (`createHarnessSwitches`) turns all of it on and off. On the page these are `public/view/harness-view.js`, `context-view.js` and `harness-lists.js`, with the words in `public/model/harness-words.js`.
 - **Voice calls and meetings with Codex**: `server/codex-voice.js`, `server/meeting-*.js`, and on the page `public/view/voice.js`, `public/view/meeting-*.js`.
 
 A prompt goes into a terminal through these, one after another:
@@ -197,7 +209,9 @@ The rest is in `public/view/`:
 - **Nothing that a program wrote goes to the model that makes up names** (`server/session-story.js`): most sessions on a computer may be a program's, and the list of the sessions takes one that it has not read yet for a person's.
   So each prompt is told by its own record whose it is. An archive is not gone through either: a session counts once its user writes in it (`server/naming.js`).
 - **The viewer names a tab by itself only if herdr has it named so still as it was taken for** (`renameTabFrom` in `server/herdr-view.js`). The model takes seconds, and the name that its user gave the tab meanwhile would be gone.
-- **The files of the agents are only read**, for the agents have them open. `server/agy-conversations.js` copies agy's database before it reads it.
+- **Of the files of the agents only the settings are written, by `server/harness-switches.js` alone**, and only as the user presses a switch: one value, each other character as it was (`server/json-edit.js`), in one go (`server/change-text.js`), and nothing in a file that cannot be read, or is no valid JSON.
+  Codex changes its own, when its app server is asked. All the others are only read, for the agents have them open. `server/agy-conversations.js` copies agy's database before it reads it.
+- **The shares of a context add up to what the API counted** (`server/context-ledger.js`). How it divides nobody writes down: what a text weighs only divides a number that is known, and what no record explains is told as such.
 - **An address under `get` changes nothing** (`server/http.js`): any site can have a browser ask for it. What changes something is taken from the viewer's own page alone (`server/app.js`).
 - **What goes into a shell was given on the command line, or is checked by its shape** (`public/model/ids.js`). Otherwise a page could have any command run.
 - **A page may be older or newer than the viewer**, for it stays open over an update. Each side reads what the other says as a value of unknown shape, and the viewer still answers an older page.

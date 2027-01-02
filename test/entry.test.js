@@ -267,6 +267,24 @@ test('interpretEntry_Should_ShowMessagesSentWhileAgentWorked', () => {
   );
 });
 
+test('What came into the context with a tool call is told: the rules of a folder, read by Claude Code or brought by its plugin, and what a hook said', () => {
+  /** @param {string} uuid @param {Record<string, unknown>} attachment */
+  const came = (uuid, attachment) => interpretEntry({ type: 'attachment', uuid, timestamp: at, attachment });
+
+  assert.deepEqual(
+    [
+      ...came('a1', { type: 'nested_memory', path: '/shop/api/CLAUDE.md' }),
+      ...came('a2', { type: 'hook_additional_context', hookName: 'tool.call', toolUseID: 't1-context', content: 'Contents of /shop/web/AGENTS.md:\n\nWeb rules.' }),
+      ...came('a3', { type: 'hook_additional_context', hookName: 'PostToolUse:Bash', toolUseID: 't2', content: 'Two warnings.' }),
+    ],
+    [
+      { kind: 'rules-came', id: 'a1', at, path: '/shop/api/CLAUDE.md', toolUseId: undefined },
+      { kind: 'rules-came', id: 'a2', at, path: '/shop/web/AGENTS.md', toolUseId: 't1' },
+      { kind: 'hook-said', id: 'a3', at, name: 'PostToolUse:Bash', text: 'Two warnings.', toolUseId: 't2' },
+    ],
+  );
+});
+
 test('interpretEntry_Should_TurnAssistantBlocksIntoTextAndToolCall', () => {
   const entry = {
     type: 'assistant',

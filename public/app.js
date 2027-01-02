@@ -33,6 +33,7 @@ import { createFileIcons } from './view/file-icons.js';
 import { fileLinkTarget } from './view/file-links.js';
 import { createFilePanel } from './view/file-panel.js';
 import { createFolders } from './view/folder-offers.js';
+import { createHarnessView } from './view/harness-view.js';
 import { createHeads } from './view/heads.js';
 import { createHerdrCatchUp } from './view/herdr-catch-up.js';
 import { paneFacts } from './view/herdr-sidebar.js';
@@ -57,6 +58,7 @@ import { recall, remember } from './view/remembered.js';
 import { revalidatedPoll } from './view/revalidated-polls.js';
 import { createRewindDialog } from './view/rewind-dialog.js';
 import { createDesks } from './view/session-desk.js';
+import { harnessOf } from './view/session-harness.js';
 import { createSessionRelay } from './view/session-relay.js';
 import { mountSession, openSubagentTranscript } from './view/session-view.js';
 import { createSettings } from './view/settings.js';
@@ -227,6 +229,8 @@ const historyView = createHistoryView({
   },
   now: () => Date.now(),
 });
+/** What the open session works with, and what its context consists of, for the panel. */
+const harnessView = createHarnessView(overlays);
 /** What is gone to from the panel shows: on a narrow screen the panel covers it. */
 function makeWay() {
   if (isNarrow()) filePanel.close();
@@ -410,10 +414,15 @@ function openSession(id) {
     },
     placeOf: () => whereItRan(id, state.now()),
   });
+  // nothing tells what agy's model is sent
+  const harness = agent === 'agy' ? undefined : harnessOf(id, { feed: view, box, makeWay, changed: () => void filePanel.listChanged(harnessView) });
+  harnessView.follow(harness?.source);
+  void filePanel.listChanged(harnessView);
   const head = heads.overSession(id, {
     feed,
     typeCommand: box.typeCommand,
     openers: [composer.clearCli, composer.voiceOptions].filter((button) => button !== undefined),
+    openHarness: harness && (() => filePanel.showHarness(harnessView)),
   });
   const tasks = createTasksView({
     // the same list again comes back with nothing in it
@@ -446,7 +455,10 @@ function openSession(id) {
   let statusBefore;
   // what the feed told while it was out of sight, or before, comes first
   feed.relay.attach({
-    onMeta: head.onMeta,
+    onMeta(meta) {
+      head.onMeta(meta);
+      harness?.onMeta(meta);
+    },
     onStatus(status) {
       head.onStatus(status);
       if (statusBefore !== undefined && status !== statusBefore) {
@@ -479,6 +491,8 @@ function openSession(id) {
       state.change({ workTrees: [] });
       stopHearing();
       feed.relay.detach();
+      harness?.dispose();
+      harnessView.follow(undefined);
       head.dispose();
       composer.dispose();
       tasks.dispose();

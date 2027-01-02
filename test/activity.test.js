@@ -6,8 +6,8 @@ import { expandedRows, layoutActivity } from '../public/model/activity.js';
 
 /** @type {ActivityItem} */
 const thinking = { kind: 'thinking' };
-/** @param {import('../public/model/tool.js').ToolFamily} family @param {'pending' | 'done' | 'error'} state @returns {ActivityItem} */
-const tool = (family, state = 'done') => ({ kind: 'tool', family, state });
+/** @param {import('../public/model/tool.js').ToolFamily} family @param {'pending' | 'done' | 'error'} state @param {number} [rules] @returns {ActivityItem} */
+const tool = (family, state = 'done', rules = 0) => ({ kind: 'tool', family, state, rules });
 
 const collapsed = { mode: 'compact', expanded: false, edits: /** @type {const} */ ('folded') };
 
@@ -18,6 +18,12 @@ test('layoutActivity_Should_CollapseSeriesIntoCountsByKindWithErrors', () => {
     header: { kind: 'summary', parts: ['1 command', '2 reads', '2 thoughts'], errors: '1 error', expanded: false },
     visible: [false, false, false, false, false],
   });
+});
+
+test('The summary of a series tells the files of rules that came with its calls', () => {
+  const { header } = layoutActivity([tool('shell'), tool('read', 'done', 2), tool('read')], collapsed);
+
+  assert.deepEqual(header.kind === 'summary' && header.parts, ['1 command', '2 reads', '2 files of rules']);
 });
 
 test('layoutActivity_Should_ShowSingleCallAsIsAndHideLoneThinking', () => {

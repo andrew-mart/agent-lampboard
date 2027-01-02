@@ -18,6 +18,7 @@ const nouns = /** @type {const} */ ({
   question: ['question', 'questions'],
   mcpCall: ['MCP call', 'MCP calls'],
   thinking: ['thought', 'thoughts'],
+  rulesFile: ['file of rules', 'files of rules'],
   error: ['error', 'errors'],
 });
 

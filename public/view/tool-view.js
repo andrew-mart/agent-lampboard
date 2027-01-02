@@ -2,6 +2,7 @@
 // Tool call row: collapsed to a single line; the body is built on first expand.
 import { diffRows, firstChangedLine, summarizeCall, summarizeResult } from '../model/tool.js';
 import { interpretEntry } from '../model/entry.js';
+import { shortPath } from '../model/harness-words.js';
 import { isRecord, text } from '../model/narrow.js';
 import { diffTable } from './diff-table.js';
 import { arrange, h } from './dom.js';
@@ -14,10 +15,13 @@ import { codeFrame, highlightInto, languageOfPath, numberLines, renderMarkdown }
  * @typedef {import('../model/entry.js').ToolCallEvent} ToolCallEvent
  * @typedef {import('../model/entry.js').ToolResultEvent} ToolResultEvent
  * @typedef {import('../model/entry.js').TaskNotificationEvent} TaskNotificationEvent
+ * @typedef {import('../model/entry.js').RulesCameEvent | import('../model/entry.js').HookSaidEvent} CameEvent — what came into the
+ *   context with the call
  * @typedef {(toolUseId: string, holder: HTMLElement) => void} OpenSubagent — a subagent's transcript into the holder
  * @typedef {(full: number) => Promise<unknown>} LoadEntry — the whole transcript entry on the line that starts at full
  * @typedef {'pending' | 'done' | 'error'} ToolState
- * @typedef {{ mount: () => HTMLDetailsElement, family: import('../model/tool.js').ToolFamily, state: () => ToolState, cutShort: (on: boolean) => void, applyResult: (result: ToolResultEvent) => void, applyNotification: (event: TaskNotificationEvent) => void }} ToolRow — mount: the row's element, built the first time it is shown: a folded group of calls costs no DOM
+ * @typedef {{ mount: () => HTMLDetailsElement, family: import('../model/tool.js').ToolFamily, state: () => ToolState, cutShort: (on: boolean) => void, applyResult: (result: ToolResultEvent) => void, applyNotification: (event: TaskNotificationEvent) => void, applyCame: (event: CameEvent) => void, rules: () => number }} ToolRow — mount: the row's element, built the first time it is shown: a folded group of calls costs no DOM;
+ *   rules: how many files of rules came with the call
  */
 
 const shownLines = 400;
@@ -36,6 +40,8 @@ export function createToolRow(call, { openSubagent, loadEntry }) {
   /** Whether its agent is at its prompt, the call still waiting for its output. */
   let cut = false;
   let metaText = '';
+  /** @type {readonly CameEvent[]} */
+  let came = [];
   /** @type {BuiltRow | undefined} */
   let built;
   // The call and its result whole, for the body: the stream may have sent them without their big parts.
@@ -65,7 +71,7 @@ export function createToolRow(call, { openSubagent, loadEntry }) {
     const resultShown = result?.deferred === undefined ? result : wholeResult;
     if (wholeCall !== undefined && (result === undefined || resultShown !== undefined)) {
       if (startsSubagent && standing.length === 0) standing = agentParts(wholeCall, openSubagent);
-      arrange(row.body, startsSubagent ? [...standing, ...agentReport(resultShown)] : toolBody(wholeCall, resultShown));
+      arrange(row.body, [...(startsSubagent ? [...standing, ...agentReport(resultShown)] : toolBody(wholeCall, resultShown)), ...came.map(cameBlock)]);
       return;
     }
     arrange(row.body, [...standing, h('div', { className: 'tool-loading', text: 'Loading…' })]);
@@ -89,6 +95,7 @@ export function createToolRow(call, { openSubagent, loadEntry }) {
     // a call still waiting while its agent is at its prompt was cut short: its output never comes
     built.element.dataset.state = state === 'pending' && cut ? 'stopped' : state;
     built.meta.textContent = metaText;
+    built.extras.replaceChildren(...came.map(cameMark));
     const changed = result === undefined ? undefined : result.deferred !== undefined ? result.deferred.line : firstChangedLine(diffRows(call.name, call.input, result.details));
     if (built.target instanceof HTMLAnchorElement && changed !== undefined) built.target.setAttribute('data-line', String(changed));
   };
@@ -120,6 +127,12 @@ export function createToolRow(call, { openSubagent, loadEntry }) {
       show();
       if (built !== undefined && (built.rendered || built.element.open)) render();
     },
+    rules: () => came.filter(({ kind }) => kind === 'rules-came').length,
+    applyCame(event) {
+      came = [...came, event];
+      show();
+      if (built !== undefined && (built.rendered || built.element.open)) render();
+    },
     applyNotification(event) {
       metaText = event.status === 'completed' ? 'completed' : event.status;
       if (event.status === 'failed' || event.status === 'killed') state = 'error';
@@ -129,7 +142,7 @@ export function createToolRow(call, { openSubagent, loadEntry }) {
 }
 
 /**
- * @typedef {{ element: HTMLDetailsElement, meta: HTMLElement, target: HTMLElement, body: HTMLElement, rendered: boolean }} BuiltRow
+ * @typedef {{ element: HTMLDetailsElement, meta: HTMLElement, extras: HTMLElement, target: HTMLElement, body: HTMLElement, rendered: boolean }} BuiltRow
  */
 
 /**
@@ -151,18 +164,32 @@ function findEvent(raw, wanted) {
  */
 function buildRow(call, summary) {
   const meta = h('span', { className: 'tool-meta' });
+  const extras = h('span', { className: 'tool-extras' });
   const target = targetElement(call, summary.target);
   const head = h('summary', { className: 'tool-head' }, [
     icon(summary.family),
     h('span', { className: 'tool-label', text: summary.label }),
     target,
+    extras,
     meta,
     h('span', { className: 'tool-status' }),
     h('span', { className: 'chevron' }, [icon('chevron')]),
   ]);
   const body = h('div', { className: 'tool-body' });
   const element = h('details', { className: 'tool', attrs: { 'data-family': summary.family, 'data-state': 'pending' } }, [head, body]);
-  return { element, meta, target, body, rendered: false };
+  return { element, meta, extras, target, body, rendered: false };
+}
+
+/** That something came into the context with the call, in its row. @param {CameEvent} event */
+function cameMark(event) {
+  if (event.kind === 'rules-came') return h('span', { className: 'tool-extra', text: `+ ${event.path.split(/[\\/]/).at(-1)}`, title: `Rules that came with it: ${event.path}` });
+  return h('span', { className: 'tool-extra', title: `${event.name} hook: ${event.text}` }, [icon('links')]);
+}
+
+/** What that was, in its body. @param {CameEvent} event */
+function cameBlock(event) {
+  if (event.kind === 'rules-came') return h('div', { className: 'tool-came' }, [h('span', { text: 'Rules that came with it: ' }), fileLink({ path: event.path, line: undefined, endLine: undefined }, shortPath(event.path))]);
+  return h('div', { className: 'tool-came' }, [h('span', { text: `${event.name} hook:` }), h('pre', { className: 'output', text: event.text })]);
 }
 
 /**

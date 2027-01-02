@@ -29,6 +29,7 @@ import { createResizer, restoreWidth } from './resizer.js';
  *   the branch's changes in place of a file, as they were left if they were put away, or shown last; where there is room, with what
  *   was changed in one of the files beside them. tree: the work tree whose changes they are to be, of those that the session works in
  * @property {(history: ShownList) => void} showHistory — the conversations of herdr's tabs (history-view.js)
+ * @property {(harness: ShownList) => void} showHarness — what the open session works with, and what its context consists of (harness-view.js)
  * @property {(note: NoteShown) => void} showNote — a note opened from its name among the notes
  * @property {(history: ShownList) => void} showNotesHistory — the changes of the session's notes (notes-history-view.js)
  * @property {(source: ProjectSource) => void} showProject — the project's files
@@ -665,6 +666,7 @@ export function createFilePanel(parts, overlays) {
       goToChanges(open, changes, isPutAway ? leftAt(kept) : undefined);
     },
     showHistory: (history) => void open(listStep(history, { name: 'History', icon: 'history', back: 'Back to the history' })),
+    showHarness: (harness) => void open(listStep(harness, { name: 'Harness', icon: 'gauge', back: 'Back to the harness' })),
     showNotesHistory: (history) => void open(listStep(history, { name: 'Notes history', icon: 'history', back: 'Back to the notes history' })),
     showNote(note) {
       const { id, session, element, reload, summary, name, actions } = note;

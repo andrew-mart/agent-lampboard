@@ -349,6 +349,14 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       return { ok: true };
     },
     'GET /api/live': ofSession(herdr.liveState),
+    // nothing is set up for an agent here, and no context was counted: a test about that gives the answer itself
+    'GET /api/harness': ofSession((id) => {
+      const info = listed.get(id);
+      if (info?.agent === 'agy') return { ok: false, error: 'no-harness' };
+      return { agent: info?.agent ?? 'claude', cwd: info?.startedIn, isSetUpKnown: true, rules: [], skills: [], servers: [], hooks: [], plugins: [], firings: [] };
+    }),
+    'GET /api/harness/text': ofSession((_, { query: { line = '', part = '' } }) => (/^\d+$/.test(line) && /^\d+$/.test(part) ? { ok: false, error: 'not-found' } : undefined)),
+    'POST /api/harness/switch': ofSession(() => undefined),
     'GET /api/prompts': earlierPrompts,
     'GET /api/tabs/endings': endings,
     'GET /api/phrases': () => topPhrases(phrases, 10).map(({ text, count }) => ({ text, count })),

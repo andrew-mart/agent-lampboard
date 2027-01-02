@@ -185,6 +185,32 @@ Search the project with regular expressions. On upload conflicts, choose **Repla
 
 </details>
 
+### See what fills the context
+
+Click the context gauge above a Claude Code or Codex session (`326k/1M`) to open its **Harness** in the side panel: what the agent works with besides the conversation, and what each part costs.
+
+- **Context** divides the model's window into tool output, thinking, rules, skills, MCP servers, hooks and the agent's own prompt. Unfold a share to see its sources, and a single piece to read its text as the model got it. The chart shows how the context grew and where it was compacted; click it to go to that moment in the conversation.
+- **Worth a look** names what is missing or costs tokens for nothing: rules the session has not read although it works in their folder, rules changed on disk since, the same file in the context twice, MCP servers nobody called, a talkative hook, a lost prompt cache.
+- **Events** tells when each file of rules, skill, MCP server and hook came into use, and leads to the place. In a Claude Code conversation, a tool call also shows the rules that came with it and marks a hook that spoke.
+- **Rules** lists the `CLAUDE.md`, `AGENTS.md` and memory files the session goes by, and those it does not see, with the reason. A button asks the session, as a side question, which of them it went by.
+- **Skills**, **MCP**, **Hooks** and **Plugins** show what each takes of the context and how often it was used. Click a name to read and edit the file, and turn things on and off right there.
+
+![The harness beside a conversation: what the context consists of, what is worth a look, and how it grew](docs/harness.png)
+
+<details>
+<summary><strong>More: where the numbers come from, and what the switches change</strong></summary>
+
+The size of the whole context is what the API counted. How it divides is written down nowhere, so the viewer shares that number out by the length of each text. The shares add up to the whole; a single piece may be off by a few percent. Older versions of Claude Code left out of the transcript the system prompt and the tools: what those took is told as **Not written down**.
+
+The switches change the agent's own settings, one value at a time, and leave the rest of the file as it is:
+
+- **Claude Code**: a skill goes by `skillOverrides`, for all projects or for this one: on, by its name only, for you only, or off. A plugin goes by `enabledPlugins`. An MCP server is turned off by `/mcp disable`, typed in the session. There is no setting for a single hook: the viewer takes it out of `settings.json`, keeps it, and puts it back when you turn it on again. Skills of a plugin are turned off with the plugin.
+- **Codex**: its app server changes skills, plugins and MCP servers, so it has to run (`codex app-server daemon start`). Hooks are turned on and off in Codex itself, by `/hooks`.
+
+What is in the context already stays there until it is compacted or the session is restarted. Claude Code writes down only those runs of a hook that printed something, so a silent hook shows how many calls it was there for, and no runs. Antigravity CLI does not write down what its model is sent, so its sessions have no harness.
+
+</details>
+
 ### Keep notes and specs with the project
 
 Pin a spec to one session or share it across sessions with a project **Desk** (`.desks/<name>.json`). The **Outline** keeps pinned files, notes, bookmarks and your prompts within reach.

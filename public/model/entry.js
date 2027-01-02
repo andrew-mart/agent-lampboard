@@ -29,9 +29,14 @@ import { withoutPasteTags } from './pasted.js';
  * @typedef {{ kind: 'usage', id: string, at: string, model: string, contextTokens: number, effort: string | undefined }} UsageEvent — effort: the reasoning effort the answer ran with (high, xhigh…)
  * @typedef {'info' | 'warning' | 'error'} Tone
  * @typedef {{ kind: 'notice', id: string, at: string, tone: Tone, text: string }} NoticeEvent
+ * What came into the context with a tool call: a file of rules, those of the folder that it read in, or what a hook said.
+ * toolUseId — none: the call answered last
+ * @typedef {{ kind: 'rules-came', id: string, at: string, path: string, toolUseId: string | undefined }} RulesCameEvent
+ * @typedef {{ kind: 'hook-said', id: string, at: string, name: string, text: string, toolUseId: string | undefined }} HookSaidEvent
  * @typedef {PromptEvent | TextEvent | ToolCallEvent | ToolResultEvent | CommandEvent | CommandOutputEvent
  *   | InterruptedEvent | TaskNotificationEvent | SubagentReportEvent | ContextSummaryEvent | MetaEvent
- *   | ThinkingEvent | UsageEvent | NoticeEvent | TurnEndEvent | CompactedEvent | TitleEvent | CostEvent} DisplayEvent
+ *   | ThinkingEvent | UsageEvent | NoticeEvent | RulesCameEvent | HookSaidEvent | TurnEndEvent | CompactedEvent
+ *   | TitleEvent | CostEvent} DisplayEvent
  * @typedef {{ kind: 'turn-end', id: string, at: string, durationMs: number }} TurnEndEvent
  * @typedef {{ kind: 'compacted', id: string, at: string, trigger: string, preTokens: number | undefined }} CompactedEvent
  * @typedef {{ kind: 'title', title: string, custom: boolean }} TitleEvent
@@ -66,7 +71,7 @@ export function interpretEntry(raw) {
     case 'system':
       return interpretSystem(stamp, raw);
     case 'attachment':
-      return isRecord(raw.attachment) ? interpretQueued(stamp, raw.attachment) : [];
+      return isRecord(raw.attachment) ? [...interpretQueued(stamp, raw.attachment), ...interpretCame(stamp, raw.attachment)] : [];
     default:
       return [];
   }
@@ -92,6 +97,22 @@ function interpretQueued(stamp, attachment) {
     default:
       return [];
   }
+}
+
+/** The file of rules that Claude Code's own plugin for AGENTS.md brings, in the words of a hook. @param {string} words @returns {string | undefined} */
+export function rulesBrought(words) {
+  return /^Contents of (.+?):\n/.exec(words)?.[1];
+}
+
+/** What came into the context with a tool call. @param {Stamp} stamp @param {Record<string, unknown>} attachment @returns {readonly DisplayEvent[]} */
+function interpretCame(stamp, attachment) {
+  const path = text(attachment.path);
+  if (attachment.type === 'nested_memory' && path !== undefined) return [{ kind: 'rules-came', ...stamp, path, toolUseId: undefined }];
+  if (attachment.type !== 'hook_additional_context') return [];
+  const words = joinedText(attachment.content);
+  const toolUseId = text(attachment.toolUseID)?.replace(/-context$/, '');
+  const rules = rulesBrought(words);
+  return [rules === undefined ? { kind: 'hook-said', ...stamp, name: text(attachment.hookName) ?? '', text: words, toolUseId } : { kind: 'rules-came', ...stamp, path: rules, toolUseId }];
 }
 
 /**
